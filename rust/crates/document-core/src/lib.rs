@@ -38,7 +38,8 @@ pub struct Appendix {
     pub tables: Vec<Content>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Section {
     pub id: String,
     pub parent_id: Option<String>,
@@ -61,7 +62,8 @@ impl Section {
 }
 
 /// Transfer object for hydration. After validation it is only exposed by shared reference.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Snapshot {
     pub metadata: BTreeMap<String, Value>,
     pub purpose: String,
@@ -174,6 +176,21 @@ impl Document {
             return Err(DomainError::Invalid("meta.doc_id".into()));
         }
         doc.data.validate_tree()?;
+        Ok(doc)
+    }
+
+    /// Rehydrate an unfinished edit without mistaking the imported Markdown
+    /// for the current text. Original YAML is still available for patching.
+    pub fn resume(data: Snapshot, baseline: Option<Self>) -> Result<Self, DomainError> {
+        let mut doc = Self::restore(data, None)?;
+        if let Some(base) = baseline {
+            if base.doc_id() != doc.doc_id() || base.doc_type() != doc.doc_type() {
+                return Err(DomainError::Invalid("meta.doc_id".into()));
+            }
+            doc.body_changed = doc != base;
+            doc.metadata_changed = doc.data.metadata != base.data.metadata;
+            doc.original = base.original;
+        }
         Ok(doc)
     }
 

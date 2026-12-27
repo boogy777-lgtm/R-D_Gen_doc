@@ -5,9 +5,11 @@ edition = "2024"
 publish = false
 
 [dependencies]
+draft-db = { path = "../draft-db" }
+storage = { path = "../storage" }
 document-core = { path = "../document-core" }
 document-io = { path = "../document-io" }
-storage = { path = "../storage" }
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 apple-kit = { path = "../apple-kit" }
 rune.workspace = true

@@ -252,6 +252,7 @@ pub(super) fn settings(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         let check = Checkbox::new(enabled)
             .label(label)
             .on_toggle(move |s: &mut State| {
+                s.schedule_draft();
                 s.message = s
                     .workspace
                     .apply(Command::Set {

@@ -18,7 +18,7 @@ pub struct Saved {
     pub date: String,
 }
 
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 struct Origin {
     file: Artifact,
     profile: String,
@@ -238,5 +238,59 @@ impl Workspace {
 
     pub fn export_saved(&self, path: &str) -> Result<(String, bool)> {
         Self::from_disk(path)?.export_form()
+    }
+}
+
+/// Persistence DTO only. Never deserialize into the live model directly.
+/// A partial line need not be valid Markdown, so keep the parsed structure
+/// and original source separately until publication succeeds.
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Checkpoint {
+    data: document_core::Snapshot,
+    baseline: Option<String>,
+    origin: Option<Origin>,
+}
+
+impl Workspace {
+    pub fn checkpoint(&self) -> Checkpoint {
+        Checkpoint {
+            data: self.doc.snapshot().clone(),
+            baseline: self.doc.imported_source().map(|(raw, _)| raw.into()),
+            origin: self.origin.clone(),
+        }
+    }
+
+    pub fn recover(checkpoint: Checkpoint) -> Result<Self> {
+        let origin = checkpoint.origin;
+        let baseline = match (&origin, checkpoint.baseline) {
+            (Some(source), Some(raw))
+                if source.file.path.starts_with("docs/")
+                    && source.file.path.ends_with(".md")
+                    && source.file.path.matches('/').count() == 1
+                    && digest(raw.as_bytes()) == source.file.sha256 =>
+            {
+                storage::checked(&source.file.path).map_err(message)?;
+                Some(markdown::decode(&raw).map_err(message)?)
+            }
+            (None, None) => None,
+            _ => return Err("Проверьте исходный файл черновика.".into()),
+        };
+        let doc = Document::resume(checkpoint.data, baseline).map_err(message)?;
+        Ok(Self {
+            doc,
+            origin,
+            dirty: true,
+        })
+    }
+
+    /// The caller imports a model from an isolated SQLite copy. A subsequent
+    /// Markdown save must create a new file, never overwrite a namesake.
+    pub fn imported(doc: Document) -> Self {
+        Self {
+            doc,
+            origin: None,
+            dirty: true,
+        }
     }
 }

@@ -32,17 +32,19 @@ fn cancel(s: &mut State, tx: &mut Tx) {
 fn discard(s: &State, k: &Kit, layer: &mut Vec<El>) {
     let title = match &s.pending {
         None => return,
+        Some(Action::Recover(_)) => "Открыть черновик без сохранения?",
         Some(Action::Open(_)) => "Открыть файл без сохранения?",
         Some(Action::New(_)) => "Создать документ без сохранения?",
         Some(Action::Quit) => "Выйти без сохранения?",
     };
     Dialog::new("discard",title)
         .description("Вы потеряете несохранённые изменения формы. Чтобы оставить их, нажмите «Отмена» и сохраните документ.")
-        .fit().width(440.).close_label("Закрыть")
+        .fit().width(540.).close_label("Закрыть")
         .open(true)
         .on_close_tx(cancel)
         .child(row().gap(10.).padding(14.).w_full().justify_end()
             .child(Button::new("Отмена").on_press(cancel).build(k).key("cancel"))
+            .child(Button::new("Оставить черновик").disabled(!matches!(s.pending,Some(Action::Quit))).on_press(State::keep_draft).build(k).key("keep-draft"))
             .child(Button::new("Не сохранять").variant(ButtonVariant::Danger)
                 .on_press(State::confirm).build(k).key("discard-confirm")))
         .build(k,layer);
@@ -138,6 +140,7 @@ pub(super) fn render(s: &State, cx: &mut Cx<State>) -> El {
         Err(err) => (err.as_str(), true),
         Ok(_) if s.job.is_some() => ("Создаётся выпуск из выбранной версии…", false),
         Ok(msg) if !msg.is_empty() => (msg.as_str(), false),
+        _ if s.tab != 2 && !s.drafts.status.is_empty() => (&s.drafts.status[..], false),
         _ if s.tab == 2 => (
             "Enter открывает выбранный файл. Для экспорта с диска выберите строку и нажмите «Word с диска».",
             false,

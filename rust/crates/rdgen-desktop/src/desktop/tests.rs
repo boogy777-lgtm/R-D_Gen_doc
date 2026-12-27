@@ -298,3 +298,135 @@ fn live_vault_preserves_partial_input_and_recovers_after_conflict() {
     assert_eq!(rt.state.inputs["term"].text, "Черновик АСУ");
     assert!(rt.state.ready().is_err());
 }
+
+fn with_drafts() -> Runtime<State> {
+    let mut rt = app().headless_runtime_with_on_ready((900., 600.), Env::new(false, 1.));
+    settle(&mut rt);
+    rt
+}
+
+fn until(rt: &mut Runtime<State>, done: impl Fn(&State) -> bool) {
+    let end = Instant::now() + Duration::from_secs(30);
+    while !done(&rt.state) {
+        assert!(Instant::now() < end, "{:?}", rt.state.message);
+        std::thread::sleep(Duration::from_millis(10));
+        rt.frame(1. / 60.);
+    }
+    settle(rt);
+}
+
+#[test]
+fn autosave_restores_tree_invalid_input_and_checks_source_version() {
+    let marker = "RDGEN_AUTOSAVE_TEST";
+    if std::env::var_os(marker).is_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let process = std::process::Command::new(std::env::current_exe().unwrap())
+            .current_dir(dir.path())
+            .env(marker, "1")
+            .args([
+                "--exact",
+                "desktop::tests::autosave_restores_tree_invalid_input_and_checks_source_version",
+                "--nocapture",
+            ])
+            .status()
+            .unwrap();
+        assert!(process.success());
+        return;
+    }
+    let mut rt = with_drafts();
+    fill(&mut rt, TITLE, "Оригинал");
+    click(&mut rt, "save");
+    assert!(!rt.state.dirty(), "{:?}", rt.state.message);
+    navigate(&mut rt, Key::Down, SCOPE);
+    navigate(&mut rt, Key::Down, TERMS);
+    fill(&mut rt, "term", "Незаконченный термин");
+    navigate(&mut rt, Key::Down, "s4");
+    click(&mut rt, "add-child");
+    fill(&mut rt, "s4.1.title", " ");
+    fill(&mut rt, "s4.1.body", "Незавершённое описание");
+    fill(&mut rt, TITLE, "Изменённый заголовок");
+    until(&mut rt, |s| s.drafts.status == "Черновик сохранён");
+    drop(rt);
+    let path = Path::new("docs/ST-001.md");
+    let modified = fs::read_to_string(path)
+        .unwrap()
+        .replace("Оригинал", "Внешний редактор");
+    fs::write(path, &modified).unwrap();
+    let mut rt = with_drafts();
+    until(&mut rt, |s| !s.drafts.entries.is_empty());
+    tab(&mut rt, 2);
+    click(&mut rt, "draft-restore");
+    until(&mut rt, |s| s.active == "s4.1");
+    assert_eq!(rt.state.inputs["term"].text, "Незаконченный термин");
+    assert_eq!(rt.state.inputs["s4.1.title"].text, " ");
+    assert_eq!(rt.state.inputs["s4.1.body"].text, "Незавершённое описание");
+    assert_eq!(
+        rt.state.workspace.document().title(),
+        "Изменённый заголовок"
+    );
+    assert!(rt.state.rejected.contains_key("s4.1.title"));
+    fill(&mut rt, "s4.1.title", "Проверка");
+    rt.update(|s, _| {
+        s.inputs.insert("term".into(), TextEdit::default());
+        s.changed("term");
+    });
+    click(&mut rt, "save");
+    assert!(rt.state.dirty());
+    assert!(rt.state.message.as_ref().unwrap_err().contains("изменён"));
+    assert_eq!(fs::read_to_string(path).unwrap(), modified);
+    assert!(!Path::new("template.db").exists());
+}
+
+#[test]
+fn rune_reads_and_exports_csharp_draft() {
+    // The smoke probe supplies a freshly seeded C# database and reads the returned copy.
+    let Some(directory) = std::env::var_os("RDGEN_CSHARP_RUNE") else {
+        return;
+    };
+    let dir = Path::new(&directory);
+    if std::env::var_os("RDGEN_CSHARP_RUNE_CHILD").is_none() {
+        let process = std::process::Command::new(std::env::current_exe().unwrap())
+            .current_dir(dir)
+            .env("RDGEN_CSHARP_RUNE_CHILD", "1")
+            .args([
+                "--exact",
+                "desktop::tests::rune_reads_and_exports_csharp_draft",
+                "--nocapture",
+            ])
+            .status()
+            .unwrap();
+        assert!(process.success());
+        return;
+    }
+    assert_eq!(
+        dir.canonicalize().unwrap(),
+        std::env::current_dir().unwrap().canonicalize().unwrap()
+    );
+    let original = fs::read("template.db").unwrap();
+    let mut rt = with_drafts();
+    tab(&mut rt, 2);
+    click(&mut rt, "new-id");
+    key(&mut rt, Key::Text("ST-002".into()));
+    click(&mut rt, "draft-import");
+    until(&mut rt, |s| s.workspace.document().doc_id() == "ST-002");
+    assert_eq!(rt.state.workspace.document().title(), "Проверка черновика");
+    fill(&mut rt, TITLE, "Проверка Rune");
+    until(&mut rt, |s| s.drafts.status == "Черновик сохранён");
+    drop(rt);
+    let mut rt = with_drafts();
+    until(&mut rt, |s| !s.drafts.entries.is_empty());
+    tab(&mut rt, 2);
+    click(&mut rt, "draft-restore");
+    until(&mut rt, |s| {
+        s.workspace.document().title() == "Проверка Rune"
+    });
+    tab(&mut rt, 2);
+    click(&mut rt, "draft-export");
+    until(&mut rt, |s| {
+        s.message
+            .as_ref()
+            .is_ok_and(|msg| msg.contains("Сохранена копия"))
+    });
+    assert_eq!(fs::read("template.db").unwrap(), original);
+    assert!(!Path::new("docs/ST-002.md").exists());
+}

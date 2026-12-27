@@ -1,0 +1,250 @@
+//! Private crash recovery store. The C# schema cannot store unfinished edits,
+//! nested sections, appendices or original YAML. Never attach the source DB.
+use crate::Error;
+use rusqlite::{
+    Connection, OpenFlags, OptionalExtension, TransactionBehavior, config::DbConfig, params,
+};
+use sha2::{Digest, Sha256};
+use std::path::Path;
+use std::time::Duration;
+
+const APP_ID: i32 = i32::from_be_bytes(*b"RDGN");
+const MAX_SIZE: usize = 64 * 1024 * 1024;
+const SCHEMA: &str = "CREATE TABLE recovery (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT, code TEXT NOT NULL, payload BLOB NOT NULL,
+    checksum BLOB NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+) STRICT";
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Entry {
+    pub seq: i64,
+    pub code: String,
+    pub created_at: String,
+    checksum: [u8; 32],
+}
+
+fn open(path: &Path) -> Result<Connection, Error> {
+    let mut db = Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_WRITE
+            | OpenFlags::SQLITE_OPEN_CREATE
+            | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+    )?;
+    db.busy_timeout(Duration::from_millis(500))?;
+    db.set_db_config(DbConfig::SQLITE_DBCONFIG_TRUSTED_SCHEMA, false)?;
+    db.pragma_update(None, "synchronous", "FULL")?;
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let id: i32 = tx.pragma_query_value(None, "application_id", |r| r.get(0))?;
+    let version: i32 = tx.pragma_query_value(None, "user_version", |r| r.get(0))?;
+    let objects: i64 = tx.query_row(
+        "SELECT COUNT(*) FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*'",
+        [],
+        |r| r.get(0),
+    )?;
+    if (id, version, objects) == (0, 0, 0) {
+        tx.pragma_update(None, "application_id", APP_ID)?;
+        tx.pragma_update(None, "user_version", 1)?;
+        tx.execute_batch(SCHEMA)?;
+    } else if (id, version, objects) != (APP_ID, 1, 1)
+        || !tx
+            .prepare(
+                "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='recovery' AND sql=?",
+            )?
+            .exists([SCHEMA])?
+    {
+        return Err(Error::Schema("recovery"));
+    }
+    tx.commit()?;
+    Ok(db)
+}
+
+pub fn list(path: &Path) -> Result<Vec<Entry>, Error> {
+    if !path.try_exists()? {
+        return Ok(Vec::new());
+    }
+    let db = open(path)?;
+    let mut query =
+        db.prepare("SELECT seq, code, created_at, checksum FROM recovery ORDER BY seq DESC")?;
+    Ok(query
+        .query_map([], |r| {
+            Ok(Entry {
+                seq: r.get(0)?,
+                code: r.get(1)?,
+                created_at: r.get(2)?,
+                checksum: r.get(3)?,
+            })
+        })?
+        .collect::<Result<Vec<_>, _>>()?)
+}
+
+fn read(db: &Connection, entry: &Entry) -> Result<Vec<u8>, Error> {
+    let payload: Vec<u8> = db.query_row(
+        "SELECT payload FROM recovery WHERE seq=?1 AND code=?2 AND checksum=?3 AND length(payload)<=?4",
+        params![entry.seq, entry.code, entry.checksum, MAX_SIZE as i64], |r| r.get(0),
+    ).optional()?.ok_or(Error::Conflict)?;
+    if Sha256::digest(&payload)[..] != entry.checksum {
+        return Err(Error::Integrity);
+    }
+    Ok(payload)
+}
+
+pub fn load(path: &Path, entry: &Entry) -> Result<Vec<u8>, Error> {
+    read(&open(path)?, entry)
+}
+
+fn replace(
+    db: &Connection,
+    prior: Option<&Entry>,
+    value: Option<(&str, &[u8])>,
+) -> Result<Option<Entry>, Error> {
+    if let Some(entry) = prior {
+        // Check the previous value under the same writer lock. No lost update
+        // after another window resumes this draft or disk corruption is detected.
+        read(db, entry)?;
+        db.execute("DELETE FROM recovery WHERE seq=?", [entry.seq])?;
+    }
+    let Some((code, bytes)) = value else {
+        return Ok(None);
+    };
+    if code.is_empty() || bytes.len() > MAX_SIZE {
+        return Err(Error::InvalidDraft);
+    }
+    let checksum: [u8; 32] = Sha256::digest(bytes).into();
+    let next = db.query_row(
+        "INSERT INTO recovery(code,payload,checksum) VALUES (?1,?2,?3) RETURNING seq,created_at",
+        params![code, bytes, checksum],
+        |r| {
+            Ok(Entry {
+                seq: r.get(0)?,
+                code: code.into(),
+                created_at: r.get(1)?,
+                checksum,
+            })
+        },
+    )?;
+    Ok(Some(next))
+}
+
+fn commit(
+    path: &Path,
+    prior: Option<&Entry>,
+    value: Option<(&str, &[u8])>,
+) -> Result<Option<Entry>, Error> {
+    let mut db = open(path)?;
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let result = replace(&tx, prior, value)?;
+    tx.commit()?;
+    Ok(result)
+}
+
+/// None inserts an independent draft, even if a different session uses the same document ID.
+pub fn save(path: &Path, prior: Option<&Entry>, code: &str, bytes: &[u8]) -> Result<Entry, Error> {
+    commit(path, prior, Some((code, bytes)))?.ok_or(Error::InvalidDraft)
+}
+
+pub fn clear(path: &Path, prior: &Entry) -> Result<(), Error> {
+    commit(path, Some(prior), None).map(|_| ())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{fs, process::Command, thread, time::Instant};
+
+    #[test]
+    fn refuses_csharp_schema_stale_snapshot_and_bad_checksum() {
+        let dir = tempfile::tempdir().unwrap();
+        let other = dir.path().join("template.db");
+        Connection::open(&other)
+            .unwrap()
+            .execute_batch(include_str!("schema.sql"))
+            .unwrap();
+        let original = fs::read(&other).unwrap();
+        assert!(matches!(
+            save(&other, None, "ST-1", b"data"),
+            Err(Error::Schema(_))
+        ));
+        assert_eq!(fs::read(&other).unwrap(), original);
+        let path = dir.path().join("recovery.db");
+        assert!(list(&path).unwrap().is_empty() && !path.exists());
+        let v1 = save(&path, None, "ST-1", b"one").unwrap();
+        let v2 = save(&path, Some(&v1), "ST-1", b"two").unwrap();
+        assert!(matches!(
+            save(&path, Some(&v1), "ST-1", b"stale"),
+            Err(Error::Conflict)
+        ));
+        assert!(matches!(clear(&path, &v1), Err(Error::Conflict)));
+        assert_eq!(load(&path, &v2).unwrap(), b"two");
+        let concurrent = save(&path, None, "ST-1", b"other").unwrap();
+        assert_eq!(list(&path).unwrap(), [concurrent.clone(), v2.clone()]);
+        clear(&path, &concurrent).unwrap();
+        open(&path)
+            .unwrap()
+            .execute("UPDATE recovery SET payload=x'99'", [])
+            .unwrap();
+        assert!(matches!(load(&path, &v2), Err(Error::Integrity)));
+        assert!(matches!(
+            save(&path, Some(&v2), "ST-1", b"bad"),
+            Err(Error::Integrity)
+        ));
+    }
+
+    #[test]
+    fn killed_writer_recovers_before_and_after_commit() {
+        const MARKER: &str = "RDGEN_RECOVERY_CHILD";
+        if let Ok(phase) = std::env::var(MARKER) {
+            let path = Path::new("recovery.db");
+            let prior = list(path).unwrap().pop().unwrap();
+            let mut db = open(path).unwrap();
+            let tx = db
+                .transaction_with_behavior(TransactionBehavior::Immediate)
+                .unwrap();
+            replace(&tx, Some(&prior), Some(("ST-1", &vec![3; 4 * 1024 * 1024]))).unwrap();
+            if phase == "after" {
+                tx.commit().unwrap();
+            }
+            fs::write("ready", b"").unwrap();
+            loop {
+                thread::park();
+            }
+        }
+        for phase in ["before", "after"] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("recovery.db");
+            save(&path, None, "ST-1", b"previous").unwrap();
+            let mut child = Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "recovery::tests::killed_writer_recovers_before_and_after_commit",
+                ])
+                .current_dir(dir.path())
+                .env(MARKER, phase)
+                .spawn()
+                .unwrap();
+            let deadline = Instant::now() + Duration::from_secs(30);
+            while !dir.path().join("ready").exists() {
+                if Instant::now() > deadline || child.try_wait().unwrap().is_some() {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    panic!("child did not reach {phase}-commit checkpoint");
+                }
+                thread::sleep(Duration::from_millis(10));
+            }
+            child.kill().unwrap();
+            child.wait().unwrap();
+            let entries = list(&path).unwrap();
+            assert_eq!(entries.len(), 1);
+            let bytes = load(&path, &entries[0]).unwrap();
+            if phase == "before" {
+                assert_eq!(bytes, b"previous");
+            } else {
+                assert_eq!(bytes, vec![3; 4 * 1024 * 1024]);
+            }
+            let check: String = open(&path)
+                .unwrap()
+                .query_row("PRAGMA integrity_check", [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(check, "ok");
+        }
+    }
+}
