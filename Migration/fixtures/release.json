@@ -1,0 +1,71 @@
+{
+  "v": 1,
+  "request_id": "ST-001-release-1",
+  "source": {
+    "new": {
+      "type": "ST",
+      "doc_id": "ST-001"
+    }
+  },
+  "ops": [
+    {
+      "op": "set",
+      "field": "meta.title",
+      "value": "Проверка комплекта документации"
+    },
+    {
+      "op": "set",
+      "field": "meta.approver",
+      "value": "Утверждающий стенда"
+    },
+    {
+      "op": "set",
+      "field": "meta.protocol",
+      "value": "TEST-001"
+    },
+    {
+      "op": "set",
+      "field": "body.purpose",
+      "value": "Проверить комплектность перед передачей документации."
+    },
+    {
+      "op": "set",
+      "field": "body.scope",
+      "value": "Комплекты проектной документации."
+    },
+    {
+      "op": "add",
+      "field": "body.terms",
+      "value": {
+        "term": "ЛРИ",
+        "definition": "Лист регистрации изменений"
+      }
+    },
+    {
+      "op": "add",
+      "field": "body.sections",
+      "parent_id": "s4",
+      "value": {
+        "title": "Сверка",
+        "body": "Сверить состав комплекта с ведомостью."
+      }
+    },
+    {
+      "op": "revision.append",
+      "value": {
+        "date": "27.12.2026",
+        "author": "Автор стенда",
+        "reviewer": "Проверяющий стенда",
+        "description": "Первый выпуск"
+      }
+    }
+  ],
+  "output": {
+    "mode": "release",
+    "dir": "out/ST-001-r1",
+    "formats": [
+      "md",
+      "docx"
+    ]
+  }
+}
