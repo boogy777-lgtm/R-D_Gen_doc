@@ -3,6 +3,7 @@ mod catalog;
 mod commands;
 mod movement;
 mod nodes;
+mod numbering;
 mod revisions;
 mod starter;
 

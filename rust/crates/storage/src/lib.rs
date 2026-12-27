@@ -2,7 +2,7 @@
 mod document;
 pub mod obsidian;
 mod paths;
-pub use paths::{checked, output, read, read_limited, safe_name, source};
+pub use paths::{checked, is_markdown, output, read, read_limited, safe_name, source};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;

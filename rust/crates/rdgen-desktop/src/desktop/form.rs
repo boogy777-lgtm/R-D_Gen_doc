@@ -46,7 +46,7 @@ pub(super) fn pair(left: El, right: El) -> El {
 }
 
 fn collection(s: &State, k: &Kit, log: bool) -> El {
-    let mut fields = col().w_full().gap(12.);
+    let mut fields = col().w_full().gap(9.);
     if log {
         fields = fields
             .child(pair(
@@ -94,6 +94,7 @@ pub(super) fn document(s: &State, k: &Kit) -> El {
         |label| label,
     )
     .name("Разделы")
+    .style(ui::outline_style(k))
     .on_select(|s: &mut State, id, _| {
         s.active = id.into();
         s.message = Ok(String::new());
@@ -102,7 +103,7 @@ pub(super) fn document(s: &State, k: &Kit) -> El {
     .build(s, k)
     .grow(1.)
     .min_h(0.);
-    let sidebar = ui::panel(k)
+    let sidebar = ui::form_panel(k)
         .w(278.)
         .child(
             text("Содержание")
@@ -132,7 +133,7 @@ pub(super) fn document(s: &State, k: &Kit) -> El {
             .child(input(s, k, &format!("{id}.title"), "Заголовок раздела", 1))
             .child(input(s, k, &format!("{id}.body"), "Текст раздела", 5)),
     };
-    let mut panel = ui::panel(k)
+    let mut panel = ui::form_panel(k)
         .grow(1.)
         .min_w(0.)
         .child(input(s, k, TITLE, "Название документа", 1))
@@ -176,7 +177,7 @@ pub(super) fn settings(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         .get("types")
         .and_then(|rows| rows.iter().find(|r| r.code == kind))
         .map_or(kind, |r| r.label.as_str());
-    let mut fields = col().gap(14.).padding(2.).w_full();
+    let mut fields = col().gap(9.).padding(2.).w_full();
     if let Some(err) = &catalog.error {
         fields = fields.child(
             text(format!("{err} Последние доступные значения сохранены."))
@@ -192,6 +193,7 @@ pub(super) fn settings(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         | "meta.status"
         | "meta.division_code"
         | "meta.discipline_code" => super::references::picker(s, k, key, label, layer),
+        "meta.language_code" => super::references::language(s, k, layer),
         _ => input(s, k, key, label, 1),
     };
     for [(a, al), (b, bl)] in [
@@ -210,17 +212,50 @@ pub(super) fn settings(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         ],
         [
             ("body.parent_document", "Родительский документ"),
-            ("meta.footer_text", "Нижний колонтитул"),
+            (TITLE, "Название документа"),
         ],
     ] {
         fields = fields.child(pair(render_field(a, al), render_field(b, bl)));
     }
+    let doc = s.workspace.document();
+    let revision = doc.change_log().last().map_or_else(
+        || "Записей пока нет. Добавьте редакцию в самом конце дерева документа.".to_owned(),
+        |last| {
+            format!(
+                "Редакция {} от {} · {}. Дата утверждения совпадает с датой редакции.",
+                last.revision, last.date, last.author
+            )
+        },
+    );
+    fields = fields
+        .child(input(s, k, "meta.footer_text", "Нижний колонтитул", 1))
+        .child(ui::group_heading(
+            k,
+            "Лист регистрации изменений",
+            &revision,
+        ))
+        .child(
+            Button::new("Перейти к ЛРИ")
+                .on_press(|s: &mut State, tx: &mut Tx| {
+                    s.set_tab(0);
+                    s.active = LOG.into();
+                    s.tree.select(LOG);
+                    s.tree.reveal(LOG, tx);
+                    tx.focus("field-date", true);
+                })
+                .build(k)
+                .key("go-log"),
+        )
+        .child(ui::group_heading(
+            k,
+            "Код нового документа",
+            concat!(
+                "Подразделение, отдел, дисциплина, индекс и язык используются кнопкой ",
+                "«Предложить код» на вкладке «Документы». Код открытого файла сохраняется."
+            ),
+        ));
     for (flag, field, label) in [
-        (
-            "meta.division_enabled",
-            "meta.division_code",
-            "Подразделение",
-        ),
+        ("meta.division_enabled", "meta.division_code", "Отдел"),
         (
             "meta.discipline_enabled",
             "meta.discipline_code",
@@ -249,7 +284,11 @@ pub(super) fn settings(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
             })
             .build(k)
             .key(flag);
-        fields = fields.child(pair(check, render_field(field, "Код")));
+        fields = fields.child(if enabled {
+            pair(check, render_field(field, &format!("Код · {label}")))
+        } else {
+            check
+        });
     }
     let mut heading = row().w_full().center_y().gap(14.).child(
         text(format!("Реквизиты · {label}"))
@@ -274,7 +313,7 @@ pub(super) fn settings(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
                 .color(k.c.text_muted),
         );
     }
-    ui::panel(k)
+    ui::form_panel(k)
         .child(heading)
         .child(ui::scroll_view(k, fields).key("settings"))
 }

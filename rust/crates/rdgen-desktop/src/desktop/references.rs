@@ -233,6 +233,7 @@ pub(super) fn picker(
     )
     .label(format!("Выбор из справочника · {label}"))
     .current(selected)
+    .current_label(selected.map(|_| "Из списка"))
     .placeholder(if missing {
         "Свой текст"
     } else {
@@ -257,6 +258,50 @@ pub(super) fn picker(
                 .grow(1.)
                 .flex_basis(0.)
                 .min_w(0.),
+        )
+        .child(select)
+}
+
+/// The Avalonia language options are not part of the Obsidian catalogues.
+/// Keep custom values editable, including codes not listed in this menu.
+pub(super) fn language(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
+    const FIELD: &str = "meta.language_code";
+    let items = [
+        ("", "Русский без кода"),
+        ("Eng", "Английский"),
+        ("Rus", "Русский с кодом"),
+        ("Eng-Rus", "Английский и русский"),
+    ];
+    let select = Select::options(
+        "pick-language",
+        items
+            .into_iter()
+            .map(|(code, name)| SelectOption::new(code, name)),
+    )
+    .label("Выбор языка")
+    .width(152.)
+    .menu_width(252.)
+    .current(Some(&s.inputs[FIELD].text))
+    .open(s.references.open == Some(FIELD))
+    .on_toggle(|s: &mut State| {
+        s.references.open = (s.references.open != Some(FIELD)).then_some(FIELD)
+    })
+    .on_close(|s: &mut State| s.references.open = None)
+    .on_choose(|s: &mut State, id: &str, _: &mut Tx| {
+        s.references.open = None;
+        s.inputs.insert(FIELD.into(), TextEdit::new(id));
+        s.changed(FIELD);
+    })
+    .build(k, layer);
+    rune::row()
+        .gap(6.)
+        .w_full()
+        .items_end()
+        .child(
+            super::form::input(s, k, FIELD, "Код языка", 1)
+                .grow(1.)
+                .min_w(0.)
+                .flex_basis(0.),
         )
         .child(select)
 }

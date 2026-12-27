@@ -62,6 +62,15 @@ fn navigate(rt: &mut Runtime<State>, arrow: Key, id: &str) {
 fn tab(rt: &mut Runtime<State>, index: usize) {
     rt.update(|s, _| s.set_tab(index));
     settle(rt);
+    if rt.state.read.is_busy() {
+        let start = Instant::now();
+        while rt.state.read.is_busy() {
+            assert!(start.elapsed() < Duration::from_secs(30));
+            std::thread::yield_now();
+            rt.frame(1. / 60.);
+        }
+        settle(rt);
+    }
 }
 
 #[test]
@@ -194,16 +203,23 @@ fn rune_releases_form_and_saved_file_separately() {
     fill(&mut rt, "meta.approver", "Утверждающий стенда");
     fill(&mut rt, "meta.protocol", "TEST-001");
     click(&mut rt, "validate");
+    until(&mut rt, |s| s.job.is_none());
     assert!(rt.state.message.is_ok(), "{:?}", rt.state.message);
     click(&mut rt, "save");
+    until(&mut rt, |s| s.job.is_none());
     assert!(!rt.state.dirty(), "{:?}", rt.state.message);
     let original = fs::read_to_string("docs/ST-001.md").unwrap();
     assert!(original.contains("4.1 Сверка"));
     tab(&mut rt, 0);
     fill(&mut rt, TITLE, "Несохранённая версия");
-    click(&mut rt, "export-form");
+    key(&mut rt, Key::Command('e'));
     let exported = finish(&mut rt, false);
     assert!(exported.contains("Несохранённая версия"));
+    click(&mut rt, "release");
+    assert!(matches!(rt.state.dialog, Some(dialogs::Sheet::Release)));
+    click(&mut rt, "copy-release");
+    key(&mut rt, Key::Escape);
+    assert!(rt.state.dialog.is_none());
     assert!(rt.state.dirty());
     tab(&mut rt, 2);
     rt.update(|_, tx| tx.focus("saved", true));
@@ -221,6 +237,7 @@ fn rune_releases_form_and_saved_file_separately() {
     );
     click(&mut rt, "open");
     click(&mut rt, "discard-confirm");
+    until(&mut rt, |s| s.job.is_none());
     assert_eq!(rt.state.tab, 0);
     assert_eq!(
         rt.state.workspace.document().title(),
@@ -334,6 +351,7 @@ fn autosave_restores_tree_invalid_input_and_checks_source_version() {
     let mut rt = with_drafts();
     fill(&mut rt, TITLE, "Оригинал");
     click(&mut rt, "save");
+    until(&mut rt, |s| s.job.is_none());
     assert!(!rt.state.dirty(), "{:?}", rt.state.message);
     navigate(&mut rt, Key::Down, SCOPE);
     navigate(&mut rt, Key::Down, TERMS);
@@ -369,6 +387,7 @@ fn autosave_restores_tree_invalid_input_and_checks_source_version() {
         s.changed("term");
     });
     click(&mut rt, "save");
+    until(&mut rt, |s| s.job.is_none());
     assert!(rt.state.dirty());
     assert!(rt.state.message.as_ref().unwrap_err().contains("изменён"));
     assert_eq!(fs::read_to_string(path).unwrap(), modified);
@@ -492,6 +511,7 @@ fn rune_selects_a_type_and_preserves_a_pending_link() {
     click(&mut rt, "new-id");
     key(&mut rt, Key::Text("Basis-009".into()));
     click(&mut rt, "new");
+    until(&mut rt, |s| s.job.is_none());
     assert_eq!(rt.state.workspace.document().doc_type(), "Basis");
     navigate(&mut rt, Key::End, LOG);
     navigate(&mut rt, Key::Up, blocks::APPS);
@@ -641,3 +661,4 @@ fn autosave_restores_moved_tables_selection_and_incomplete_revision() {
     key(&mut rt, Key::Text("Новый текст".into()));
     assert_eq!(rt.state.inputs["a1.t1.body"].text, "Новый текст");
 }
+mod interaction;
