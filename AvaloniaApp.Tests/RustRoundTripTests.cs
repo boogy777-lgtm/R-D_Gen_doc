@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Text;
 using System.Text.Json;
 using AvaloniaApp.Models;
 using AvaloniaApp.Services;
@@ -263,21 +265,29 @@ public sealed class RustRoundTripTests
             using var child = Process.Start(settings) ?? throw new InvalidOperationException("Cannot launch Rune");
             try
             {
-                while (!child.HasExited && child.MainWindowHandle == IntPtr.Zero
-                    && clock.Elapsed < TimeSpan.FromSeconds(45))
+                // Rune also creates a visible, cloaked event target. Process.MainWindowHandle
+                // can pick that helper before the actual editor exists.
+                var window = IntPtr.Zero;
+                var titles = new HashSet<string>();
+                while (!child.HasExited && clock.Elapsed < TimeSpan.FromSeconds(45))
                 {
+                    window = EditorWindow.Find(child.Id, titles);
+                    if (window != IntPtr.Zero)
+                    {
+                        break;
+                    }
+
                     await Task.Delay(50);
-                    child.Refresh();
                 }
 
                 Assert.False(child.HasExited, "The desktop process exited before it created a window");
-                Assert.NotEqual(IntPtr.Zero, child.MainWindowHandle);
-                Assert.Contains("Генератор документации", child.MainWindowTitle, StringComparison.Ordinal);
-                Assert.True(child.Responding);
+                Assert.True(window != IntPtr.Zero, $"Editor window not found. Observed {string.Join(", ", titles)}");
                 var handleMs = clock.ElapsedMilliseconds;
+                Assert.True(EditorWindow.Responds(window), "The editor did not process WM_NULL");
                 await Task.Delay(500);
                 child.Refresh();
-                Assert.True(child.Responding);
+                Assert.Equal(window, EditorWindow.Find(child.Id, titles));
+                Assert.True(EditorWindow.Responds(window), "The editor stopped responding");
                 var measurement = new
                 {
                     windowHandleMs = handleMs,
@@ -286,7 +296,7 @@ public sealed class RustRoundTripTests
                     peakWorkingSetBytes = child.PeakWorkingSet64,
                     cpuRenderer = true,
                 };
-                Assert.True(child.CloseMainWindow());
+                Assert.True(EditorWindow.Close(window), "Cannot request WM_CLOSE on the editor");
                 await child.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(20));
                 Assert.Equal(0, child.ExitCode);
                 Assert.False(File.Exists(Path.Combine(work.FullName, "template.db")));
@@ -311,6 +321,62 @@ public sealed class RustRoundTripTests
         {
             work.Delete(recursive: true);
         }
+    }
+
+    private static class EditorWindow
+    {
+        private delegate bool WindowVisitor(IntPtr handle, IntPtr state);
+
+        public static IntPtr Find(int processId, HashSet<string> titles)
+        {
+            var result = IntPtr.Zero;
+            EnumWindows(
+                (handle, _) =>
+                {
+                    GetWindowThreadProcessId(handle, out var owner);
+                    if (owner == processId && IsWindowVisible(handle))
+                    {
+                        var title = new StringBuilder(512);
+                        GetWindowTextW(handle, title, title.Capacity);
+                        var value = title.ToString();
+                        titles.Add(value);
+                        if (value.Contains("Генератор документации", StringComparison.Ordinal))
+                        {
+                            result = handle;
+                            return false;
+                        }
+                    }
+
+                    return true;
+                },
+                IntPtr.Zero);
+            return result;
+        }
+
+        public static bool Responds(IntPtr handle) =>
+            SendMessageTimeoutW(handle, 0, IntPtr.Zero, IntPtr.Zero, 2, 10000, out _) != IntPtr.Zero;
+
+        public static bool Close(IntPtr handle) =>
+            PostMessageW(handle, 0x0010, IntPtr.Zero, IntPtr.Zero);
+
+        [DllImport("user32.dll", ExactSpelling = true)]
+        private static extern bool EnumWindows(WindowVisitor visitor, IntPtr state);
+
+        [DllImport("user32.dll", ExactSpelling = true)]
+        private static extern uint GetWindowThreadProcessId(IntPtr handle, out uint processId);
+
+        [DllImport("user32.dll", ExactSpelling = true)]
+        private static extern bool IsWindowVisible(IntPtr handle);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+        private static extern int GetWindowTextW(IntPtr handle, StringBuilder title, int capacity);
+
+        [DllImport("user32.dll", ExactSpelling = true)]
+        private static extern IntPtr SendMessageTimeoutW(
+            IntPtr handle, uint message, IntPtr wParam, IntPtr lParam, uint flags, uint timeout, out UIntPtr result);
+
+        [DllImport("user32.dll", ExactSpelling = true)]
+        private static extern bool PostMessageW(IntPtr handle, uint message, IntPtr wParam, IntPtr lParam);
     }
 
     private sealed class WindowsDesktopFactAttribute : FactAttribute
