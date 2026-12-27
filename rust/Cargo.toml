@@ -1,4 +1,17 @@
 [workspace]
 resolver = "3"
-members = ["crates/document-core", "crates/editor", "crates/markdown", "crates/storage", "crates/rdgen", "crates/word"]
+members = [
+    "crates/document-core",
+    "crates/editor",
+    "crates/markdown",
+    "crates/storage",
+    "crates/rdgen",
+    "crates/word",
+    "crates/apple-kit",
+    "crates/rdgen-desktop",
+]
 
+[workspace.dependencies]
+rune = { git = "https://github.com/anomalyco/rune", rev = "ee0e9ea45583597d8e8504ce4a0e848604ac501b", default-features = false, features = ["png", "embedded-sans", "text-edit", "cpu-boot", "accessibility", "uber-shaders", "x11"] }
+rune-kit-core = { git = "https://github.com/anomalyco/rune", rev = "ee0e9ea45583597d8e8504ce4a0e848604ac501b", default-features = false, features = ["table", "menu"] }
+rune-headless = { git = "https://github.com/anomalyco/rune", rev = "ee0e9ea45583597d8e8504ce4a0e848604ac501b" }
