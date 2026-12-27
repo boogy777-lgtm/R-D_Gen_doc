@@ -37,6 +37,11 @@ fn split_frontmatter(text: &str) -> Result<(&str, &str), String> {
 }
 
 impl StExporter {
+    pub fn has_approval(&self, document: &Document) -> bool {
+        !document.meta("approver_role").trim().is_empty()
+            || !self.profile.approver_role.trim().is_empty()
+    }
+
     /// Like the C# TemplateLoader, use the Markdown template to determine the profile.
     /// The title and main content come from the same document snapshot as the MD file.
     pub fn new(template: &str) -> Result<Self, String> {

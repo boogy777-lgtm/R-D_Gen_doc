@@ -6,6 +6,9 @@ use storage::{Artifact, Manifest, Publication, Status, Writer, digest};
 
 fn completed(m: &Manifest) -> Value {
     let mut reply = json!({"ok":true,"state":"completed","doc_id":m.doc_id,"revision":m.revision,"etag":m.etag,"files":m.files,"missing":m.missing});
+    if m.files.contains_key("docx") {
+        reply["template"] = json!(m.template);
+    }
     if let Some(backup) = &m.backup {
         reply["backup"] = json!(backup)
     }
@@ -20,13 +23,16 @@ fn validate(req: &Request) -> Result<()> {
         output.formats.as_slice(),
     ) {
         (Mode::Draft, _, Some(_), [Format::Md]) => Ok(()),
+        (Mode::Release, _, Some(_), [Format::Md, Format::Docx] | [Format::Docx, Format::Md]) => {
+            Ok(())
+        }
         (Mode::Update, Source::File { file, .. }, None, [Format::Md])
             if file.starts_with("docs/") =>
         {
             Ok(())
         }
         _ => Err(Failure::invalid(
-            "Для draft задайте dir в out/ и formats [md]. Для update укажите исходник docs/ с if_match без dir",
+            "Для release задайте dir в out/ и formats [md, docx], для draft — [md]. Для update укажите исходник docs/ с if_match без dir",
         )),
     }
 }
@@ -84,7 +90,53 @@ pub fn process(req: Request, query: bool, dry: bool) -> Result<Value> {
     if !storage::safe_name(doc.doc_id()) {
         return Err(storage::Error::Path.into());
     }
-    let missing = doc.missing();
+    let mut missing = doc.missing();
+    let release = req.output.mode == Mode::Release;
+    let export_error = |message: String| {
+        Failure::new(
+            5,
+            "WORD_EXPORT",
+            message,
+            "Проверьте шаблон ST и блоки документа, сохраните копию Markdown",
+        )
+    };
+    let exporter = if release {
+        if doc.doc_type() != "ST" {
+            return Err(Failure::new(
+                3,
+                "UNSUPPORTED_PROFILE",
+                "Экспорт Word проверяется только для ST",
+                "Сохраните Markdown с mode=draft",
+            ));
+        }
+        let profile = word::StExporter::new(&profile).map_err(export_error)?;
+        if profile.has_approval(&doc) {
+            for field in document_core::catalog()
+                .iter()
+                .filter(|f| matches!(f.key, "meta.approver" | "meta.protocol"))
+            {
+                let value = doc.meta(field.key.trim_start_matches("meta.")).trim();
+                if (value.is_empty() || value == field.placeholder || matches!(value, "XX" | "ХХ"))
+                    && !missing.contains(&field.key)
+                {
+                    missing.push(field.key);
+                }
+            }
+        }
+        if !missing.is_empty() {
+            let mut err = Failure::new(
+                3,
+                "MISSING_REQUIRED",
+                "Недостаточно данных для выпуска",
+                "Заполните missing. Для ЛРИ используйте revision.append",
+            );
+            err.missing = missing;
+            return Err(err);
+        }
+        Some(profile)
+    } else {
+        None
+    };
     let editor = Editor::new(Codec);
     let text = editor.preview(&doc).map_err(Failure::codec)?;
     let (path, backup) = if let Some(dir) = &req.output.dir {
@@ -116,8 +168,30 @@ pub fn process(req: Request, query: bool, dry: bool) -> Result<Value> {
     if text.len() > 8 * 1024 * 1024 {
         return Err(storage::Error::Limit.into());
     }
-    let files = BTreeMap::from([("md".into(), Artifact::new(path, text.as_bytes()))]);
+    let mut files = BTreeMap::from([("md".into(), Artifact::new(path, text.as_bytes()))]);
+    let binary = if let Some(exporter) = exporter {
+        let path = format!(
+            "{}/{}.docx",
+            req.output.dir.as_deref().ok_or(storage::Error::Path)?,
+            doc.doc_id()
+        );
+        storage::checked(&path)?;
+        let bytes = editor.export_form(&doc, &exporter).map_err(export_error)?;
+        if bytes.len() > 64 * 1024 * 1024 {
+            return Err(storage::Error::Limit.into());
+        }
+        files.insert("docx".into(), Artifact::new(path, &bytes));
+        Some(bytes)
+    } else {
+        None
+    };
     let manifest = Manifest {
+        template: if profile == crate::TEST_TEMPLATE {
+            "synthetic"
+        } else {
+            crate::TEMPLATE
+        }
+        .into(),
         request_id: req.request_id,
         fingerprint,
         doc_id: doc.doc_id().into(),
@@ -136,7 +210,7 @@ pub fn process(req: Request, query: bool, dry: bool) -> Result<Value> {
     let job = Publication {
         manifest: &manifest,
         md: text.as_bytes(),
-        docx: None,
+        docx: binary.as_deref(),
         input: input.as_ref(),
     };
     writer.expect("write mode").publish(job, || {

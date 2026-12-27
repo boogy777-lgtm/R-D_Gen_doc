@@ -1,0 +1,9 @@
+{
+  "dependencies": {
+    "@opencode/codemode": "^2.6.7",
+    "effect": "^4.1.0",
+    "js-tiktoken": "^1.0.21"
+  },
+  "name": "rdgen-code-mode-test",
+  "private": true
+}

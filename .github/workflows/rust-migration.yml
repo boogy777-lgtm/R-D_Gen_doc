@@ -24,3 +24,38 @@ jobs:
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - run: cargo test --locked --workspace
       - run: cargo build --locked --release --target x86_64-pc-windows-msvc
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Verify the native release with the C# parser and OpenXmlValidator
+        working-directory: .
+        run: |
+          $bin = Resolve-Path rust/target/x86_64-pc-windows-msvc/release/rdgen.exe
+          $sandbox = Join-Path $env:RUNNER_TEMP rdgen
+          New-Item -ItemType Directory -Path $sandbox | Out-Null
+          Copy-Item Migration/fixtures/release.json $sandbox
+          Push-Location $sandbox
+          try {
+            & $bin run --request release.json --json
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            $env:RDGEN_RELEASE = (Resolve-Path out/ST-001-r1).Path
+          } finally {
+            Pop-Location
+          }
+          dotnet test AvaloniaApp.Tests --filter FullyQualifiedName~RustRoundTripTests
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Exercise OpenCode Code Mode against rdgen.exe
+        working-directory: Migration/codemode
+        run: |
+          npm ci --no-audit --no-fund --ignore-scripts
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node verify.mjs ../../rust/target/x86_64-pc-windows-msvc/release/rdgen.exe
+      - name: Save synthetic test output
+        uses: actions/upload-artifact@v4
+        with:
+          name: rdgen-st-test
+          path: ${{ runner.temp }}/rdgen/out/ST-001-r1/
+          if-no-files-found: error
+          retention-days: 7
