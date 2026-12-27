@@ -15,6 +15,10 @@ import time
 
 MODEL = "localprobe/probe"
 COMMAND = "rdgen run --request release.json --json"
+INSPECT = "rdgen inspect --input docs/ST-001.md --select body.sections,missing --json"
+RUN = "rdgen run --request .rdgen/job.json --json"
+JOB = ".rdgen/job.json"
+SCRIPTS = Path(__file__).resolve().parent / "codemode"
 PROGRAM = """const r = await tools.shell({command:"rdgen run --request release.json --json"})
 if (r.exitCode!==0 || r.truncated) return {exitCode:r.exitCode,error:r.output}
 const result=JSON.parse(r.output)
@@ -33,7 +37,7 @@ class Provider(BaseHTTPRequestHandler):
         self.server.calls.append((tools, result))
         if first and tools == ["execute"]:
             call = {"index": 0, "type": "function", "id": "call_rdgen_01",
-                    "function": {"name": "execute", "arguments": json.dumps({"code": PROGRAM})}}
+                    "function": {"name": "execute", "arguments": json.dumps({"code": self.server.program})}}
             msg = {"role": "assistant", "tool_calls": [call]}
             finish = "tool_calls"
         else:
@@ -50,10 +54,15 @@ class Provider(BaseHTTPRequestHandler):
         self.wfile.write(b"data: [DONE]\n\n")
 
 
-def check(opencode, rdgen, fixture, work, server):
+def check(opencode, rdgen, work, server, *, edit):
+    server.calls = []
+    server.program = (SCRIPTS / "edit.js.txt").read_text(encoding="utf-8") if edit else PROGRAM
+    actions = [INSPECT, RUN] if edit else [COMMAND]
+    permission = {"*": "deny", "execute": "allow", "shell": {"*": "deny", **dict.fromkeys(actions, "allow")}}
+    if edit:
+        permission["edit"] = {"*": "deny", JOB: "allow", str(work / JOB): "allow"}
     home = work / "home"
     home.mkdir()
-    (work / "release.json").write_bytes(fixture.read_bytes())
     url = f"http://127.0.0.1:{server.server_port}/v1"
     config = {
         "experimental": {"full_codemode": True},
@@ -63,7 +72,7 @@ def check(opencode, rdgen, fixture, work, server):
             "options": {"baseURL": url},
             "models": {"probe": {"name": "probe", "tool_call": True,
                                  "limit": {"context": 65536, "output": 4096}}}}},
-        "permission": {"*": "deny", "execute": "allow", "shell": {"*": "deny", COMMAND: "allow"}},
+        "permission": permission,
         "snapshot": False, "autoupdate": False,
     }
     (work / "opencode.json").write_text(json.dumps(config), encoding="utf-8")
@@ -91,29 +100,72 @@ def check(opencode, rdgen, fixture, work, server):
     state = steps[0]["state"]
     nested = state["metadata"]["metadata"]["toolCalls"]
     expected = [{"tool": "shell", "status": "completed", "input": {"command": COMMAND}}]
+    if edit:
+        content = (work / JOB).read_text(encoding="utf-8")
+        if len(json.loads(content)["ops"]) != 6:
+            raise ValueError("Expected a single batch of six operations")
+        expected = [
+            {"tool": "shell", "status": "completed", "input": {"command": INSPECT}},
+            {"tool": "write", "status": "completed", "input": {"path": JOB, "content": content}},
+            {"tool": "shell", "status": "completed", "input": {"command": RUN, "timeout": 60000}},
+        ]
     if state["status"] != "completed" or nested != expected or server.calls[-1][1] != state["output"]:
-        raise ValueError("Code Mode did not deliver the expected shell result")
+        raise ValueError("Code Mode did not deliver the expected tool calls and response")
     output = json.loads(state["output"])
-    manifest = json.loads((work / "out/ST-001-r1/manifest.json").read_bytes())
-    expected_output = {"ok": True, "doc_id": "ST-001", "revision": "1"}
+    folder = "out/ST-001-r2" if edit else "out/ST-001-r1"
+    manifest = json.loads((work / folder / "manifest.json").read_bytes())
+    expected_output = {"doc_id": "ST-001", "revision": "1"}
+    if edit:
+        expected_output["files"] = manifest["files"]
+    else:
+        expected_output["ok"] = True
     for ext in ["md", "docx"]:
-        name = f"out/ST-001-r1/ST-001.{ext}"
-        expected_output[ext] = name
+        name = f"{folder}/ST-001.{ext}"
+        if not edit:
+            expected_output[ext] = name
         artifact = {"path": name, "sha256": sha256((work / name).read_bytes()).hexdigest()}
         if manifest["files"][ext] != artifact:
             raise ValueError(f"Unexpected {ext} checksum")
     if output != expected_output or manifest["missing"]:
         raise ValueError("Unexpected release result")
-    print(json.dumps({"execute": 1, "shell": 1, "retries": 0, "wall_ms": elapsed,
+    print(json.dumps({"scenario": "edit" if edit else "create", "execute": 1,
+                      "calls": [step["tool"] for step in nested], "retries": 0, "wall_ms": elapsed,
                       "execute_ms": state["time"]["end"] - state["time"]["start"],
                       "response_bytes": len(state["output"].encode()), "result": output}))
+    return work / folder
+
+
+def examples(opencode, rdgen, fixture, root, server):
+    create, edit = root / "create", root / "edit"
+    create.mkdir()
+    (create / "release.json").write_bytes(fixture.read_bytes())
+    first = check(opencode, rdgen, create, server, edit=False)
+    original = (first / "ST-001.md").read_text(encoding="utf-8")
+    for remove, replace in (
+        ("Проверка комплекта документации", "Исходное название"),
+        ("Комплекты проектной документации.", "Исходная область."),
+        ("Проверить комплектность перед передачей документации.", "Исходная цель."),
+        ("- **ЛРИ** — Лист регистрации изменений\n", ""),
+        ("## 4.1 Сверка\n\nСверить состав комплекта с ведомостью.\n\n", ""),
+    ):
+        if original.count(remove) != 1:
+            raise ValueError("Unexpected ST fixture")
+        original = original.replace(remove, replace)
+    (edit / "docs").mkdir(parents=True)
+    (edit / ".rdgen").mkdir()
+    source = edit / "docs/ST-001.md"
+    source.write_bytes(original.encode())
+    second = check(opencode, rdgen, edit, server, edit=True)
+    if source.read_bytes() != original.encode():
+        raise ValueError("Release modified the input Markdown")
+    subprocess.run([sys.executable, SCRIPTS / "check_edit.py", second / "ST-001.md",
+                    second / "ST-001.docx"], check=True)
 
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as work, ThreadingHTTPServer(("127.0.0.1", 0), Provider) as server:
-        server.calls = []
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
-            check(*(Path(arg).resolve() for arg in sys.argv[1:]), Path(work), server)
+            examples(*(Path(arg).resolve() for arg in sys.argv[1:]), Path(work), server)
         finally:
             server.shutdown()
