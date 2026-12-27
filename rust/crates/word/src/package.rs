@@ -64,6 +64,11 @@ fn emit(node: Node<'_, '_>, source: &str, out: &mut String, state: &mut State) {
         // docx-rs prepends docDefaults and an empty Normal even when the
         // caller defines Normal. Keeping both changes font metrics in Writer.
         "docDefaults" => false,
+        // The extra built-in list supplied by docx-rs is unused. The exporter
+        // defines its own bullet and decimal lists numbered 2 and higher.
+        "abstractNum" | "num" => !node
+            .attributes()
+            .any(|a| matches!(a.name(), "abstractNumId" | "numId") && a.value() == "1"),
         "style" if normal => node
             .children()
             .any(|n| n.has_tag_name("rPr") && n.has_children()),
@@ -154,7 +159,8 @@ fn emit(node: Node<'_, '_>, source: &str, out: &mut String, state: &mut State) {
             "rPr",
         ],
         "rPr" => &[
-            "rStyle", "rFonts", "b", "bCs", "i", "iCs", "strike", "color", "sz", "szCs", "u", "shd",
+            "rStyle", "rFonts", "b", "bCs", "i", "iCs", "strike", "vanish", "color", "sz", "szCs",
+            "u", "shd",
         ],
         "tblPr" => &["tblW", "jc", "tblInd", "tblBorders"],
         _ => &[],
@@ -189,6 +195,17 @@ fn emit(node: Node<'_, '_>, source: &str, out: &mut String, state: &mut State) {
         for child in props {
             emit(child, source, out, state);
         }
+    }
+    // docx-rs 0.4.22 lacks tblHeader. Only a repeatable first body row
+    // receives cantSplit from the Markdown table converter.
+    if name == "trPr"
+        && first.has_tag_name("cantSplit")
+        && node.parent().is_some_and(|row| {
+            row.prev_sibling_element()
+                .is_none_or(|p| !p.has_tag_name("tr"))
+        })
+    {
+        out.push_str("<w:tblHeader/>");
     }
     out.push_str(&source[last.range().end..node.range().end]);
 }

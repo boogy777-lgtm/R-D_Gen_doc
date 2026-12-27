@@ -13,6 +13,10 @@ pub(crate) struct Cell {
 }
 
 impl Cell {
+    pub fn starts_vertical_merge(&self) -> bool {
+        matches!(self.vertical, Some(VMergeType::Restart))
+    }
+
     pub fn format(&self, mut cell: TableCell) -> Option<TableCell> {
         if self.span == 0 {
             return None;

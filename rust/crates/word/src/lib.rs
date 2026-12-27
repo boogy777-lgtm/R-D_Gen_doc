@@ -1,5 +1,7 @@
 //! WordprocessingML adapter shared by all document types. Requires neither Word nor Avalonia.
+mod anchors;
 mod blocks;
+mod diagrams;
 mod grid;
 mod layout;
 mod media;
@@ -7,7 +9,7 @@ mod package;
 mod template;
 
 pub use media::{is_raster, visit_images};
-pub use template::resolve_template;
+pub use template::{expand_template, resolve_template, template_metadata};
 
 use document_core::{Document, TYPES};
 use editor::WordExporter;

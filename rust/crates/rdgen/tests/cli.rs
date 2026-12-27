@@ -522,3 +522,47 @@ fn raw_addresses_keep_their_original_targets_after_moves_and_deletions() {
     );
     assert!(!dir.path().join("out/stale").exists());
 }
+
+#[test]
+fn factory_profiles_hms_shield_and_settings_round_trip() {
+    let root = tempdir().unwrap();
+    let dir = root.path();
+    let factory = dir.join("factory");
+    fs::create_dir_all(factory.join("_shields")).unwrap();
+    fs::write(dir.join("appsettings.json"),r#"{"FactoryPaths":{"Root":"missing"},"ConnectionStrings":{"DraftsDb":"Data Source=private.db"}}"#).unwrap();
+    fs::write(
+        dir.join("appsettings.Development.json"),
+        r#"{"FactoryPaths":{"Root":"factory"}}"#,
+    )
+    .unwrap();
+    for kind in document_core::TYPES {
+        let path = factory.join(format!("T_{kind}.md"));
+        let name = format!("Shield_{kind}");
+        fs::write(
+            factory.join("_shields").join(format!("{name}.md")),
+            "> [!shield] Защита {{DocId}}",
+        )
+        .unwrap();
+        fs::write(path,format!("---\ndoc_type: {kind}\napprover_role: Комиссия\n---\n<% tp.file.include(\"[[{name}]]\") %>\n# {{{{Title}}}}\n> [!abstract] <% tp.frontmatter.domain %>\n## 4 Сводка\n<% tp.file.cursor(1) %>\n- [x] RACI / JSA / KPI\n## Лист регистрации изменений\n_______\nПример")).unwrap();
+    }
+    let profiles = call(dir, &["templates"], &Value::Null, 0);
+    let list = profiles["templates"].as_array().unwrap();
+    assert_eq!(list.len(), 7);
+    for (kind, hms) in document_core::TYPES.iter().zip([0, 1, 2, 3, 4, 5, -1]) {
+        let item = list.iter().find(|item| item["doc_type"] == *kind).unwrap();
+        assert_eq!(item["hms_level"], hms);
+        assert_eq!(item["approver_role"], "Комиссия");
+    }
+    let result = run(dir, &release(), 0);
+    assert_eq!(result["template"], "T_ST.md");
+    let file = result["files"]["md"]["path"].as_str().unwrap();
+    let original = fs::read(dir.join(file)).unwrap();
+    let view = call(dir, &["templates", "--input", file], &Value::Null, 0);
+    let body = view["preview"].as_str().unwrap();
+    assert!(body.contains("Защита ST-001") && body.contains("Проверка комплекта документации"));
+    assert!(!body.contains("tp.file.") && !body.contains("tp.frontmatter."));
+    assert_eq!(fs::read(dir.join(file)).unwrap(), original);
+    assert!(!dir.join("private.db").exists());
+    fs::copy(factory.join("T_ST.md"), factory.join("T_duplicate.md")).unwrap();
+    call(dir, &["templates"], &Value::Null, 5);
+}
