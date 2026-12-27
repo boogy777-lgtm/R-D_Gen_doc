@@ -1,0 +1,133 @@
+use document_core::{Command, Document, TYPES};
+use markdown::{decode, encode};
+use serde_json::{Value, json};
+
+const CSHARP: &str = include_str!("../../../../Migration/fixtures/csharp/ST-001.md");
+const CONTRACT: &str = include_str!("../../../../Migration/fixtures/csharp/contract.json");
+const RELEASE: &str = include_str!("../../../../Migration/fixtures/release.json");
+
+fn command(value: Value) -> Command {
+    serde_json::from_value(value).unwrap()
+}
+
+#[test]
+fn seven_types_match_csharp_starters_and_roundtrip() {
+    let expected: Value = serde_json::from_str(CONTRACT).unwrap();
+    assert_eq!(TYPES.len(), expected["Types"].as_object().unwrap().len());
+    for kind in TYPES {
+        let doc = Document::new(kind, "T-001").unwrap();
+        let sections = expected["Types"][*kind].as_array().unwrap();
+        assert_eq!(doc.sections().len(), sections.len());
+        for (i, (s, reference)) in doc.sections().iter().zip(sections).enumerate() {
+            assert_eq!(s.number, (i + 4).to_string());
+            assert_eq!(reference["Title"], s.title);
+            assert_eq!(reference["Body"], s.body);
+        }
+        let text = encode(&doc).unwrap();
+        assert_eq!(decode(&text).unwrap(), doc);
+        assert_eq!(encode(&doc).unwrap(), text);
+    }
+}
+
+#[test]
+fn csharp_tree_and_st_release_have_same_edited_fields() {
+    let source = decode(CSHARP).unwrap();
+    assert_eq!(source.sections()[1].number, "4.1");
+    assert_eq!(source.sections()[1].parent_id.as_deref(), Some("s4"));
+    assert_eq!(source.snapshot().appendices.len(), 1);
+    assert_eq!(encode(&source).unwrap(), CSHARP);
+    let release: Value = serde_json::from_str(RELEASE).unwrap();
+    let mut doc = Document::new("ST", "ST-001").unwrap();
+    for op in release["ops"].as_array().unwrap() {
+        doc.apply(command(op.clone())).unwrap();
+    }
+    assert_eq!(doc.missing(), Vec::<&str>::new());
+    for key in [
+        "meta.title",
+        "meta.doc_id",
+        "meta.revision",
+        "meta.author",
+        "body.purpose",
+        "body.scope",
+        "body.terms",
+        "body.change_log",
+        "body.sections",
+    ] {
+        assert_eq!(doc.field(key), source.field(key), "{key}");
+    }
+    let text = encode(&doc).unwrap();
+    assert!(text.contains("\n## 4.1 Сверка\n"));
+    assert_eq!(decode(&text).unwrap(), doc);
+}
+
+#[test]
+fn yaml_preserves_extras_and_lexical_revision() {
+    let raw = "\u{feff}---\r\ndocument_code: T-001\r\ndomain: отдел\r\ndoc_type: ST\r\nrevision: 3.10\r\nindex_code: 001\r\ntags: [тег, два]\r\ncustom: {ok: true, nested: [2,3]}\r\n---\r\n## 1 Цель\r\n\r\n[[Текст]]";
+    let mut doc = decode(raw).unwrap();
+    assert_eq!(encode(&doc).unwrap(), raw);
+    assert_eq!(doc.meta("index_code"), "001");
+    assert_eq!(doc.meta("department"), "Бывший домен: отдел");
+    assert_eq!(doc.revision(), "3.10");
+    doc.apply(command(
+        json!({"op":"set","field":"meta.title","value":"Один\nДва"}),
+    ))
+    .unwrap();
+    let read = decode(&encode(&doc).unwrap()).unwrap();
+    assert_eq!(read.field("extra.tags"), Some(json!(["тег", "два"])));
+    assert_eq!(
+        read.field("extra.custom"),
+        Some(json!({"ok":true,"nested":[2,3]}))
+    );
+    assert_eq!(read, doc);
+}
+
+#[test]
+fn tables_are_numbered_across_appendices_and_fences_are_not_headings() {
+    let mut doc = Document::new("ST", "T-001").unwrap();
+    for i in [1, 2] {
+        doc.apply(command(json!({"op":"add","field":"body.appendices","value":{"title":format!("Форма {i}"),"tables":[{"title":"Тест","body":"```\n## 1 Цель\n```"}]}}))).unwrap();
+    }
+    let text = encode(&doc).unwrap();
+    assert!(text.contains("### Таблица 2: Тест"));
+    assert_eq!(decode(&text).unwrap(), doc);
+}
+
+#[test]
+fn malformed_or_ambiguous_documents_do_not_silently_change_model() {
+    for raw in [
+        "---\ndoc_id: [\n---\n## 1 Цель",
+        "---\ndoc_id: A\ndoc_id: B\n---\n## 1 Цель",
+        "---\ndoc_id: A\nversion: old\n---\n## 1 Цель",
+        "---\ndoc_id: A\ndoc_type: ST\n---\n### 4.1 orphan",
+        "---\ndoc_id: A\ndoc_type: ST\n---\n## 4 first\n\n## 4 duplicate",
+    ] {
+        assert!(decode(raw).is_err(), "{raw}");
+    }
+    let mut doc = Document::new("ST", "T-001").unwrap();
+    doc.apply(command(
+        json!({"op":"set","field":"body.purpose","value":"a\n## 2 Область применения\nextra"}),
+    ))
+    .unwrap();
+    assert!(encode(&doc).is_err());
+}
+
+#[test]
+fn empty_csharp_starter_term_is_not_data_and_a_broken_log_cannot_be_truncated() {
+    let source = CSHARP.replace("- **ЛРИ** — Лист регистрации изменений", "-  — ");
+    let doc = decode(&source).unwrap();
+    assert!(doc.terms().is_empty());
+    assert_eq!(encode(&doc).unwrap(), source);
+    let broken = source.replace("Первый выпуск |", r"Первый выпуск | хвост\|");
+    assert!(decode(&broken).is_err());
+}
+
+#[test]
+fn body_only_change_keeps_unknown_yaml_lexemes_and_comments() {
+    let head = "\u{feff}---\r\ndoc_id: ST-001\r\ncustom: 001 # код\r\nx: 3.10\r\n---\r\n";
+    let mut doc = decode(&format!("{head}\r\n## 1 Цель\r\n\r\nБыло")).unwrap();
+    doc.apply(command(
+        json!({"op":"set","field":"body.purpose","value":"Стало"}),
+    ))
+    .unwrap();
+    assert!(encode(&doc).unwrap().starts_with(head));
+}

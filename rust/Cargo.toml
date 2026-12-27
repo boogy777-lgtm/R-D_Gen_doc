@@ -1,0 +1,4 @@
+[workspace]
+resolver = "3"
+members = ["crates/document-core", "crates/editor", "crates/markdown", "crates/storage", "crates/rdgen"]
+

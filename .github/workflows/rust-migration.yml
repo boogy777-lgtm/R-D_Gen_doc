@@ -1,0 +1,26 @@
+name: Rust migration
+on:
+  pull_request:
+    paths:
+      - 'rust/**'
+      - 'Migration/**'
+      - 'AvaloniaApp.Tests/*RoundTripTests.cs'
+      - '.github/workflows/rust-migration.yml'
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal --component clippy,rustfmt
+      - run: cargo fmt --all -- --check
+      - run: python check-boundaries.py
+      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - run: cargo test --locked --workspace
+      - run: cargo build --locked --release --target x86_64-pc-windows-msvc
