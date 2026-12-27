@@ -121,6 +121,11 @@ impl From<storage::Error> for Failure {
     fn from(error: storage::Error) -> Self {
         use storage::Error::*;
         let (exit, code, action) = match error {
+            Reference(_) => (
+                3,
+                "INVALID_REFERENCE",
+                "Сверьте YAML и коды карточек. После исправления повторите rdgen index",
+            ),
             Path | Limit => (
                 2,
                 "INVALID_INPUT",

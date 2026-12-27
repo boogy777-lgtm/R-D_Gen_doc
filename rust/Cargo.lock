@@ -1585,6 +1585,7 @@ version = "0.1.0"
 dependencies = [
  "rustix",
  "serde",
+ "serde-saphyr",
  "serde_json",
  "sha2",
  "tempfile",

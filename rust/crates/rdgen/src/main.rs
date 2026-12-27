@@ -1,3 +1,4 @@
+mod index;
 mod protocol;
 mod run;
 
@@ -50,6 +51,15 @@ enum Action {
         request: String,
         #[arg(long)]
         dry_run: bool,
+    },
+    /// Проверка представлений и справочников Obsidian в docs/
+    Index {
+        /// С этим etag создать только отсутствующие файлы
+        #[arg(long)]
+        if_match: Option<String>,
+        /// Перечитать один справочник без записи
+        #[arg(long, conflicts_with = "if_match", value_parser = ["types", "departments", "roles", "statuses", "disciplines"])]
+        catalog: Option<String>,
     },
     /// Проверка результата по исходному заданию
     Status {
@@ -164,6 +174,9 @@ fn execute(cli: Cli, id: &mut Option<String>) -> Result<Value> {
             cursor,
         } => inspect(&input, select, node, limit, cursor),
         Action::Run { request, dry_run } => run::process(job(&request, id)?, false, dry_run),
+        Action::Index { if_match, catalog } => {
+            index::process(if_match.as_deref(), catalog.as_deref())
+        }
         Action::Status { request } => run::process(job(&request, id)?, true, false),
     }
 }

@@ -302,3 +302,6 @@ fn release_from_file_is_bound_to_the_source_and_profile() {
     assert!(copy.contains("Внешняя проверка."));
     assert!(copy.contains("## 4.1 Сверка"));
 }
+
+#[path = "cases/obsidian.rs"]
+mod obsidian;

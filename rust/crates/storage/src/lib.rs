@@ -1,5 +1,6 @@
 //! Storage for a single isolated workspace. The journal never contains document bodies.
 mod document;
+pub mod obsidian;
 mod paths;
 pub use paths::{checked, output, read, read_limited, safe_name, source};
 use serde::{Deserialize, Serialize};
@@ -24,6 +25,8 @@ pub enum Error {
     Damaged,
     #[error("Ошибка файловой системы ({0})")]
     Io(#[from] io::Error),
+    #[error("Проверьте имя файла, YAML и уникальность кода в справочнике {0}")]
+    Reference(String),
     #[error("Ошибка формата журнала")]
     Journal(#[from] serde_json::Error),
 }
