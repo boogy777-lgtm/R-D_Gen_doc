@@ -71,7 +71,7 @@ impl<'de> serde::Deserialize<'de> for FrontMatter {
     }
 }
 
-fn read_yaml(yaml: &str, data: &mut Snapshot) -> Result<(), Error> {
+pub(crate) fn read_yaml(yaml: &str, data: &mut Snapshot) -> Result<(), Error> {
     let FrontMatter(fields) = serde_saphyr::from_str(yaml).map_err(|_| Error::Yaml)?;
     if fields.contains_key("basis_card") || fields.contains_key("version") {
         return Err(Error::Legacy);

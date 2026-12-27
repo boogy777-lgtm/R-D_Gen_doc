@@ -215,7 +215,7 @@ impl Document {
         if field.starts_with("body.") && field != "body.change_log" {
             self.body_changed = true;
         } else {
-            self.original = None;
+            self.metadata_changed = true;
         }
         Ok(ChangeSet { field, id })
     }

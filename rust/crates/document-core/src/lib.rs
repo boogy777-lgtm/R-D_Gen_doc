@@ -134,6 +134,7 @@ pub struct Document {
     data: Snapshot,
     original: Option<Arc<str>>,
     body_changed: bool,
+    metadata_changed: bool,
 }
 
 impl PartialEq for Document {
@@ -163,6 +164,7 @@ impl Document {
             data,
             original: original.map(Arc::from),
             body_changed: false,
+            metadata_changed: false,
         };
         if !TYPES.contains(&doc.doc_type()) {
             return Err(DomainError::UnknownType);
@@ -176,16 +178,16 @@ impl Document {
     }
 
     pub fn original(&self) -> Option<&str> {
-        if self.body_changed {
+        if self.body_changed || self.metadata_changed {
             None
         } else {
             self.original.as_deref()
         }
     }
 
-    /// The codec can preserve the original YAML verbatim for body-only edits.
-    pub fn unchanged_metadata_source(&self) -> Option<&str> {
-        self.original.as_deref()
+    /// Imported bytes and whether their metadata needs patching before reuse.
+    pub fn imported_source(&self) -> Option<(&str, bool)> {
+        self.original.as_deref().map(|s| (s, self.metadata_changed))
     }
     pub fn snapshot(&self) -> &Snapshot {
         &self.data
