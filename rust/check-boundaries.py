@@ -10,8 +10,9 @@ def dependencies(name):
 
 for package, forbidden in {
     "rdgen": {"apple-kit", "rdgen-desktop", "wgpu", "winit", "ash", "glutin"},
-    "editor": {"rdgen", "storage", "word", "markdown", "apple-kit", "draft-db"},
-    "document-core": {"editor", "word", "storage", "rdgen", "markdown", "apple-kit", "draft-db", "rusqlite"},
+    "document-io": {"rdgen", "rdgen-desktop", "apple-kit", "draft-db", "rusqlite"},
+    "editor": {"document-io", "rdgen", "storage", "word", "markdown", "apple-kit", "draft-db"},
+    "document-core": {"document-io", "editor", "word", "storage", "rdgen", "markdown", "apple-kit", "draft-db", "rusqlite"},
 }.items():
     bad = [name for name in dependencies(package) if name in forbidden or name.startswith("rune")]
     if bad:

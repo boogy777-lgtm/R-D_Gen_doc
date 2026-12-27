@@ -1,4 +1,5 @@
 //! Storage for a single isolated workspace. The journal never contains document bodies.
+mod document;
 mod paths;
 pub use paths::{checked, output, read, read_limited, safe_name, source};
 use serde::{Deserialize, Serialize};

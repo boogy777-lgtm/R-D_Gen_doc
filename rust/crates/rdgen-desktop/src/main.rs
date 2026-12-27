@@ -1,11 +1,13 @@
-//! An in-memory control gallery. Production file access is deliberately absent.
+//! ST editor. Keep the M1 in-memory gallery available for repeatable UI checks.
 #![forbid(unsafe_code)]
 #![cfg_attr(all(windows, not(feature = "tooling")), windows_subsystem = "windows")]
 
 mod brand;
 #[cfg(test)]
 mod checksum;
+mod desktop;
 mod documents;
+use document_io::workspace;
 
 use apple_kit::{
     self as ui, Button, ButtonVariant, Checkbox, Dialog, Kit, Popover, Switch, Tree, TreeModel,
@@ -139,6 +141,9 @@ impl Gallery {
 fn main() {
     #[cfg(windows)]
     rune::set_app_icon_resource(1);
+    if std::env::var_os("RDGEN_GALLERY").as_deref() != Some(std::ffi::OsStr::new("1")) {
+        return desktop::run();
+    }
     rune::run(AppSpec::<Gallery> {
         scenes: &[
             ("form", |s| s.set_tab(0)),

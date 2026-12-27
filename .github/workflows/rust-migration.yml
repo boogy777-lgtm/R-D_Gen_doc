@@ -43,6 +43,8 @@ jobs:
             Pop-Location
           }
           dotnet test AvaloniaApp.Tests --filter FullyQualifiedName~RustRoundTripTests
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo test --locked --manifest-path rust/Cargo.toml -p rdgen-desktop rune_releases_form_and_saved_file_separately
       - uses: actions/setup-node@v4
         with:
           node-version: '24'

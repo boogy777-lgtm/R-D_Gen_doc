@@ -1,0 +1,242 @@
+//! One live form, tied to the version the user opened. An export worker owns a
+//! clone. Its result never replaces the live document or clears its dirty flag.
+use crate::{Target, open, prepare, preview, template};
+use document_core::{ChangeSet, Command, Document};
+use std::fs;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
+use storage::{Artifact, Writer, digest};
+
+type Result<T> = std::result::Result<T, String>;
+
+#[derive(Clone, Debug)]
+pub struct Saved {
+    pub path: String,
+    pub id: String,
+    pub title: String,
+    pub revision: String,
+    pub date: String,
+}
+
+#[derive(Clone)]
+struct Origin {
+    file: Artifact,
+    profile: String,
+}
+
+#[derive(Clone)]
+pub struct Workspace {
+    doc: Document,
+    origin: Option<Origin>,
+    dirty: bool,
+}
+
+impl Default for Workspace {
+    fn default() -> Self {
+        Self {
+            doc: Document::new("ST", "ST-001").expect("built-in ST"),
+            origin: None,
+            dirty: false,
+        }
+    }
+}
+
+fn message(err: impl std::fmt::Display) -> String {
+    err.to_string()
+}
+
+fn next_id() -> String {
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    let time = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default();
+    format!(
+        "gui-{}-{}-{}",
+        time.as_nanos(),
+        std::process::id(),
+        SEQ.fetch_add(1, Ordering::Relaxed)
+    )
+}
+
+impl Workspace {
+    pub fn document(&self) -> &Document {
+        &self.doc
+    }
+    pub fn dirty(&self) -> bool {
+        self.dirty
+    }
+    pub fn path(&self) -> Option<&str> {
+        self.origin.as_ref().map(|o| o.file.path.as_str())
+    }
+
+    pub fn apply(&mut self, cmd: Command) -> Result<ChangeSet> {
+        let changes = self.doc.apply(cmd).map_err(message)?;
+        self.dirty = true;
+        Ok(changes)
+    }
+
+    pub fn preview(&self) -> Result<String> {
+        preview(&self.doc).map_err(message)
+    }
+
+    pub fn validate(&self) -> Vec<String> {
+        match crate::validate(&self.doc) {
+            Ok(missing) => missing.into_iter().map(String::from).collect(),
+            Err(err) => vec![message(err)],
+        }
+    }
+
+    pub fn create(&mut self, id: &str) -> Result<()> {
+        if !storage::safe_name(id) || !storage::safe_name(&format!("{id}.docx")) {
+            return Err("Проверьте код документа и допустимую длину имени файла.".into());
+        }
+        let doc = Document::new("ST", id).map_err(message)?;
+        let dest = storage::checked(&format!("docs/{id}.md")).map_err(message)?;
+        if dest.try_exists().map_err(message)? {
+            return Err(
+                "Код уже занят. Откройте документ из списка или выберите другой код.".into(),
+            );
+        }
+        *self = Self {
+            doc,
+            origin: None,
+            dirty: true,
+        };
+        Ok(())
+    }
+
+    fn from_disk(path: &str) -> Result<Self> {
+        if !path.starts_with("docs/") || path.matches('/').count() != 1 {
+            return Err("Выберите Markdown в каталоге docs.".into());
+        }
+        let profile = template().map_err(message)?;
+        let (doc, _, file) = open(path, &profile).map_err(message)?;
+        if doc.doc_type() != "ST" {
+            return Err("В этом редакторе доступны только стандарты ST.".into());
+        }
+        Ok(Self {
+            doc,
+            origin: Some(Origin {
+                file,
+                profile: digest(profile.as_bytes()),
+            }),
+            dirty: false,
+        })
+    }
+
+    pub fn open(&mut self, path: &str) -> Result<()> {
+        *self = Self::from_disk(path)?;
+        Ok(())
+    }
+
+    pub fn list(&self) -> Result<Vec<Saved>> {
+        let dir = storage::checked("docs").map_err(message)?;
+        if !dir.try_exists().map_err(message)? {
+            return Ok(vec![]);
+        }
+        let mut files = Vec::new();
+        let profile = template().map_err(message)?;
+        for entry in fs::read_dir(dir).map_err(message)? {
+            let name = entry.map_err(message)?.file_name();
+            let Some(name) = name.to_str().filter(|n| n.ends_with(".md")) else {
+                continue;
+            };
+            let path = format!("docs/{name}");
+            let entry = match open(&path, &profile) {
+                Ok((doc, _, _)) if doc.doc_type() == "ST" => Saved {
+                    id: doc.doc_id().into(),
+                    title: doc.title().into(),
+                    revision: doc.revision().into(),
+                    date: doc.meta("effective_date").into(),
+                    path,
+                },
+                Ok(_) => continue,
+                // A damaged neighbour must neither disappear silently nor hide other files.
+                Err(err) => Saved {
+                    id: name.into(),
+                    title: format!("Ошибка чтения · {err}"),
+                    revision: String::new(),
+                    date: String::new(),
+                    path,
+                },
+            };
+            files.push(entry);
+        }
+        files.sort_by(|a, b| a.path.cmp(&b.path));
+        Ok(files)
+    }
+
+    fn check_origin(&self, profile: &str) -> Result<Option<&Artifact>> {
+        let Some(origin) = &self.origin else {
+            return Ok(None);
+        };
+        if origin.profile != digest(profile.as_bytes())
+            || digest(&storage::source(&origin.file.path).map_err(message)?) != origin.file.sha256
+        {
+            return Err(
+                "Документ или шаблон изменён. Скопируйте свои правки и перечитайте файл.".into(),
+            );
+        }
+        Ok(Some(&origin.file))
+    }
+
+    pub fn save(&mut self) -> Result<String> {
+        let writer = Writer::acquire().map_err(message)?;
+        let profile = template().map_err(message)?;
+        let file = if let Some(input) = self.check_origin(&profile)? {
+            if !self.dirty {
+                return Ok(input.path.clone());
+            }
+            let id = next_id();
+            let job = prepare(
+                &id,
+                digest(id.as_bytes()),
+                &self.doc,
+                Some(input),
+                &profile,
+                Target::Update,
+            )
+            .map_err(message)?;
+            job.publish(&writer).map_err(message)?;
+            job.manifest.files["md"].clone()
+        } else {
+            writer
+                .create_document(self.doc.doc_id(), self.preview()?.as_bytes())
+                .map_err(message)?
+        };
+        // Rebase future YAML edits on exactly the bytes saved. Never adopt an
+        // intervening external edit as the user's own successful save.
+        let saved = Self::from_disk(&file.path)?;
+        if saved.doc != self.doc || saved.check_origin(&profile)? != Some(&file) {
+            return Err("После записи файл изменился. Сверьте его с открытой формой.".into());
+        }
+        *self = saved;
+        Ok(file.path)
+    }
+
+    pub fn export_form(&self) -> Result<(String, bool)> {
+        let profile = template().map_err(message)?;
+        let input = self.check_origin(&profile)?;
+        let id = next_id();
+        let dir = format!("out/{id}");
+        let job = prepare(
+            &id,
+            digest(id.as_bytes()),
+            &self.doc,
+            input,
+            &profile,
+            Target::Release(&dir),
+        )
+        .map_err(message)?;
+        let writer = Writer::acquire().map_err(message)?;
+        job.publish(&writer).map_err(message)?;
+        Ok((
+            job.manifest.files["docx"].path.clone(),
+            job.manifest.template == "synthetic",
+        ))
+    }
+
+    pub fn export_saved(&self, path: &str) -> Result<(String, bool)> {
+        Self::from_disk(path)?.export_form()
+    }
+}

@@ -180,3 +180,35 @@ pub struct Response {
 pub fn protocol() -> Value {
     json!({"request":schemars::schema_for!(Request),"response":schemars::schema_for!(Response)})
 }
+
+impl From<document_io::Error> for Failure {
+    fn from(error: document_io::Error) -> Self {
+        use document_io::Error::*;
+        match error {
+            Storage(error) => error.into(),
+            Codec(message) => Self::codec(message),
+            Word(message) => Self::new(
+                5,
+                "WORD_EXPORT",
+                message,
+                "Проверьте шаблон ST и блоки документа, сохраните копию Markdown",
+            ),
+            Unsupported => Self::new(
+                3,
+                "UNSUPPORTED_PROFILE",
+                error,
+                "Сохраните Markdown с mode=draft",
+            ),
+            Missing(missing) => {
+                let mut err = Self::new(
+                    3,
+                    "MISSING_REQUIRED",
+                    "Недостаточно данных для выпуска",
+                    "Заполните missing. Для ЛРИ используйте revision.append",
+                );
+                err.missing = missing;
+                err
+            }
+        }
+    }
+}
