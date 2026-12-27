@@ -130,7 +130,7 @@ pub(super) fn render(s: &State, cx: &mut Cx<State>) -> El {
         );
     let page = match s.tab {
         0 => form::document(s, k),
-        1 => form::settings(s, k),
+        1 => form::settings(s, k, &mut layer),
         2 => files::render(s, k),
         _ => preview(s, k, cx.window_size().1),
     };
