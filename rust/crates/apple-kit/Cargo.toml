@@ -1,0 +1,10 @@
+[package]
+name = "apple-kit"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+rune.workspace = true
+rune-kit-core.workspace = true
+rune-headless.workspace = true
