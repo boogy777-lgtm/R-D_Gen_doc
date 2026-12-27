@@ -317,11 +317,10 @@ impl Document {
                 ("body.change_log".into(), None)
             }
         };
-        if field.starts_with("body.") && field != "body.change_log" {
-            self.body_changed = true;
-        } else {
-            self.metadata_changed = true;
-        }
+        // The revision table lives in Markdown and also updates header fields.
+        let body = field.starts_with("body.");
+        self.body_changed |= body;
+        self.metadata_changed |= !body || field == "body.change_log";
         Ok(ChangeSet { field, id, remap })
     }
 

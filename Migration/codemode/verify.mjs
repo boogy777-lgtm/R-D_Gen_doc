@@ -23,10 +23,14 @@ const wmScenarios = [
   {name:"wm-tables",pages:{0:inspectWM + "tables --limit 8"}},
   {name:"wm-paged",pages:{0:inspectWM + "tables --limit 4",4:inspectWM + "tables --limit 4 --cursor 4"}},
 ]
+const historySource = "out/ST-history/ST-010.md"
+const historyReads = ["body.change_log","last_revision"].map(key =>
+  "rdgen inspect --input " + historySource + " --json --select body.sections," + key)
 const commands = [
   "rdgen inspect --input docs/ST-001.md --select body.sections,missing --json",
   "rdgen run --request .rdgen/job.json --json",
   "rdgen status --request .rdgen/job.json --json",
+  ...historyReads,
   ...wmScenarios.flatMap(scenario => Object.values(scenario.pages)),
 ]
 let calls = []
@@ -170,6 +174,61 @@ try {
   assert.deepEqual(calls,["inspect",...batch.ops.flatMap(() => ["write","run"])])
   console.log(JSON.stringify({scenario:"sequential",execute:batch.ops.length,calls,
     ms:Math.round(elapsed*10)/10,responseBytes,responseTokensO200k:responseTokens(),returnedBytes,returnedTokensO200k,retries:0}))
+
+  // Same source, same subtree and same final revision. Compare a full
+  // history read with a projection of the only row that can be changed.
+  const sourceJob = {
+    ...job,request_id:"ST-history",source:{new:{type:"ST",doc_id:"ST-010"}},output:{mode:"draft",dir:"out/ST-history",formats:["md"]},
+    ops:[...job.ops,...Array.from({length:15},(_,i) => ({
+      op:"revision.append",value:{date:"28.12.2026",author:"Автор стенда",
+        reviewer:"Проверяющий стенда",description:"Контроль документа " + (i+2)},
+    }))],
+  }
+  writeFileSync(join(work,".rdgen/job.json"),JSON.stringify(sourceJob))
+  const history = JSON.parse(execute(commands[1]).output)
+  assert(history.ok,JSON.stringify(history))
+  assert.equal(history.files.md.path,historySource)
+  const original = readFileSync(join(work,historySource),"utf8")
+  const oldRows = original.split("\n").filter(line => /^\| \d\d\./.test(line)).slice(0,-1)
+  assert.equal(oldRows.length,15)
+  let fullHistory
+  for (const [i,command] of historyReads.entries()) {
+    const changed = await run(i ? "st-last-revision" : "st-full-history",`
+      const info = await tools.shell({command:${JSON.stringify(command)}})
+      const doc = JSON.parse(info.output)
+      if (info.exitCode !== 0 || !doc.ok || !doc.etag) return doc
+      const rows = doc.fields?.["body.change_log"]
+      const last = doc.last_revision || rows[rows.length-1]
+      const target = doc.sections.find(s => s.title === "Сверка")
+      if (!target || last.revision !== doc.revision) return {error:"STALE_DATA"}
+      const request = {
+        v:1,request_id:"ST-reorder-${i}",source:{file:"${historySource}",if_match:doc.etag},
+        ops:[
+          {op:"move",id:target.id,direction:"outdent"},
+          {op:"edit",id:target.id,value:{title:"Сверка комплекта"}},
+          {op:"revision.edit",revision:last.revision,value:{description:"Сверка вынесена в отдельный раздел"}},
+        ],
+        output:{mode:"release",dir:"out/ST-reorder-${i}",formats:["md","docx"]},
+      }
+      await tools.write({path:".rdgen/job.json",content:JSON.stringify(request)})
+      const result = JSON.parse((await tools.shell({command:${JSON.stringify(commands[1])}})).output)
+      if (!result.ok) return result
+      return {doc_id:result.doc_id, revision:result.revision, files:result.files}
+    `,["inspect","write","run"])
+    assert.equal(changed.revision,"16")
+    const md = readFileSync(join(work,changed.files.md.path),"utf8")
+    assert(md.includes("## 5 Сверка комплекта\n\nСверить состав комплекта с ведомостью."))
+    assert(md.includes("## 6 Технические требования"))
+    assert(md.includes("| Сверка вынесена в отдельный раздел |"))
+    assert.deepEqual(md.split("\n").filter(line => /^\| \d\d\./.test(line)).slice(0,-1),oldRows)
+    if (!i) {
+      fullHistory = {files:changed.files,tokens:responseTokens()}
+    } else {
+      for (const ext of ["md","docx"]) assert.equal(changed.files[ext].sha256,fullHistory.files[ext].sha256)
+      assert(responseTokens() < fullHistory.tokens)
+    }
+  }
+  assert.equal(readFileSync(join(work,historySource),"utf8"),original)
 
   // On the same WM, find a table by title, rename it and release both files.
   // Count CLI JSON separately from what Code Mode actually returns to the model.
