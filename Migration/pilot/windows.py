@@ -62,7 +62,7 @@ def runtime_env():
     return env
 
 
-def native_window(binary: Path, work: Path):
+def native_window(binary: Path, work: Path, capture=None):
     user = ctypes.WinDLL("user32", use_last_error=True)
     callback = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
     user.EnumWindows.argtypes = [callback, wintypes.LPARAM]
@@ -88,7 +88,7 @@ def native_window(binary: Path, work: Path):
             user.GetWindowTextW(handle, title, len(title))
             observed.add(title.value)
             # Rune Event Target is a separate, sometimes visible helper.
-            return "Генератор документации" in title.value
+            return title.value == "Генератор документации"
         return False
 
     @callback
@@ -114,6 +114,12 @@ def native_window(binary: Path, work: Path):
             response = ctypes.c_size_t()
             if not user.SendMessageTimeoutW(found[0], 0, 0, 0, 2, 10000, ctypes.byref(response)):
                 raise RuntimeError("Editor did not respond to WM_NULL")
+        if capture is not None:
+            subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-File",
+                            Path(__file__).with_name("capture.ps1"), str(found[0]), str(process.pid), capture],
+                           check=True, timeout=30)
+            if capture.read_bytes()[:8] != b"\x89PNG\r\n\x1a\n":
+                raise RuntimeError("No native editor frame")
         if process.poll() is not None or not editor_visible(found[0]):
             raise RuntimeError("Editor exited before WM_CLOSE")
         if not user.PostMessageW(found[0], 0x0010, 0, 0) or process.wait(timeout=20):

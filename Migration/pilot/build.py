@@ -162,7 +162,7 @@ def package(stage, output, binary, corpus, build, commit):
         work = extracted / "Workspace"
         results = {"cli": exercise_cli(extracted, work)}
         if kind == "portable":
-            results["gui"] = native_window(extracted / EXES[1], work)
+            results["gui"] = native_window(extracted / EXES[1], work, output / "native-editor.png")
         return results, expected
 
     evidence = dict(metadata)
