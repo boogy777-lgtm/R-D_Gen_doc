@@ -1,5 +1,6 @@
 use crate::{
-    Appendix, Content, Document, FieldKind, NodeId, RevisionInput, Section, Term, catalog,
+    Appendix, Content, Direction, Document, FieldKind, NodeId, RevisionEdit, RevisionInput,
+    Section, Term, catalog, movement::Remap,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -25,12 +26,29 @@ pub enum Command {
         id: String,
         value: Value,
     },
+    /// Move a row or subtree to an adjacent position. Indent and outdent are section-only.
+    Move {
+        id: String,
+        direction: Direction,
+    },
     Remove {
         id: String,
     },
     #[serde(rename = "revision.append")]
     RevisionAppend {
         value: RevisionInput,
+    },
+    /// Only the last row is writable. Date and revision number stay locked.
+    #[serde(rename = "revision.edit")]
+    RevisionEdit {
+        revision: String,
+        #[serde(deserialize_with = "revision_patch")]
+        #[schemars(with = "RevisionEdit")]
+        value: RevisionEdit,
+    },
+    #[serde(rename = "revision.remove")]
+    RevisionRemove {
+        revision: String,
     },
     #[serde(rename = "extra.set")]
     ExtraSet {
@@ -44,6 +62,8 @@ pub struct ChangeSet {
     pub field: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
+    #[serde(skip)]
+    pub(crate) remap: Option<Remap>,
 }
 
 #[derive(Debug, Error, PartialEq, Eq)]
@@ -58,6 +78,8 @@ pub enum DomainError {
     Invalid(String),
     #[error("Узел документа не найден")]
     NotFound,
+    #[error("Перемещение невозможно. Выберите соседнюю позицию или другой уровень")]
+    MoveBoundary,
     #[error("Допустимо не более пяти уровней разделов")]
     Depth,
     #[error("Сверьте номер и дату редакции с последней записью ЛРИ")]
@@ -72,6 +94,7 @@ impl DomainError {
             Self::ReadOnly(_) => "FIELD_READ_ONLY",
             Self::Invalid(_) => "INVALID_VALUE",
             Self::NotFound => "NODE_NOT_FOUND",
+            Self::MoveBoundary => "MOVE_BOUNDARY",
             Self::Depth => "DEPTH_LIMIT",
             Self::RevisionDecision => "REVISION_DECISION_REQUIRED",
         }
@@ -118,6 +141,12 @@ fn object<T: serde::de::DeserializeOwned>(value: Value, field: &str) -> Result<T
     serde_json::from_value(value).map_err(|_| invalid())
 }
 
+fn revision_patch<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<RevisionEdit, D::Error> {
+    object(Value::deserialize(deserializer)?, "body.change_log").map_err(serde::de::Error::custom)
+}
+
 fn link_value(value: Value) -> Result<String, DomainError> {
     match value {
         Value::String(link) if one_line(&link) => Ok(link),
@@ -162,6 +191,7 @@ fn remove_row<T>(items: &mut Vec<T>, index: usize) -> Result<(), DomainError> {
 impl Document {
     /// Each operation validates before mutating. Failed operations keep the source bytes intact.
     pub fn apply(&mut self, command: Command) -> Result<ChangeSet, DomainError> {
+        let mut remap = None;
         let (field, id) = match command {
             Command::Set { field, value } => {
                 let kind = allowed(&field, "set")?;
@@ -235,6 +265,23 @@ impl Document {
                 };
                 (field.into(), Some(id))
             }
+            Command::Move { id, direction } => {
+                let change = self.move_node(id, direction)?;
+                let (field, next) = match &change {
+                    Remap::Section { to, .. } => ("body.sections", to.clone()),
+                    Remap::Row { from, to } => (from.field(), to.map(|row| row.to_string())),
+                };
+                remap = Some(change);
+                (field.into(), next)
+            }
+            Command::Remove { id } if id.starts_with('s') => {
+                self.remove_section(&id)?;
+                remap = Some(Remap::Section {
+                    from: id.clone(),
+                    to: None,
+                });
+                ("body.sections".into(), Some(id))
+            }
             Command::Remove { id } => {
                 let node: NodeId = id.parse()?;
                 allowed(node.field(), "remove")?;
@@ -251,19 +298,30 @@ impl Document {
                     NodeId::Link(i) => remove_row(&mut self.data.related_documents, i)?,
                     NodeId::Term(i) => remove_row(&mut self.data.terms, i)?,
                 }
+                remap = Some(Remap::Row {
+                    from: node,
+                    to: None,
+                });
                 (node.field().into(), Some(id))
+            }
+            Command::RevisionEdit { revision, value } => {
+                self.edit_revision(&revision, value)?;
+                ("body.change_log".into(), None)
+            }
+            Command::RevisionRemove { revision } => {
+                self.remove_revision(&revision)?;
+                ("body.change_log".into(), None)
             }
             Command::RevisionAppend { value } => {
                 self.append_revision(value)?;
                 ("body.change_log".into(), None)
             }
         };
-        if field.starts_with("body.") && field != "body.change_log" {
-            self.body_changed = true;
-        } else {
-            self.metadata_changed = true;
-        }
-        Ok(ChangeSet { field, id })
+        // The revision table lives in Markdown and also updates header fields.
+        let body = field.starts_with("body.");
+        self.body_changed |= body;
+        self.metadata_changed |= !body || field == "body.change_log";
+        Ok(ChangeSet { field, id, remap })
     }
 
     fn add_row(

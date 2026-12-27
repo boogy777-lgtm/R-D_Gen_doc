@@ -137,6 +137,7 @@ fn inspect(
                     json!({"id":NodeId::Table(a,t).to_string(),"parent_id":NodeId::Appendix(a).to_string(),"number":number+1,"title":row.title}));
                 page(&mut result, "tables", entries, limit, cursor);
             }
+            "last_revision" => result["last_revision"] = json!(doc.change_log().last()),
             "missing" => result["missing"] = json!(doc.missing()),
             _ if catalog().iter().any(|f| f.key == key) => {
                 result["fields"][&key] = doc.field(&key).unwrap_or(Value::Null)
@@ -204,6 +205,8 @@ fn execute(cli: Cli, id: &mut Option<String>) -> Result<Value> {
                     .collect();
                 return Ok(
                     json!({"ok":true,"type":kind,"fields":fields,"sections":sections,
+                    "move":{"direction":["up","down"],"sections_only":["indent","outdent"]},
+                    "last_revision":{"select":"last_revision","key":"revision","edit":["author","reviewer","description"]},
                     "rows":{
                         "t1":{"field":"body.terms","value":{"term":"…","definition":"…"}},
                         "l1":{"field":"body.related_documents","value":"…"},

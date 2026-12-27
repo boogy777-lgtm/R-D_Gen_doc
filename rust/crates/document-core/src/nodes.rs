@@ -83,6 +83,24 @@ impl NodeId {
 }
 
 impl Document {
+    /// A snapshot-local address. Its meaning must survive later renumbering.
+    pub fn contains_node(&self, id: &str) -> bool {
+        if id.starts_with('s') {
+            return self.sections().iter().any(|node| node.id == id);
+        }
+        let data = self.snapshot();
+        match id.parse() {
+            Ok(NodeId::Appendix(i)) => i < data.appendices.len(),
+            Ok(NodeId::Table(a, t)) => data
+                .appendices
+                .get(a)
+                .is_some_and(|app| t < app.tables.len()),
+            Ok(NodeId::Link(i)) => i < data.related_documents.len(),
+            Ok(NodeId::Term(i)) => i < data.terms.len(),
+            Err(_) => false,
+        }
+    }
+
     pub fn table_number(&self, appendix: usize, table: usize) -> Option<usize> {
         let apps = &self.snapshot().appendices;
         apps.get(appendix)?.tables.get(table)?;

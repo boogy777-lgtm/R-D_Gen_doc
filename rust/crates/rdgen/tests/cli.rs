@@ -396,3 +396,127 @@ fn deleting_an_appendix_invalidates_child_aliases_and_rolls_back_bad_batches() {
     assert_eq!(run(root.path(), &job, 3)["errors"][0]["field"], "ref");
     assert!(!root.path().join("out").exists());
 }
+
+#[test]
+fn structural_batch_rebases_local_names_and_reopens_last_revision() {
+    let dir = tempdir().unwrap();
+    let mut job = draft();
+    job["ops"] = json!([
+        {"op":"add","field":"body.sections","parent_id":"s4","ref":"a","value":{"title":"Первый"}},
+        {"op":"add","field":"body.sections","parent_id":"s4","ref":"b","value":{"title":"Второй"}},
+        {"op":"add","field":"body.sections","parent_id":"b","ref":"detail","value":{"title":"Подробности"}},
+        {"op":"move","id":"b","direction":"up"},
+        {"op":"move","id":"a","direction":"indent"},
+        {"op":"move","id":"detail","direction":"outdent"},
+        {"op":"remove","id":"b"},
+        {"op":"edit","id":"detail","value":{"body":"Независимый фрагмент"}},
+        {"op":"add","field":"body.appendices","ref":"one","value":{"title":"Первое"}},
+        {"op":"add","field":"body.appendices","ref":"two","value":{"title":"Второе"}},
+        {"op":"add","field":"body.appendices.tables","parent_id":"two","ref":"grid","value":{"title":"Отчёт"}},
+        {"op":"move","id":"two","direction":"up"},
+        {"op":"edit","id":"grid","value":{"body":"Данные"}},
+        {"op":"remove","id":"one"},
+        {"op":"revision.append","value":{"date":"27.12.2026","author":"Автор","reviewer":"Инженер","description":"Текст"}},
+        {"op":"revision.edit","revision":"1","value":{"author":"Автор 2","description":"Новая запись"}}
+    ]);
+    let result = run(dir.path(), &job, 0);
+    let path = result["files"]["md"]["path"].as_str().unwrap();
+    let v = call(
+        dir.path(),
+        &[
+            "inspect",
+            "--input",
+            path,
+            "--select",
+            "last_revision,meta.author,appendices",
+            "--node",
+            "s4.1",
+        ],
+        &Value::Null,
+        0,
+    );
+    assert_eq!(v["last_revision"]["author"], "Автор 2");
+    assert_eq!(v["last_revision"]["description"], "Новая запись");
+    assert_eq!(v["fields"]["meta.author"], "Автор 2");
+    assert_eq!(v["appendices"][0]["title"], "Второе");
+    assert_eq!(v["node"]["body"], "Независимый фрагмент");
+    let table = call(
+        dir.path(),
+        &["inspect", "--input", path, "--node", "a1.t1"],
+        &Value::Null,
+        0,
+    );
+    assert_eq!(table["node"]["body"], "Данные");
+
+    // A reference to a descendant of a removed subtree must never silently
+    // target the node which subsequently took its old number.
+    job["request_id"] = json!("rejected");
+    job["output"]["dir"] = json!("out/rejected");
+    job["ops"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"op":"edit","id":"a","value":{"body":"Ошибка"}}));
+    assert_eq!(
+        run(dir.path(), &job, 3)["errors"][0]["code"],
+        "NODE_NOT_FOUND"
+    );
+    assert!(!dir.path().join("out/rejected").exists());
+}
+
+#[test]
+fn schema_reports_structural_commands_and_rejects_writes_to_historical_rows() {
+    let dir = tempdir().unwrap();
+    let schema = call(dir.path(), &["schema", "--protocol"], &Value::Null, 0);
+    let ops = schema["protocol"]["request"]["$defs"]["Command"].to_string();
+    let patch = &schema["protocol"]["request"]["$defs"]["RevisionEdit"];
+    assert_eq!(patch["minProperties"], 1);
+    assert_eq!(patch["properties"]["author"]["type"], "string");
+    assert!(patch.get("required").is_none());
+    for op in ["move", "revision.edit", "revision.remove"] {
+        assert!(ops.contains(op), "{ops}");
+    }
+    let mut job = draft();
+    job["ops"] = json!([
+        {"op":"revision.append","value":{"date":"01.01.2026","author":"И","reviewer":"К","description":"Выпуск"}},
+        {"op":"revision.append","value":{"date":"02.01.2026","author":"И","reviewer":"Б","description":"Редакция"}},
+        {"op":"revision.remove","revision":"1"}
+    ]);
+    let error = run(dir.path(), &job, 3);
+    assert_eq!(error["errors"][0]["code"], "FIELD_READ_ONLY");
+    assert_eq!(error["errors"][0]["op_index"], 2);
+    assert!(!dir.path().join("out").exists());
+}
+
+#[test]
+fn raw_addresses_keep_their_original_targets_after_moves_and_deletions() {
+    let dir = tempdir().unwrap();
+    let mut job = draft();
+    job["ops"] = json!([
+        {"op":"move","id":"s4","direction":"down"},
+        {"op":"edit","id":"s4","value":{"title":"Первоначальный раздел 4"}},
+        {"op":"add","field":"body.sections","parent_id":"s4","value":{"title":"Проверка адреса"}},
+        {"op":"remove","id":"s5"}
+    ]);
+    let result = run(dir.path(), &job, 0);
+    let path = result["files"]["md"]["path"].as_str().unwrap();
+    let reply = call(
+        dir.path(),
+        &["inspect", "--input", path, "--select", "body.sections"],
+        &Value::Null,
+        0,
+    );
+    assert_eq!(reply["sections"][0]["title"], "Первоначальный раздел 4");
+    assert_eq!(reply["sections"][1]["id"], "s4.1");
+    assert_eq!(reply["sections"][1]["title"], "Проверка адреса");
+    job["request_id"] = json!("stale");
+    job["output"]["dir"] = json!("out/stale");
+    job["ops"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"op":"edit","id":"s5","value":{"title":"Не тот раздел"}}));
+    assert_eq!(
+        run(dir.path(), &job, 3)["errors"][0]["code"],
+        "NODE_NOT_FOUND"
+    );
+    assert!(!dir.path().join("out/stale").exists());
+}

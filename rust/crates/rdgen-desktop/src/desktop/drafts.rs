@@ -32,6 +32,12 @@ pub(super) struct Drafts {
 #[serde(deny_unknown_fields)]
 struct Form {
     buffers: BTreeMap<String, String>,
+    #[serde(default)]
+    selections: BTreeMap<String, (usize, usize)>,
+    #[serde(default)]
+    focus: Option<String>,
+    #[serde(default)]
+    settings: bool,
     rejected: BTreeMap<String, String>,
     active: String,
     source: Option<Version>,
@@ -132,7 +138,7 @@ fn export(doc: &Document, source: Option<Version>) -> Result<String> {
 
 // A second window can resume the same generation. Keep both versions once
 // their histories diverge. Integrity errors must still stop publication.
-fn persist(
+pub(super) fn persist(
     path: &std::path::Path,
     code: &str,
     bytes: &[u8],
@@ -319,6 +325,14 @@ impl State {
                     .iter()
                     .map(|(key, v)| (key.clone(), v.text.clone()))
                     .collect(),
+                selections: self
+                    .inputs
+                    .iter()
+                    .filter(|(_, field)| field.anchor != 0 || field.focus != 0)
+                    .map(|(key, field)| (key.clone(), (field.anchor, field.focus)))
+                    .collect(),
+                focus: self.last_field.clone(),
+                settings: self.tab == 1,
                 rejected: self.rejected.clone(),
                 active: self.active.clone(),
                 source: self.drafts.source,
@@ -361,7 +375,7 @@ impl State {
         self.queue(Job::Refresh);
     }
 
-    pub(super) fn recover_draft(&mut self, draft: Resumed) {
+    pub(super) fn recover_draft(&mut self, draft: Resumed, tx: &mut Tx) {
         let imported = draft.entry.is_none();
         self.workspace = draft.workspace;
         self.bind();
@@ -376,12 +390,22 @@ impl State {
         for (k, v) in draft.form.buffers {
             if let Some(field) = self.inputs.get_mut(&k) {
                 *field = TextEdit::new(v);
+                if let Some(&(anchor, focus)) = draft.form.selections.get(&k) {
+                    field.set_selection(anchor, focus);
+                }
             }
         }
         self.rejected = draft.form.rejected;
         if self.tree.get(&draft.form.active).is_some() {
             self.active = draft.form.active;
-            self.tree.select(&self.active);
+            self.tree.reveal(&self.active, tx);
+        }
+        if draft.form.settings {
+            self.tab = 1;
+        }
+        if let Some(key) = draft.form.focus.filter(|key| self.inputs.contains_key(key)) {
+            tx.focus(format!("field-{key}"), true);
+            self.last_field = Some(key);
         }
         self.message = Ok(if imported {
             self.schedule_draft();

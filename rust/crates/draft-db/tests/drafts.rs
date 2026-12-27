@@ -99,7 +99,7 @@ fn insert_from_wal_and_update_preserve_unedited_columns_and_rows() {
 }
 
 #[test]
-fn refuse_nested_sections_appendices_unstored_metadata_and_other_types() {
+fn refuse_nested_sections_appendices_and_unstored_metadata() {
     let dir = tempdir().unwrap();
     let input = dir.path().join("input.db");
     let output = dir.path().join("output.db");
@@ -122,7 +122,6 @@ fn refuse_nested_sections_appendices_unstored_metadata_and_other_types() {
             FLAT.replace("doc_type: ST", "doc_type: ST\ntags: [проект]"),
             "YAML",
         ),
-        (FLAT.replace("doc_type: ST", "doc_type: WM"), "doc_type"),
     ] {
         let document = markdown::decode(&text).unwrap();
         assert!(matches!(save_copy(&input, &output, &document, None),
@@ -206,4 +205,27 @@ fn reject_ambiguous_children_and_unexpected_schema_side_effects() {
     assert!(matches!(load(&input, "ST-002"), Err(Error::InvalidDraft)));
     db.execute_batch("DELETE FROM document_bodies").unwrap();
     assert!(matches!(load(&input, "ST-002"), Err(Error::InvalidDraft)));
+}
+
+#[test]
+fn every_flat_form_survives_two_copies_without_changing_the_source() {
+    let dir = tempdir().unwrap();
+    let input = dir.path().join("initial.db");
+    drop(setup(&input));
+    let before = inspect(&input).unwrap();
+    for kind in document_core::TYPES {
+        let first = dir.path().join(format!("{kind}-first.db"));
+        let second = dir.path().join(format!("{kind}-second.db"));
+        let id = format!("{kind}-010");
+        let text = FLAT
+            .replace("ST-002", &id)
+            .replace("doc_type: ST", &format!("doc_type: {kind}"));
+        let doc = markdown::decode(&text).unwrap();
+        save_copy(&input, &first, &doc, None).unwrap();
+        let old = load(&first, &id).unwrap().unwrap();
+        assert_eq!(old.document(), &doc);
+        save_copy(&first, &second, &doc, Some(&old)).unwrap();
+        assert_eq!(load(&second, &id).unwrap().unwrap().document(), &doc);
+    }
+    assert_eq!(inspect(&input).unwrap(), before);
 }

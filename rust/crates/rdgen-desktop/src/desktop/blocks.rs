@@ -1,5 +1,6 @@
 //! Map collection rows to Rune controls. All edits, validation, numbering and
 //! address changes go through the same domain API as the CLI.
+use super::structure::moves;
 use super::{
     Action, State, TERMS,
     form::{input, pair},
@@ -8,7 +9,6 @@ use apple_kit::{Button, ButtonVariant, Kit};
 use document_core::{Command, NodeId, NodeId::*};
 use rune::{El, TextEdit, Tx, col, row, text};
 use serde_json::json;
-use std::collections::BTreeMap;
 
 pub(super) const LINK: &str = "new-link";
 pub(super) const APPS: &str = "body.appendices";
@@ -22,18 +22,6 @@ pub(super) fn handles(id: &str) -> bool {
 pub(super) fn address(key: &str) -> Option<(NodeId, &str)> {
     let (id, part) = key.rsplit_once('.')?;
     Some((id.parse().ok()?, part))
-}
-
-fn shift<V>(map: &mut BTreeMap<String, V>, removed: NodeId) {
-    *map = std::mem::take(map)
-        .into_iter()
-        .filter_map(|(key, value)| {
-            let Some((id, part)) = address(&key) else {
-                return Some((key, value));
-            };
-            Some((format!("{}.{part}", id.after_remove(removed)?), value))
-        })
-        .collect();
 }
 
 impl State {
@@ -109,7 +97,7 @@ impl State {
         }
     }
 
-    fn focus_block(&mut self, id: String, tx: &mut Tx) {
+    pub(super) fn focus_block(&mut self, id: String, tx: &mut Tx) {
         self.fill_tree();
         self.active = id;
         self.tree.select(&self.active);
@@ -150,21 +138,17 @@ impl State {
     }
 
     pub(super) fn remove_block(&mut self, node: NodeId, tx: &mut Tx) {
-        if let Err(e) = self.workspace.apply(Command::Remove {
-            id: node.to_string(),
-        }) {
-            self.message = Err(e);
-            return;
-        }
-        shift(&mut self.inputs, node);
-        shift(&mut self.rejected, node);
-        self.focus_block(
-            match node {
-                Appendix(_) => APPS.into(),
-                Table(a, _) => Appendix(a).to_string(),
-                Link(_) => LINKS.into(),
-                Term(_) => TERMS.into(),
+        let next = match node {
+            Appendix(_) => APPS.into(),
+            Table(a, _) => Appendix(a).to_string(),
+            Link(_) => LINKS.into(),
+            Term(_) => TERMS.into(),
+        };
+        self.restructure(
+            Command::Remove {
+                id: node.to_string(),
             },
+            Some(next),
             tx,
         );
     }
@@ -196,6 +180,7 @@ pub(super) fn terms(s: &State, k: &Kit) -> El {
                     .min_w(0.)
                     .flex_basis(0.),
                 )
+                .child(moves(s, k, &id.to_string(), false))
                 .child(delete(k, id)),
         );
     }
@@ -244,6 +229,7 @@ fn links(s: &State, k: &Kit) -> El {
                         .min_w(0.)
                         .flex_basis(0.),
                 )
+                .child(moves(s, k, &id.to_string(), false))
                 .child(delete(k, id)),
         );
     }
@@ -309,15 +295,20 @@ pub(super) fn view(s: &State, k: &Kit) -> El {
                 }
                 _ => unreachable!(),
             };
-            base.child(actions.child(rune::el().grow(1.)).child(delete(k, node)))
-                .child(input(s, k, &format!("{id}.title"), &label, 1))
-                .child(input(
-                    s,
-                    k,
-                    &format!("{id}.body"),
-                    "Содержание в Markdown",
-                    7,
-                ))
+            base.child(
+                actions
+                    .child(rune::el().grow(1.))
+                    .child(moves(s, k, id, false))
+                    .child(delete(k, node)),
+            )
+            .child(input(s, k, &format!("{id}.title"), &label, 1))
+            .child(input(
+                s,
+                k,
+                &format!("{id}.body"),
+                "Содержание в Markdown",
+                7,
+            ))
         }
     }
 }

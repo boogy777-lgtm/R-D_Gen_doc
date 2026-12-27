@@ -52,9 +52,7 @@ const META: &[&str] = &[
 ];
 
 fn compatible(document: &Document) -> Result<(), Error> {
-    if document.doc_type() != "ST" {
-        return Err(Error::Unsupported("doc_type"));
-    }
+    // Document::restore already validates the type. All seven forms share this flat schema.
     if document.sections().iter().any(|s| s.parent_id.is_some()) {
         return Err(Error::Unsupported("body.sections"));
     }
@@ -167,7 +165,7 @@ fn read(db: &Connection, doc_id: &str) -> Result<Option<(i64, Document)>, Error>
     Ok(Some((id, document)))
 }
 
-/// Write a compatible ST draft to a new database file. None means insert only.
+/// Write a compatible flat draft to a new database file. None means insert only.
 /// A loaded version guards updates against edits in any of the eight source tables.
 /// The source is always opened read-only. No schema changes or seeding.
 pub fn save_copy(
