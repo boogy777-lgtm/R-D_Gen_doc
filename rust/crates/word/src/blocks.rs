@@ -6,6 +6,7 @@ use std::mem;
 #[derive(Default)]
 struct Inline {
     bold: usize,
+    strike: usize,
     italic: usize,
     link: bool,
     code: bool,
@@ -17,6 +18,9 @@ impl Inline {
         let mut r = Run::new();
         if self.bold > 0 || heading {
             r = r.bold();
+        }
+        if self.strike > 0 {
+            r = r.strike();
         }
         if self.italic > 0 {
             r = r.italic();
@@ -55,6 +59,8 @@ struct ParagraphFormat {
     before: bool,
     number: Option<usize>,
     quote: usize,
+    shield_depth: Option<usize>,
+    list_depth: usize,
 }
 
 impl ParagraphFormat {
@@ -65,22 +71,44 @@ impl ParagraphFormat {
         }
         self.before = false;
         if let Some((heading, level)) = heading {
-            let level = section_depth(heading, level);
             self.before =
                 heading.starts_with("Лист регистрации") || heading.starts_with("Приложение");
             p = p
                 .style(&format!("Heading{level}"))
+                .indent(Some((level as i32 - 1) * 425), None, None, None)
                 .page_break_before(self.before);
         }
         if let Some(id) = self.number.take() {
             p = p.numbering(NumberingId::new(id), IndentLevel::new(0));
+            if self.list_depth > 1 {
+                p = p.indent(
+                    Some(1145 + 425 * (self.list_depth as i32 - 1)),
+                    Some(SpecialIndentType::Hanging(360)),
+                    None,
+                    None,
+                );
+            }
+        } else if self.list_depth > 0 {
+            p = p.indent(
+                Some(1145 + 425 * (self.list_depth as i32 - 1)),
+                None,
+                None,
+                None,
+            );
         }
         if self.quote > 0 {
+            if self.shield_depth.is_some() {
+                p.property.shading = Some(Shading::new().fill("F5F5F5"));
+            }
             p.property.borders = Some(
                 ParagraphBorders::with_empty().set(
                     ParagraphBorder::new(ParagraphBorderPosition::Left)
                         .size(24)
-                        .color("808080")
+                        .color(if self.shield_depth.is_some() {
+                            "2E75B5"
+                        } else {
+                            "808080"
+                        })
                         .space(10),
                 ),
             );
@@ -91,7 +119,43 @@ impl ParagraphFormat {
     }
 }
 
-pub fn render(mut doc: Docx, body: &str, profile: &DocxExporter) -> Result<Docx, String> {
+pub(crate) fn options() -> Options {
+    Options::ENABLE_TABLES
+        | Options::ENABLE_TASKLISTS
+        | Options::ENABLE_WIKILINKS
+        | Options::ENABLE_STRIKETHROUGH
+}
+
+// Assign release-local relationship IDs. The library's global counters vary
+// across exports and must not affect the checksum on a retry.
+fn hyperlink(target: &str, number: usize) -> Option<Hyperlink> {
+    let (scheme, address) = target.split_once(':')?;
+    if !matches!(
+        scheme.to_ascii_lowercase().as_str(),
+        "http" | "https" | "mailto"
+    ) || address.is_empty()
+        || target.chars().any(|c| c.is_control() || c.is_whitespace())
+    {
+        return None;
+    }
+    let mut link = Hyperlink::new(target, HyperlinkType::External);
+    if let HyperlinkData::External { rid, .. } = &mut link.link {
+        *rid = format!("rIdLink{number}");
+    }
+    Some(link)
+}
+
+pub fn render(
+    mut doc: Docx,
+    normalized: &crate::grid::Normalized<'_>,
+    profile: &DocxExporter,
+) -> Result<Docx, String> {
+    let body = &normalized.body;
+    let mut link_start = None;
+    let mut link_count = 0;
+    let mut image_count = 0;
+    let mut geometry = None;
+    let mut column = 0;
     let mut p = Paragraph::new();
     let mut fmt = Inline::default();
     let mut lists = Vec::new();
@@ -99,6 +163,8 @@ pub fn render(mut doc: Docx, body: &str, profile: &DocxExporter) -> Result<Docx,
         before: true,
         number: None,
         quote: 0,
+        shield_depth: None,
+        list_depth: 0,
     };
     let mut heading = String::new();
     let mut in_heading = false;
@@ -106,8 +172,8 @@ pub fn render(mut doc: Docx, body: &str, profile: &DocxExporter) -> Result<Docx,
     let mut cells = Vec::new();
     let mut grid = Vec::new();
     let mut lri = false;
-    let options = Options::ENABLE_TABLES | Options::ENABLE_TASKLISTS | Options::ENABLE_WIKILINKS;
-    for event in Parser::new_ext(body, options) {
+    let mut sixth_heading = false;
+    for (event, span) in Parser::new_ext(body, options()).into_offset_iter() {
         // CommonMark omits paragraph events inside a tight list. Complete the
         // parent before a nested block can overwrite its numbering or text.
         if style.number.is_some()
@@ -133,6 +199,8 @@ pub fn render(mut doc: Docx, body: &str, profile: &DocxExporter) -> Result<Docx,
             }
             Event::Start(Tag::Emphasis) => fmt.italic += 1,
             Event::Start(Tag::Strong) => fmt.bold += 1,
+            Event::Start(Tag::Strikethrough) => fmt.strike += 1,
+            Event::End(TagEnd::Strikethrough) => fmt.strike -= 1,
             Event::End(TagEnd::Emphasis) => fmt.italic -= 1,
             Event::End(TagEnd::Strong) => fmt.bold -= 1,
             Event::Start(Tag::Link {
@@ -147,18 +215,50 @@ pub fn render(mut doc: Docx, body: &str, profile: &DocxExporter) -> Result<Docx,
                     }
                 } else {
                     fmt.link = true;
+                    link_count += 1;
+                    link_start = hyperlink(&dest_url, link_count).map(|h| (p.children.len(), h));
                 }
             }
-            Event::End(TagEnd::Link) => fmt.link = false,
+            Event::End(TagEnd::Link) => {
+                if let Some((start, mut link)) = link_start.take() {
+                    link.children = p.children.split_off(start);
+                    p = p.add_hyperlink(link);
+                }
+                fmt.link = false;
+            }
             Event::Start(Tag::CodeBlock(_)) => {
                 fmt.code = true;
                 p.property.shading = Some(Shading::new().fill("F0F0F0"));
             }
-            Event::Start(Tag::BlockQuote(_)) => style.quote += 1,
-            Event::End(TagEnd::BlockQuote(_)) => style.quote -= 1,
-            Event::Start(Tag::List(start)) => lists.push(if start.is_some() { 3 } else { 2 }),
+            Event::Start(Tag::BlockQuote(_)) => {
+                style.quote += 1;
+                if profile.shield
+                    && style.shield_depth.is_none()
+                    && body[span]
+                        .trim_start()
+                        .trim_start_matches('>')
+                        .trim_start()
+                        .get(..9)
+                        .is_some_and(|s| s.eq_ignore_ascii_case("[!shield]"))
+                {
+                    style.shield_depth = Some(style.quote);
+                    fmt.italic += 1;
+                }
+            }
+            Event::End(TagEnd::BlockQuote(_)) => {
+                if style.shield_depth == Some(style.quote) {
+                    style.shield_depth = None;
+                    fmt.italic -= 1;
+                }
+                style.quote -= 1;
+            }
+            Event::Start(Tag::List(start)) => {
+                lists.push(if start.is_some() { 3 } else { 2 });
+                style.list_depth = lists.len();
+            }
             Event::End(TagEnd::List(_)) => {
                 lists.pop();
+                style.list_depth = lists.len();
             }
             Event::Start(Tag::Item) => style.number = lists.last().copied(),
             Event::InlineHtml(html) if matches!(html.as_ref(), "<br>" | "<br />" | "<br/>") => {
@@ -187,6 +287,7 @@ pub fn render(mut doc: Docx, body: &str, profile: &DocxExporter) -> Result<Docx,
                 p = p.add_run(Run::new().add_text(if checked { "☒ " } else { "☐ " }))
             }
             Event::Start(Tag::Table(cols)) => {
+                geometry = normalized.grids.get(&span.start);
                 lri = heading.starts_with("Лист регистрации") && cols.len() == 5;
                 grid = if lri {
                     layout::LRI.to_vec()
@@ -198,16 +299,32 @@ pub fn render(mut doc: Docx, body: &str, profile: &DocxExporter) -> Result<Docx,
                     || (profile.jsa && (title.contains("JSA") || title.contains("МАТРИЦА РИСКОВ")));
             }
             Event::End(TagEnd::TableCell) => {
-                let mut cell = layout::cell(mem::take(&mut p));
+                // First paragraph after a page-break heading may be in a table.
+                let mut cell = layout::cell(mem::take(&mut p), mem::take(&mut style.before));
                 if lri {
                     cell = cell.width(
                         *grid.get(cells.len()).ok_or("Invalid revision table")?,
                         WidthType::Dxa,
                     );
                 }
-                cells.push(cell);
+                if let Some(rows_info) = geometry {
+                    let info = rows_info
+                        .get(rows.len())
+                        .and_then(|row| row.get(column))
+                        .ok_or("Проверьте границы объединённых ячеек.")?;
+                    if let Some(formatted) = info.format(cell) {
+                        cells.push(formatted);
+                    }
+                } else {
+                    cells.push(cell);
+                }
+                column += 1;
             }
             Event::End(TagEnd::TableHead | TagEnd::TableRow) => {
+                if column != grid.len() || cells.is_empty() {
+                    return Err("Проверьте число ячеек в строке таблицы.".into());
+                }
+                column = 0;
                 let mut row = TableRow::new(mem::take(&mut cells));
                 if lri {
                     row = row.row_height(if rows.is_empty() { 255.0 } else { 368.0 });
@@ -215,6 +332,9 @@ pub fn render(mut doc: Docx, body: &str, profile: &DocxExporter) -> Result<Docx,
                 rows.push(row);
             }
             Event::End(TagEnd::Table) => {
+                if geometry.is_some_and(|g| g.len() != rows.len()) {
+                    return Err("Проверьте границы строк таблицы.".into());
+                }
                 doc = doc.add_table(layout::table(mem::take(&mut rows), mem::take(&mut grid)));
                 fmt.mono_table = false;
             }
@@ -234,15 +354,27 @@ pub fn render(mut doc: Docx, body: &str, profile: &DocxExporter) -> Result<Docx,
                 }
                 let heading = if let TagEnd::Heading(level) = tag {
                     in_heading = false;
-                    Some((heading.as_str(), level as usize))
+                    let depth = section_depth(&heading, level as usize);
+                    // The original style catalog ends at level 5. Supply the
+                    // missing style only for documents that actually need it.
+                    if depth == 6 && !sixth_heading {
+                        doc = doc.add_style(layout::heading_style(6));
+                        sixth_heading = true;
+                    }
+                    Some((heading.as_str(), depth))
                 } else {
                     None
                 };
                 doc = doc.add_paragraph(style.finish(mem::take(&mut p), heading));
             }
             Event::Rule => doc = doc.add_paragraph(Paragraph::new()),
-            Event::Start(Tag::Image { .. }) => {
-                return Err("Вставка изображений пока не поддерживается".into());
+            Event::Start(Tag::Image { dest_url, .. }) => {
+                let image = profile
+                    .images
+                    .get(dest_url.as_ref())
+                    .ok_or("Проверьте ссылку на изображение и наличие файла в docs.")?;
+                image_count += 1;
+                p = p.add_run(Run::new().add_image(image.inline(image_count, grid.len())));
             }
             _ => {}
         }

@@ -179,7 +179,7 @@ fn only_last_revision_can_change_and_deleting_it_restores_header() {
         json!({"op":"revision.remove","revision":"1"}),
         json!({"op":"revision.edit","revision":"2","value":{}}),
         json!({"op":"revision.edit","revision":"2","value":{"author":"Третий","reviewer":" "}}),
-        json!({"op":"revision.edit","revision":"2","value":{"description":"A|B"}}),
+        json!({"op":"revision.edit","revision":"2","value":{"description":"A\nB"}}),
     ] {
         assert!(doc.apply(op(bad)).is_err());
         assert_eq!(doc, before);

@@ -200,6 +200,49 @@ public sealed class RustRoundTripTests
         }
     }
 
+    [RustCliTheory]
+    [InlineData("ST-IMG")]
+    public async Task ValidateImagesLinksAndMergedCellsAsync(string id)
+    {
+        var work = Directory.CreateTempSubdirectory("rdgen-rich-");
+        try
+        {
+            var media = work.CreateSubdirectory("docs").CreateSubdirectory("media");
+            foreach (var name in new[] { "rich-release.json", "Burservis_B.png" })
+            {
+                var parent = name.EndsWith(".png", StringComparison.Ordinal) ? media : work;
+                using var input = typeof(RustRoundTripTests).Assembly.GetManifestResourceStream(name)
+                    ?? throw new InvalidOperationException(name);
+                await using var target = File.Create(Path.Combine(parent.FullName, name));
+                await input.CopyToAsync(target);
+            }
+
+            await RunCliAsync(work.FullName, "run", "--request", "rich-release.json");
+            var directory = Path.Combine(work.FullName, "out", id + "-r1");
+            var file = Path.Combine(directory, id + ".docx");
+            using var package = WordprocessingDocument.Open(file, false);
+            Assert.Empty(new OpenXmlValidator().Validate(package));
+            var main = Assert.IsType<MainDocumentPart>(package.MainDocumentPart);
+            var drawings = main.Document.Descendants<Drawing>().ToList();
+            Assert.Equal(2, drawings.Count);
+            var image = Assert.Single(main.ImageParts);
+            using var bytes = new MemoryStream();
+            using var stream = image.GetStream();
+            await stream.CopyToAsync(bytes);
+            Assert.Equal(await File.ReadAllBytesAsync(Path.Combine(media.FullName, "Burservis_B.png")), bytes.ToArray());
+            Assert.Equal(await File.ReadAllBytesAsync(Path.Combine(directory, "media", "Burservis_B.png")), bytes.ToArray());
+            Assert.Contains(main.Document.Descendants<GridSpan>(), span => span.Val?.Value == 2);
+            Assert.Contains(main.Document.Descendants<VerticalMerge>(), m => m.Val?.Value == MergedCellValues.Restart);
+            Assert.Contains(main.Document.Descendants<VerticalMerge>(), m => m.Val is null || m.Val.Value == MergedCellValues.Continue);
+            Assert.Contains(main.HyperlinkRelationships, link => link.Uri.Query == "?x=3&y=4");
+            Assert.Contains(main.HyperlinkRelationships, link => link.Uri.AbsolutePath == "/b");
+        }
+        finally
+        {
+            work.Delete(recursive: true);
+        }
+    }
+
     private static void CompareParagraphs(string kind, string[] rust, string[] original)
     {
         // C# dispatches exact block types. It currently skips FencedCodeBlock

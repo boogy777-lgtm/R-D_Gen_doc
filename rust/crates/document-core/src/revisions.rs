@@ -1,4 +1,4 @@
-use crate::{Document, DomainError};
+use crate::{Document, DomainError, commands::one_line};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use time::{Date, macros::format_description};
@@ -37,7 +37,7 @@ impl Revision {
             && number(&self.revision).is_some()
             && [&self.author, &self.reviewer, &self.description]
                 .iter()
-                .all(|v| !v.trim().is_empty() && !v.contains(['|', '\n', '\r']))
+                .all(|v| one_line(v))
             && self.author != "ФИО автора последней редакции"
             && self.description != "Добавьте строку ЛРИ через вкладку «Настройки»"
     }
@@ -135,11 +135,7 @@ impl Document {
     ) -> Result<(), DomainError> {
         self.writable_revision(revision)?;
         let fields = [&value.author, &value.reviewer, &value.description];
-        if fields.iter().all(|v| v.is_none())
-            || fields
-                .into_iter()
-                .flatten()
-                .any(|v| v.trim().is_empty() || v.contains(['|', '\r', '\n']))
+        if fields.iter().all(|v| v.is_none()) || fields.into_iter().flatten().any(|v| !one_line(v))
         {
             return Err(DomainError::Invalid("body.change_log".into()));
         }

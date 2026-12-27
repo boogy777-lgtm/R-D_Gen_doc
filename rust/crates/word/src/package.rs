@@ -1,5 +1,5 @@
 //! Narrow adapter for docx-rs 0.4.22 serialization defects. Keep the builder
-//! responsible for parts, escaping, content types and relationships. Pack the eight parts of the C# profile.
+//! responsible for parts, escaping, content types and relationships. Pack the C# profile and its embedded media.
 //! Parse only generated XML. Copy leaf ranges verbatim, including user text.
 use roxmltree::{Document, Node};
 use std::io::{Cursor, Write};
@@ -26,7 +26,11 @@ pub fn pack(xml: docx_rs::XMLDocx) -> Result<Vec<u8>, String> {
         let mut out = String::with_capacity(source.len());
         let node = root.root_element();
         out.push_str(&source[..node.range().start]);
-        emit(node, source, &mut out);
+        let mut state = State {
+            images: !xml.media.is_empty(),
+            drawing_id: 0,
+        };
+        emit(node, source, &mut out, &mut state);
         Document::parse(&out).map_err(|e| e.to_string())?;
         buffer
             .start_file(name, SimpleFileOptions::default())
@@ -35,24 +39,48 @@ pub fn pack(xml: docx_rs::XMLDocx) -> Result<Vec<u8>, String> {
             .write_all(out.as_bytes())
             .map_err(|e| e.to_string())?;
     }
+    for (id, png) in xml.media {
+        buffer
+            .start_file(format!("word/media/{id}.png"), SimpleFileOptions::default())
+            .map_err(|e| e.to_string())?;
+        buffer.write_all(&png).map_err(|e| e.to_string())?;
+    }
     Ok(buffer.finish().map_err(|e| e.to_string())?.into_inner())
 }
 
-fn emit(node: Node<'_, '_>, source: &str, out: &mut String) {
+struct State {
+    images: bool,
+    drawing_id: usize,
+}
+
+fn emit(node: Node<'_, '_>, source: &str, out: &mut String, state: &mut State) {
     let name = node.tag_name().name();
-    // The converter creates neither media nor comments. Omit their default
-    // references along with generated application metadata and empty parts.
+    let normal = name == "style"
+        && node
+            .attributes()
+            .any(|a| a.name() == "styleId" && a.value() == "Normal");
+    // Do not publish dangling references to unused docx-rs defaults.
     let keep = match name {
-        "Relationship" => matches!(
-            node.attribute("Target"),
-            Some(
-                "word/document.xml"
-                    | "styles.xml"
-                    | "numbering.xml"
-                    | "header1.xml"
-                    | "footer1.xml"
-            )
-        ),
+        // docx-rs prepends docDefaults and an empty Normal even when the
+        // caller defines Normal. Keeping both changes font metrics in Writer.
+        "docDefaults" => false,
+        "style" if normal => node
+            .children()
+            .any(|n| n.has_tag_name("rPr") && n.has_children()),
+        "Relationship" => {
+            node.attribute("Type")
+                .is_some_and(|t| t.ends_with("/image") || t.ends_with("/hyperlink"))
+                || matches!(
+                    node.attribute("Target"),
+                    Some(
+                        "word/document.xml"
+                            | "styles.xml"
+                            | "numbering.xml"
+                            | "header1.xml"
+                            | "footer1.xml"
+                    )
+                )
+        }
         "Override" => matches!(
             node.attribute("PartName"),
             Some(
@@ -63,15 +91,32 @@ fn emit(node: Node<'_, '_>, source: &str, out: &mut String) {
                     | "/word/footer1.xml"
             )
         ),
-        "Default" => matches!(node.attribute("Extension"), Some("rels" | "xml")),
+        "Default" => {
+            matches!(node.attribute("Extension"), Some("rels" | "xml"))
+                || (state.images && node.attribute("Extension") == Some("png"))
+        }
         _ => true,
     };
     if !keep {
         return;
     }
-    if name == "gridCol"
-        && let Some(attr) = node.attributes().find(|a| a.name() == "type")
+    // docx-rs 0.4.22 hard-codes wp:docPr/@id to 1 for every picture.
+    if name == "docPr"
+        && let Some(attr) = node.attributes().find(|a| a.name() == "id")
     {
+        state.drawing_id += 1;
+        out.push_str(&source[node.range().start..attr.range_value().start]);
+        out.push_str(&state.drawing_id.to_string());
+        out.push_str(&source[attr.range_value().end..node.range().end]);
+        return;
+    }
+    if let Some(attr) = match name {
+        "gridCol" => node.attributes().find(|a| a.name() == "type"),
+        "ind" => node
+            .attributes()
+            .find(|a| a.name() == "right" && a.value() == "0"),
+        _ => None,
+    } {
         out.push_str(&source[node.range().start..attr.range().start]);
         out.push_str(&source[attr.range().end..node.range().end]);
         return;
@@ -80,7 +125,11 @@ fn emit(node: Node<'_, '_>, source: &str, out: &mut String) {
         out.push_str(&source[node.range()]);
         return;
     };
-    out.push_str(&source[node.range().start..first.range().start]);
+    if normal {
+        out.push_str(r#"<w:style w:type="paragraph" w:styleId="Normal" w:default="true">"#);
+    } else {
+        out.push_str(&source[node.range().start..first.range().start]);
+    }
     let order: &[&str] = match name {
         "numPr" => &["ilvl", "numId"],
         "sectPr" => &[
@@ -105,15 +154,23 @@ fn emit(node: Node<'_, '_>, source: &str, out: &mut String) {
             "rPr",
         ],
         "rPr" => &[
-            "rStyle", "rFonts", "b", "bCs", "i", "iCs", "color", "sz", "szCs", "u", "shd",
+            "rStyle", "rFonts", "b", "bCs", "i", "iCs", "strike", "color", "sz", "szCs", "u", "shd",
         ],
         "tblPr" => &["tblW", "jc", "tblInd", "tblBorders"],
         _ => &[],
     };
     let children = node.children().filter(Node::is_element);
-    if order.is_empty() {
+    if name == "Relationships" {
+        // docx-rs collects hyperlink relationships in a HashMap.
+        // Leave the fixed relationships unchanged and sort only links.
+        let mut rels: Vec<_> = children.collect();
+        rels.sort_by_key(|r| r.attribute("Id").filter(|id| id.starts_with("rIdLink")));
+        for child in rels {
+            emit(child, source, out, state);
+        }
+    } else if order.is_empty() {
         for child in children {
-            emit(child, source, out);
+            emit(child, source, out, state);
         }
     } else {
         let mut props: Vec<_> = children
@@ -130,7 +187,7 @@ fn emit(node: Node<'_, '_>, source: &str, out: &mut String) {
                 .unwrap_or(order.len())
         });
         for child in props {
-            emit(child, source, out);
+            emit(child, source, out, state);
         }
     }
     out.push_str(&source[last.range().end..node.range().end]);

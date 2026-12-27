@@ -45,3 +45,11 @@ pub fn unescape(raw: &str) -> String {
     out
 }
 pub const EMPTY_TERM: &str = "-  —";
+
+pub const LEGACY_KEYS: &[(&str, &str)] = &[
+    ("document_code", "doc_id"),
+    ("document_name", "title"),
+    ("approved_by", "approver"),
+    ("date_approved", "effective_date"),
+    ("domain", "department"),
+];

@@ -13,34 +13,44 @@ pub fn fonts(name: &str) -> RunFonts {
         .cs(name)
 }
 
+fn spacing() -> LineSpacing {
+    LineSpacing::new()
+        .line_rule(LineSpacingType::Auto)
+        .line(276)
+}
+
+fn paragraph_style(id: String, name: String) -> Style {
+    Style::new(id, StyleType::Paragraph)
+        .name(name)
+        .q_format(false)
+        .fonts(fonts("Roboto"))
+        .color("000000")
+        .size(18)
+}
+
+pub fn heading_style(i: i32) -> Style {
+    paragraph_style(format!("Heading{i}"), format!("Heading {i}"))
+        .based_on("Normal")
+        .line_spacing(spacing().after(120))
+        .indent(Some((i - 1) * 425), None, None, None)
+        .outline_lvl((i - 1) as usize)
+}
+
 fn styles() -> Docx {
-    let spacing = || {
-        LineSpacing::new()
-            .line_rule(LineSpacingType::Auto)
-            .line(276)
-    };
-    let mut out = Docx::new()
-        .default_fonts(fonts("Roboto"))
-        .default_size(18)
-        .default_line_spacing(spacing());
+    // Match DocxStylesFactory. Do not copy its Normal -> Normal inheritance cycle.
+    let normal = paragraph_style("Normal".into(), "Normal".into()).line_spacing(spacing());
+    let mut out = Docx::new().add_style(normal);
     out.document_rels.has_numberings = true;
-    for i in 1..=6 {
-        let style = Style::new(format!("Heading{i}"), StyleType::Paragraph)
-            .name(format!("Heading {i}"))
-            .based_on("Normal")
-            .line_spacing(spacing().after(120))
-            .indent(Some((i - 1) * 425), None, None, None)
-            .outline_lvl((i - 1) as usize);
-        out = out.add_style(style);
-        if i <= 3 {
-            out = out.add_style(
-                Style::new(format!("TOC{i}"), StyleType::Paragraph)
-                    .name(format!("toc {i}"))
-                    .based_on("Normal")
-                    .line_spacing(spacing().after(60))
-                    .indent(Some((i - 1) * 425), None, None, None),
-            );
-        }
+    for i in 1..=5 {
+        out = out.add_style(heading_style(i));
+    }
+    for i in 1..=3 {
+        out = out.add_style(
+            paragraph_style(format!("TOC{i}"), format!("toc {i}"))
+                .based_on("Normal")
+                .line_spacing(spacing().after(60))
+                .indent(Some((i - 1) * 425), None, None, None),
+        );
     }
     // ID 1 is reserved by docx-rs. Use distinct IDs for our two list definitions.
     for (id, kind, pattern) in [(2, "bullet", "•"), (3, "decimal", "%1.")] {
@@ -76,13 +86,14 @@ pub fn table(rows: Vec<TableRow>, widths: Vec<usize>) -> Table {
     t
 }
 
-pub fn cell(p: Paragraph) -> TableCell {
+pub fn cell(p: Paragraph, before: bool) -> TableCell {
+    let mut space = LineSpacing::new().after(0);
+    if before {
+        space = space.before(240);
+    }
     TableCell::new()
         .vertical_align(VAlignType::Center)
-        .add_paragraph(
-            p.align(AlignmentType::Center)
-                .line_spacing(LineSpacing::new().after(0)),
-        )
+        .add_paragraph(p.align(AlignmentType::Center).line_spacing(space))
 }
 
 fn field(instr: InstrText) -> Run {
@@ -114,7 +125,7 @@ fn header(doc: &Document) -> Header {
                 .add_break(BreakType::TextWrapping),
         )
     };
-    let entry = |key: &str, val: &str| cell(label(key).add_run(Run::new().add_text(val)));
+    let entry = |key: &str, val: &str| cell(label(key).add_run(Run::new().add_text(val)), false);
     let date = doc
         .change_log()
         .last()
@@ -132,7 +143,7 @@ fn header(doc: &Document) -> Header {
         entry("Утвердил:", doc.meta("approver")),
         entry("Дата ред.:", &revision_date(date)),
         entry("Номер ред.:", doc.revision()),
-        cell(pages),
+        cell(pages, false),
     ]);
     Header::new().add_table(table(vec![top, second], HEADER.to_vec()))
 }
@@ -199,7 +210,11 @@ pub fn title_and_contents(doc: &Document, fallback_role: &str) -> Docx {
                 .top(1984)
                 .bottom(1134)
                 .left(1134)
-                .right(1134),
+                .right(1134)
+                // The original omits these attributes (half an inch).
+                // docx-rs otherwise writes 851 and 992 twips.
+                .header(720)
+                .footer(720),
         )
         .header(header(doc))
         .footer(footer(doc.meta("footer_text")));
