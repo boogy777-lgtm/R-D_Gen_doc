@@ -1,7 +1,7 @@
 use super::{Action, State};
 use crate::workspace::Saved;
 use apple_kit::{self as ui, Button, Cell, Kit, SortDir, Table, TableColumn, TableState};
-use rune::{El, TextEdit, Tx, row, text};
+use rune::{El, PointerPress, TextEdit, Tx, row, text};
 use std::borrow::Cow;
 
 const COLUMNS: [&str; 5] = ["Код", "Название", "Редакция", "Введён", "Путь"];
@@ -19,6 +19,7 @@ fn cell<'a>(row: &'a Saved, column: &str) -> &'a str {
 #[derive(Default)]
 pub(super) struct Files {
     pub(super) code: TextEdit,
+    pub(super) menu: Option<PointerPress>,
     kind: Option<String>,
     search: TextEdit,
     table: TableState,
@@ -46,6 +47,7 @@ impl Files {
             .map(|(i, _)| i)
             .collect();
         self.table.reset_selection();
+        self.menu = None;
         if let Some((key, dir)) = self.table.sort() {
             let column = key.to_owned();
             self.sort(&column, dir);
@@ -60,6 +62,65 @@ impl Files {
 
     fn row(&self, i: usize) -> &Saved {
         &self.list[self.visible[i]]
+    }
+}
+
+impl State {
+    fn propose(&mut self, tx: &mut Tx) {
+        let doc = self.workspace.document();
+        let kind = self.files.kind.as_deref().unwrap_or("ST");
+        let name = doc.meta("department");
+        let department = self.references.rows.get("departments").and_then(|rows| {
+            rows.iter()
+                .find(|r| r.label == name || r.code == name)
+                .map(|r| r.parent.as_deref().unwrap_or(&r.code))
+        });
+        let taken: std::collections::BTreeSet<_> =
+            self.files.list.iter().map(|r| r.id.as_str()).collect();
+        let suggestion = (1..)
+            .map(|seq| doc.proposed_id(kind, department, seq))
+            .find(|id| id != doc.doc_id() && !taken.contains(id.as_str()))
+            .expect("one free code");
+        self.files.code = TextEdit::new(suggestion);
+        tx.focus("new-id", true);
+        tx.select_all_text("new-id");
+        self.message =
+            Ok("Предложен код по реквизитам формы. Перед созданием его можно изменить.".into());
+    }
+
+    fn selected_file(&self) -> Option<&Saved> {
+        let path = self.files.table.selected().next()?;
+        self.files.list.iter().find(|row| row.path == path)
+    }
+
+    fn may_trash(&self) -> bool {
+        self.job.is_none()
+            && self
+                .selected_file()
+                .is_some_and(|row| row.sha256.is_some() && self.workspace.path() != Some(&row.path))
+    }
+
+    fn open_selected(&mut self, tx: &mut Tx) {
+        self.files.menu = None;
+        if let Some(row) = self.selected_file() {
+            self.request(Action::Open(row.path.clone()), tx);
+        }
+    }
+
+    fn export_selected(&mut self) {
+        self.files.menu = None;
+        if let Some(row) = self.selected_file() {
+            self.export(Some(row.path.clone()));
+        }
+    }
+
+    pub(super) fn trash_selected(&mut self, tx: &mut Tx) {
+        self.files.menu = None;
+        if self.may_trash()
+            && let Some(row) = self.selected_file()
+        {
+            self.request(Action::Trash(row.clone()), tx);
+        }
     }
 }
 
@@ -122,6 +183,13 @@ pub(super) fn render(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     }
     let table = table
         .cell(|s, i, key| Cell::text(cell(s.files.row(i), key)))
+        .row(|s, i, row| {
+            let path = s.files.row(i).path.clone();
+            row.on_secondary_press(move |s: &mut State, p, _| {
+                s.files.table.select(&path);
+                s.files.menu = Some(p);
+            })
+        })
         .on_sort(|s, key, dir, _| s.files.sort(key, dir))
         .on_open(|s, path, tx| s.request(Action::Open(path.into()), tx))
         .scroll_bar(true)
@@ -131,9 +199,9 @@ pub(super) fn render(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         .min_h(0.);
     let selected = files.table.selected().next();
     let disabled = s.job.is_some() || selected.is_none();
-    let open = selected.map(str::to_owned);
-    let export = open.clone();
-    ui::panel(k)
+    let panel = ui::panel(k)
+        .w_full()
+        .h_full()
         .child(
             row()
                 .gap(10.)
@@ -149,24 +217,25 @@ pub(super) fn render(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
                 .child(
                     Button::new("Открыть")
                         .disabled(disabled)
-                        .on_press(move |s: &mut State, tx: &mut Tx| {
-                            if let Some(path) = &open {
-                                s.request(Action::Open(path.clone()), tx);
-                            }
-                        })
+                        .on_press(State::open_selected)
                         .build(k)
                         .key("open"),
                 )
                 .child(
                     Button::new("Word с диска")
                         .disabled(disabled)
-                        .on_press(move |s: &mut State| {
-                            if let Some(path) = &export {
-                                s.export(Some(path.clone()));
-                            }
-                        })
+                        .on_press(State::export_selected)
                         .build(k)
                         .key("export-saved"),
+                )
+                .child(
+                    Button::new("Удалить")
+                        .variant(ui::ButtonVariant::Danger)
+                        .disabled(!s.may_trash())
+                        .help("Перенести закрытый файл в папку восстановления")
+                        .on_press(State::trash_selected)
+                        .build(k)
+                        .key("trash"),
                 ),
         )
         .child(table)
@@ -177,12 +246,22 @@ pub(super) fn render(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
                 .center_y()
                 .w_full()
                 .child(
-                    text(format!("Документов в docs · {}", files.visible.len()))
+                    text(format!("Найдено · {}", files.visible.len()))
                         .font(k.ty.text_small)
                         .color(k.c.text_muted)
                         .grow(1.),
                 )
                 .child(types)
+                .child(
+                    Button::new("Предложить код")
+                        .disabled(s.read.is_busy())
+                        .help(
+                            "Использовать подразделение и сегменты кода из настроек открытой формы",
+                        )
+                        .on_press(State::propose)
+                        .build(k)
+                        .key("suggest-id"),
+                )
                 .child(
                     ui::text_field(&files.code, "Код нового документа")
                         .placeholder(format!("Например, {kind}-002"))
@@ -206,5 +285,32 @@ pub(super) fn render(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
                         .build(k)
                         .key("new"),
                 ),
+        );
+    ui::context_menu("file-actions", panel, files.menu)
+        .item(
+            ui::MenuItem::new("Открыть")
+                .aria_disabled(disabled)
+                .on_select_tx(State::open_selected),
         )
+        .item(
+            ui::MenuItem::new("Экспорт в DOCX")
+                .aria_disabled(disabled)
+                .on_select(State::export_selected),
+        )
+        .item(
+            ui::MenuItem::new("Копировать код").on_select_tx(|s: &mut State, tx| {
+                if let Some(row) = s.selected_file() {
+                    tx.copy(&row.id);
+                }
+                s.files.menu = None;
+            }),
+        )
+        .item(
+            ui::MenuItem::new("Удалить")
+                .danger(true)
+                .aria_disabled(!s.may_trash())
+                .on_select_tx(State::trash_selected),
+        )
+        .on_close(|s: &mut State| s.files.menu = None)
+        .build(k, layer)
 }

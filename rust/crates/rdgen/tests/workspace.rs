@@ -161,3 +161,30 @@ fn conflicts_keep_the_form_and_the_original() {
         assert!(form.export_form().is_err());
     });
 }
+
+#[test]
+fn trash_checks_the_version_and_preserves_every_byte() {
+    isolated("trash_checks_the_version_and_preserves_every_byte", || {
+        let mut form = fill(&serde_json::from_str(RELEASE).unwrap());
+        let path = form.save().unwrap();
+        let other = Workspace::default();
+        let row = form.list().unwrap().remove(0);
+        assert!(form.trash(&row).is_err());
+        let changed = fs::read_to_string(&path)
+            .unwrap()
+            .replace("Проверка комплекта документации", "Внешний редактор");
+        fs::write(&path, &changed).unwrap();
+        assert!(other.trash(&row).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), changed);
+        let fresh = other.list().unwrap().remove(0);
+        let msg = other.trash(&fresh).unwrap();
+        let copy = msg
+            .strip_prefix("Для восстановления верните в docs файл ")
+            .unwrap();
+        assert!(!Path::new(&path).exists());
+        assert_eq!(fs::read_to_string(copy).unwrap(), changed);
+        assert!(other.trash(&fresh).is_err());
+        fs::rename(copy, &path).unwrap();
+        assert_eq!(other.list().unwrap()[0].title, "Внешний редактор");
+    });
+}

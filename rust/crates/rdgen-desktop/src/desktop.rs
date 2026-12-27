@@ -1,9 +1,11 @@
 //! UI state holds widget history only. Workspace owns the document and all persistence.
 mod blocks;
+mod dialogs;
 mod drafts;
 mod files;
 mod form;
 mod history;
+mod jobs;
 mod references;
 mod structure;
 mod view;
@@ -13,10 +15,7 @@ use apple_kit::{self as ui, Kit, TreeModel};
 use document_core::{Command, NodeId, RevisionInput};
 use rune::{App, AppSpec, CloseResponse, QuitResponse, TextEdit, Tx, Waker};
 use serde_json::json;
-use std::{
-    collections::BTreeMap,
-    sync::mpsc::{self, Receiver, TryRecvError},
-};
+use std::collections::BTreeMap;
 
 const TERM: [&str; 2] = ["term", "definition"];
 const REVISION: [&str; 4] = ["date", "author", "reviewer", "description"];
@@ -26,11 +25,10 @@ const TITLE: &str = "meta.title";
 const TERMS: &str = "body.terms";
 const LOG: &str = "body.change_log";
 
-type ExportResult = Result<(String, bool), String>;
-
 enum Action {
     Recover(Box<drafts::Resumed>),
     Open(String),
+    Trash(crate::workspace::Saved),
     New(String, String),
     Remove(NodeId),
     RemoveSection(String),
@@ -57,7 +55,10 @@ struct State {
     message: Result<String, String>,
     pending: Option<Action>,
     wake: Waker,
-    job: Option<Receiver<ExportResult>>,
+    job: Option<jobs::Job>,
+    read: rune::Latest<Result<jobs::Read, String>>,
+    release: Option<String>,
+    dialog: Option<dialogs::Sheet>,
 }
 
 impl Default for State {
@@ -82,6 +83,9 @@ impl Default for State {
             pending: None,
             wake: std::sync::Arc::new(|| {}),
             job: None,
+            read: rune::Latest::default(),
+            release: None,
+            dialog: None,
         };
         s.bind();
         s
@@ -90,6 +94,9 @@ impl Default for State {
 
 impl State {
     fn bind(&mut self) {
+        self.read.cancel();
+        self.release = None;
+        self.dialog = None;
         self.inputs.clear();
         self.last_field = None;
         self.rejected.clear();
@@ -151,23 +158,8 @@ impl State {
             self.refresh_drafts();
         }
         self.message = Ok(String::new());
-        match tab {
-            2 => match self.workspace.list() {
-                Ok(list) => self.files.replace(list),
-                Err(err) => {
-                    self.files.replace(Vec::new());
-                    self.message = Err(err);
-                }
-            },
-            3 => {
-                self.preview = TextEdit::default();
-                match self.ready().and_then(|_| self.workspace.preview()) {
-                    Ok(markdown) => self.preview = TextEdit::new(markdown),
-                    Err(err) => self.message = Err(err),
-                }
-            }
-            _ => {}
-        }
+        self.files.menu = None;
+        self.refresh_tab();
     }
 
     fn ready(&self) -> Result<(), String> {
@@ -328,18 +320,20 @@ impl State {
 
     fn request(&mut self, action: Action, tx: &mut Tx) {
         if self.job.is_some() {
-            self.message = Err("Дождитесь завершения экспорта.".into());
+            self.message = Err("Дождитесь завершения операции.".into());
             return;
         }
+        let trash = matches!(action, Action::Trash(_));
         self.pending = Some(action);
-        if !self.dirty() {
+        if !trash && !self.dirty() {
             self.confirm(tx);
         }
     }
 
     fn confirm(&mut self, tx: &mut Tx) {
         let result = match self.pending.take() {
-            Some(Action::Open(path)) => self.workspace.open(&path),
+            Some(Action::Open(path)) => return self.open_file(path),
+            Some(Action::Trash(row)) => return self.trash(row),
             Some(Action::New(kind, id)) => self.workspace.create_typed(&kind, &id),
             Some(Action::RemoveRevision(revision)) => return self.delete_revision(revision, tx),
             Some(Action::RemoveSection(id)) => return self.delete_section(id, tx),
@@ -349,117 +343,50 @@ impl State {
             None => return,
         };
         match result {
-            Ok(()) => {
-                self.bind();
-                self.reset_draft(None, false);
-                self.drafts.source = None;
-                if self.dirty() {
-                    self.schedule_draft();
-                }
-                self.files.code = TextEdit::default();
-                self.message = Ok(String::new());
-                tx.focus(format!("field-{TITLE}"), true);
-            }
+            Ok(()) => self.loaded(tx),
             Err(err) => self.message = Err(err),
         }
     }
 
-    fn validate(&mut self) {
-        self.message = self.ready().and_then(|()| {
-            let missing = self.workspace.validate();
-            if missing.is_empty() {
-                return Ok("Обязательные поля заполнены.".into());
+    fn loaded(&mut self, tx: &mut Tx) {
+        self.bind();
+        self.reset_draft(None, false);
+        self.drafts.source = None;
+        if self.dirty() {
+            self.schedule_draft();
+        }
+        self.files.code = TextEdit::default();
+        self.message = Ok(String::new());
+        tx.focus(format!("field-{TITLE}"), true);
+    }
+
+    fn validation_message(missing: Vec<String>) -> Result<String, String> {
+        if missing.is_empty() {
+            return Ok("Обязательные поля заполнены.".into());
+        }
+        let labels = missing.iter().map(|key| match key.as_str() {
+            TITLE => "название",
+            PURPOSE => "цель",
+            SCOPE => "область применения",
+            "body.sections" => "текст раздела",
+            "meta.approver" => "утверждающий",
+            "meta.protocol" => "протокол",
+            "body.change_log" | "meta.effective_date" | "meta.author" | "meta.revision" => {
+                "лист регистрации изменений"
             }
-            let labels = missing.iter().map(|key| match key.as_str() {
-                TITLE => "название",
-                PURPOSE => "цель",
-                SCOPE => "область применения",
-                "body.sections" => "текст раздела",
-                "meta.approver" => "утверждающий",
-                "meta.protocol" => "протокол",
-                "body.change_log" | "meta.effective_date" | "meta.author" | "meta.revision" => {
-                    "лист регистрации изменений"
-                }
-                other => other,
-            });
-            let mut fields = Vec::new();
-            for label in labels {
-                if !fields.contains(&label) {
-                    fields.push(label);
-                }
-            }
-            Err(format!("Проверьте поля — {}.", fields.join(", ")))
+            other => other,
         });
-    }
-
-    fn save(&mut self) {
-        if self.job.is_none() {
-            self.message = self
-                .ready()
-                .and_then(|()| self.workspace.save())
-                .map(|p| format!("Сохранено · {p}"));
-            if self.message.is_ok() {
-                self.reset_draft(None, false);
+        let mut fields = Vec::new();
+        for label in labels {
+            if !fields.contains(&label) {
+                fields.push(label);
             }
         }
-    }
-
-    // One writer per window. Edits continue against the live model during export.
-    fn export(&mut self, source: Option<String>) {
-        if self.job.is_some() {
-            return;
-        }
-        if source.is_none()
-            && let Err(err) = self.ready()
-        {
-            self.message = Err(err);
-            return;
-        }
-        let snapshot = self.workspace.clone();
-        let wake = self.wake.clone();
-        let (sender, receiver) = mpsc::channel();
-        let worker = std::thread::Builder::new()
-            .name("rdgen-word".into())
-            .spawn(move || {
-                let result = std::panic::catch_unwind(|| match source {
-                    Some(path) => snapshot.export_saved(&path),
-                    None => snapshot.export_form(),
-                })
-                .unwrap_or_else(|_| Err("Сбой экспорта. Проверьте каталог выпуска.".into()));
-                let _ = sender.send(result);
-                wake();
-            });
-        match worker {
-            Ok(_) => {
-                self.job = Some(receiver);
-                self.message = Ok(String::new());
-            }
-            Err(err) => self.message = Err(err.to_string()),
-        }
-    }
-
-    fn poll(&mut self) -> bool {
-        let Some(receiver) = &self.job else {
-            return false;
-        };
-        self.message = match receiver.try_recv() {
-            Err(TryRecvError::Empty) => return false,
-            Err(TryRecvError::Disconnected) => Err("Потеряна связь с потоком экспорта.".into()),
-            Ok(result) => result.map(|(path, synthetic)| {
-                let profile = if synthetic {
-                    "Встроенный профиль"
-                } else {
-                    "Шаблон из docs"
-                };
-                format!("{profile} · {path}")
-            }),
-        };
-        self.job = None;
-        true
+        Err(format!("Проверьте поля — {}.", fields.join(", ")))
     }
 }
 
-#[cfg(feature = "tooling")]
+#[cfg(any(feature = "tooling", test))]
 fn scene(state: &mut State, tab: usize) {
     // A capture is independent of the working directory.
     state.references = references::References::default();
@@ -495,11 +422,17 @@ fn scene(state: &mut State, tab: usize) {
             .expect("appendix fixture");
     }
     state.bind();
-    state.active = if tab == 4 { "a1.t1" } else { "s4.1" }.into();
+    state.active = match tab {
+        4 => "a1.t1",
+        5 => LOG,
+        _ => "s4.1",
+    }
+    .into();
     state.tree.select(&state.active);
     if tab == 2 {
         let doc = state.workspace.document();
         state.files.replace(vec![crate::workspace::Saved {
+            sha256: None,
             id: doc.doc_id().into(),
             title: doc.title().into(),
             path: format!("docs/{}.md", doc.doc_id()),
@@ -507,8 +440,19 @@ fn scene(state: &mut State, tab: usize) {
             date: doc.meta("effective_date").into(),
         }]);
         state.tab = tab;
+    } else if tab == 3 {
+        state.tab = tab;
+        state.preview = TextEdit::new(state.workspace.preview().expect("scene preview"));
     } else {
-        state.set_tab(if tab == 4 { 0 } else { tab });
+        state.set_tab(if tab >= 4 { 0 } else { tab });
+        match tab {
+            6 => state.dialog = Some(dialogs::Sheet::About),
+            7 => {
+                state.release = Some("out/ST-001-r1/ST-001.docx".into());
+                state.dialog = Some(dialogs::Sheet::Release);
+            }
+            _ => {}
+        }
     }
     state.message = Ok("Демонстрационные данные · ST-001".into());
 }
@@ -523,14 +467,18 @@ fn app() -> App<State> {
             ("editor-preview", |s| scene(s, 3)),
             ("editor-settings", |s| scene(s, 1)),
             ("editor-appendix", |s| scene(s, 4)),
+            ("editor-log", |s| scene(s, 5)),
+            ("editor-about", |s| scene(s, 6)),
+            ("editor-release", |s| scene(s, 7)),
         ],
         setup: Some(|s: &mut State, wake| {
             if s.references.rows.is_empty() {
                 s.references.start(wake.clone());
             }
+            s.read.set_waker(wake.clone());
             s.wake = wake;
         }),
-        poll: Some(|s, _, _| s.references.poll() | s.poll()),
+        poll: Some(|s, _, tx| s.references.poll() | s.poll(tx)),
         ..AppSpec::new(
             "Генератор документации",
             (1100., 720.),
@@ -538,6 +486,7 @@ fn app() -> App<State> {
             view::render,
         )
     }))
+    .on_key_capture(dialogs::key)
     .on_quit_request(|s, tx| {
         if s.job.is_some() || s.dirty() {
             s.request(Action::Quit, tx);

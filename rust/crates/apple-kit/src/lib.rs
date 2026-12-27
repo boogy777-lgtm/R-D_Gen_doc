@@ -9,7 +9,7 @@ pub use rune_kit_core::{
     Kit, MenuItem, Popover, SegmentedControl, Select, SelectOption, SortDir, State, Switch, Table,
     TableColumn, TableState, TextArea, TextInput, Tree, TreeModel, context_menu,
 };
-use rune_kit_core::{ButtonMetrics, PaletteSeed, Radius, ScrollBar, SwitchLook};
+use rune_kit_core::{ButtonMetrics, PaletteSeed, Radius, ScrollBar, SwitchLook, TreeStyle};
 
 /// Build once per appearance. Rune derives hover, press, disabled, and focus colors.
 pub fn theme(dark: bool) -> Kit {
@@ -47,6 +47,17 @@ pub fn panel(k: &Kit) -> El {
         .radius(k.radius.lg)
         .padding(18.0)
         .gap(12.0)
+}
+
+/// Keep active rows and the latest revision in view at the minimum window height.
+pub fn form_panel(k: &Kit) -> El {
+    panel(k).py(10.).gap(9.)
+}
+
+pub fn outline_style(k: &Kit) -> TreeStyle {
+    let mut style = TreeStyle::from_kit(k);
+    style.row_height = k.text_size(23.);
+    style
 }
 
 pub fn toolbar(name: &str) -> El {
@@ -115,4 +126,27 @@ pub fn text_editor(value: &TextEdit, name: &str) -> TextArea {
         .rows(6)
         .scroll_bar(true)
         .return_inserts_newline(true)
+}
+
+/// Shared secondary heading with one-line context for grouped preferences.
+/// Body text wraps at the viewport edge so larger platform text stays visible.
+pub fn group_heading(k: &Kit, title: &str, description: &str) -> El {
+    col()
+        .w_full()
+        .gap(4.)
+        .child(
+            rune::text(title)
+                .role("heading")
+                .font(k.ty.ui_medium)
+                .color(k.c.text_base)
+                .wrap()
+                .w_full(),
+        )
+        .child(
+            rune::text(description)
+                .font(k.ty.text_small)
+                .color(k.c.text_muted)
+                .wrap()
+                .w_full(),
+        )
 }

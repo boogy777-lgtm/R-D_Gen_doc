@@ -39,6 +39,7 @@ fn discard(s: &State, k: &Kit, layer: &mut Vec<El>) {
     let title = match &s.pending {
         None => return,
         Some(Action::Recover(_)) => "Открыть черновик без сохранения?",
+        Some(Action::Trash(_)) => "Убрать файл из документов?",
         Some(Action::Open(_)) => "Открыть файл без сохранения?",
         Some(Action::New(..)) => "Создать документ без сохранения?",
         Some(Action::Remove(_)) => "Удалить выбранную запись?",
@@ -48,9 +49,22 @@ fn discard(s: &State, k: &Kit, layer: &mut Vec<El>) {
     };
     let deleting = matches!(
         s.pending,
-        Some(Action::Remove(_) | Action::RemoveSection(_) | Action::RemoveRevision(_))
+        Some(
+            Action::Remove(_)
+                | Action::RemoveSection(_)
+                | Action::RemoveRevision(_)
+                | Action::Trash(_)
+        )
     );
-    let description = match s.pending {
+    let detail;
+    let description = match &s.pending {
+        Some(Action::Trash(file)) => {
+            detail = format!(
+                "{}\nФайл переместится в папку восстановления .rdgen-state/trash. Открытая форма останется без изменений.",
+                file.path
+            );
+            &detail
+        }
         Some(Action::RemoveSection(_)) => {
             "Раздел будет удалён со всеми подразделами. Остальные разделы получат новые номера."
         }
@@ -107,6 +121,7 @@ pub(super) fn render(s: &State, cx: &mut Cx<State>) -> El {
     let doc = s.workspace.document();
     let mut layer = Vec::new();
     discard(s, k, &mut layer);
+    super::dialogs::show(s, k, &mut layer);
     let status = if s.dirty() {
         "изменён"
     } else if s.workspace.path().is_none() {
@@ -131,10 +146,29 @@ pub(super) fn render(s: &State, cx: &mut Cx<State>) -> El {
                 .min_w(0.)
                 .grow(1.),
         );
+    toolbar = toolbar.child(
+        Button::new("О программе")
+            .variant(ButtonVariant::Ghost)
+            .shortcut("F1")
+            .on_press(|s: &mut State| s.dialog = Some(super::dialogs::Sheet::About))
+            .build(k)
+            .key("about"),
+    );
+    if s.release.is_some() {
+        toolbar = toolbar.child(
+            Button::new("Выпуск")
+                .help("Путь к последнему выпуску и папка с файлами")
+                .on_press(|s: &mut State| s.dialog = Some(super::dialogs::Sheet::Release))
+                .build(k)
+                .key("release"),
+        );
+    }
     if s.tab != 2 {
         toolbar = toolbar
             .child(
                 Button::new("Сохранить")
+                    .help("Сохранить Markdown")
+                    .shortcut("mod+s")
                     .disabled(s.job.is_some())
                     .on_press(State::save)
                     .build(k)
@@ -142,6 +176,8 @@ pub(super) fn render(s: &State, cx: &mut Cx<State>) -> El {
             )
             .child(
                 Button::new("Word из формы")
+                    .help("Создать выпуск из текущей формы")
+                    .shortcut("mod+e")
                     .variant(ButtonVariant::Submit)
                     .disabled(s.job.is_some())
                     .on_press(|s: &mut State| s.export(None))
@@ -156,6 +192,7 @@ pub(super) fn render(s: &State, cx: &mut Cx<State>) -> El {
             .w(133.)
     } else {
         Button::new("Проверить поля")
+            .disabled(s.job.is_some())
             .on_press(State::validate)
             .build(k)
             .key("validate")
@@ -189,7 +226,8 @@ pub(super) fn render(s: &State, cx: &mut Cx<State>) -> El {
     };
     let (message, error) = match &s.message {
         Err(err) => (err.as_str(), true),
-        Ok(_) if s.job.is_some() => ("Создаётся выпуск из выбранной версии…", false),
+        Ok(_) if s.job.is_some() => (s.job.as_ref().expect("pending job").status, false),
+        Ok(_) if s.read.is_busy() => ("Чтение данных…", false),
         Ok(msg) if !msg.is_empty() => (msg.as_str(), false),
         _ if s.tab != 2 && !s.drafts.status.is_empty() => (&s.drafts.status[..], false),
         _ if s.tab == 2 => (

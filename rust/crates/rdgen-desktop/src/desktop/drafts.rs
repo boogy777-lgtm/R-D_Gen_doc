@@ -20,7 +20,7 @@ type Version = [u8; 32];
 pub(super) struct Drafts {
     worker: Option<Sender<Job>>,
     epoch: u64,
-    generation: u64,
+    pub(super) generation: u64,
     pub(super) entries: Vec<Entry>,
     selected: usize,
     resuming: bool,

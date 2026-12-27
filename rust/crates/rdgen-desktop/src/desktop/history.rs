@@ -72,7 +72,7 @@ impl State {
 }
 
 pub(super) fn revisions(s: &State, k: &Kit) -> El {
-    let mut list = col().w_full().gap(12.);
+    let mut list = col().w_full().gap(9.);
     let Some((last, history)) = s.workspace.document().change_log().split_last() else {
         return list;
     };

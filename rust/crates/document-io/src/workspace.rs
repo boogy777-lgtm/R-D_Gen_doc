@@ -11,6 +11,7 @@ type Result<T> = std::result::Result<T, String>;
 
 #[derive(Clone, Debug)]
 pub struct Saved {
+    pub sha256: Option<String>,
     pub path: String,
     pub id: String,
     pub title: String,
@@ -144,7 +145,8 @@ impl Workspace {
             };
             let path = format!("docs/{name}");
             let entry = match open(&path, &profile) {
-                Ok((doc, _, _)) => Saved {
+                Ok((doc, _, file)) => Saved {
+                    sha256: Some(file.sha256),
                     id: doc.doc_id().into(),
                     title: doc.title().into(),
                     revision: doc.revision().into(),
@@ -153,6 +155,7 @@ impl Workspace {
                 },
                 // A damaged neighbour must neither disappear silently nor hide other files.
                 Err(err) => Saved {
+                    sha256: None,
                     id: name.into(),
                     title: format!("Ошибка чтения · {err}"),
                     revision: String::new(),
@@ -212,6 +215,28 @@ impl Workspace {
         }
         *self = saved;
         Ok(file.path)
+    }
+
+    /// Rebase edits made while a cloned workspace was saving. Never overwrite
+    /// the current input with the worker's older copy or re-read a changed file.
+    pub fn accept_saved(&mut self, saved: Self) -> Result<()> {
+        if saved.dirty
+            || saved.origin.is_none()
+            || self.doc.doc_id() != saved.doc.doc_id()
+            || self.doc.doc_type() != saved.doc.doc_type()
+            || (self.origin.is_some() && self.path() != saved.path())
+        {
+            return Err("Не совпадает источник сохранённого документа. Проверьте файл.".into());
+        }
+        if self.doc == saved.doc {
+            *self = saved;
+        } else {
+            self.doc =
+                Document::resume(self.doc.snapshot().clone(), Some(saved.doc)).map_err(message)?;
+            self.origin = saved.origin;
+            self.dirty = true;
+        }
+        Ok(())
     }
 
     pub fn export_form(&self) -> Result<(String, bool)> {
@@ -292,5 +317,52 @@ impl Workspace {
             origin: None,
             dirty: true,
         }
+    }
+}
+
+impl Workspace {
+    /// Move the exact listed version to a newly-created private folder. No unlink or overwrite.
+    pub fn trash(&self, row: &Saved) -> Result<String> {
+        let path = row.path.as_str();
+        let name = path
+            .strip_prefix("docs/")
+            .filter(|name| storage::safe_name(name) && name.ends_with(".md"))
+            .ok_or("Для удаления выберите документ из списка.")?;
+        let expected = row
+            .sha256
+            .as_ref()
+            .ok_or("Сначала устраните ошибку чтения документа.")?;
+        let _writer = Writer::acquire().map_err(message)?;
+        let file = storage::checked(path).map_err(message)?;
+        if let Some(current) = self.path()
+            && file.canonicalize().map_err(message)?
+                == storage::checked(current)
+                    .map_err(message)?
+                    .canonicalize()
+                    .map_err(message)?
+        {
+            return Err("Сначала закройте документ или откройте другой файл.".into());
+        }
+        let folder = storage::checked(".rdgen-state/trash").map_err(message)?;
+        fs::create_dir_all(&folder).map_err(message)?;
+        let target = folder.join(next_id());
+        fs::create_dir(&target).map_err(message)?;
+        let dest = target.join(name);
+        let move_file = || {
+            if &digest(&storage::source(path).map_err(message)?) != expected {
+                return Err("Файл изменён. Обновите список и проверьте новую версию.".to_string());
+            }
+            fs::rename(&file, &dest).map_err(|e| {
+                format!("Не удалось переместить файл. Закройте его и проверьте права записи. {e}")
+            })
+        };
+        if let Err(e) = move_file() {
+            let _ = fs::remove_dir(&target);
+            return Err(e);
+        }
+        Ok(format!(
+            "Для восстановления верните в docs файл {}",
+            dest.display()
+        ))
     }
 }
