@@ -32,6 +32,11 @@ enum Action {
         #[arg(long)]
         protocol: bool,
     },
+    /// Каталог шаблонов или предварительный просмотр заполненного шаблона
+    Templates {
+        #[arg(long)]
+        input: Option<String>,
+    },
     /// Выборочное чтение сохранённого Markdown
     Inspect {
         #[arg(long)]
@@ -217,6 +222,14 @@ fn execute(cli: Cli, id: &mut Option<String>) -> Result<Value> {
                 );
             }
             Ok(json!({"ok":true,"types":TYPES}))
+        }
+        Action::Templates { input } => {
+            if let Some(path) = input {
+                let profile = template()?;
+                let (doc, etag, _) = open(&path, &profile)?;
+                return Ok(json!({"ok":true,"etag":etag,"preview":profile.preview(&doc)?}));
+            }
+            Ok(json!({"ok":true,"templates":document_io::templates::list()?}))
         }
         Action::Inspect {
             input,

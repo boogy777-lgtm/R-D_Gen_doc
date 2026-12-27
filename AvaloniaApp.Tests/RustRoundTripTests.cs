@@ -420,7 +420,7 @@ public sealed class RustRoundTripTests
         Assert.Equal(original, rust);
     }
 
-    private static async Task<JsonElement> RunCliAsync(string directory, params string[] arguments)
+    internal static async Task<JsonElement> RunCliAsync(string directory, params string[] arguments)
     {
         var bin = Environment.GetEnvironmentVariable("RDGEN_BIN") ?? throw new InvalidOperationException("Set RDGEN_BIN");
         Assert.True(Path.IsPathFullyQualified(bin));
@@ -445,7 +445,7 @@ public sealed class RustRoundTripTests
         return reply;
     }
 
-    private sealed class RustCliTheoryAttribute : TheoryAttribute
+    internal sealed class RustCliTheoryAttribute : TheoryAttribute
     {
         public RustCliTheoryAttribute()
         {

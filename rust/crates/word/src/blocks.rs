@@ -1,6 +1,6 @@
-use crate::{DocxExporter, layout};
+use crate::{DocxExporter, anchors::Anchors, diagrams::Diagrams, layout};
 use docx_rs::*;
-use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
 use std::mem;
 
 #[derive(Default)]
@@ -79,15 +79,10 @@ impl ParagraphFormat {
                 .page_break_before(self.before);
         }
         if let Some(id) = self.number.take() {
-            p = p.numbering(NumberingId::new(id), IndentLevel::new(0));
-            if self.list_depth > 1 {
-                p = p.indent(
-                    Some(1145 + 425 * (self.list_depth as i32 - 1)),
-                    Some(SpecialIndentType::Hanging(360)),
-                    None,
-                    None,
-                );
-            }
+            p = p.numbering(
+                NumberingId::new(id),
+                IndentLevel::new(self.list_depth.saturating_sub(1)),
+            );
         } else if self.list_depth > 0 {
             p = p.indent(
                 Some(1145 + 425 * (self.list_depth as i32 - 1)),
@@ -151,6 +146,11 @@ pub fn render(
     profile: &DocxExporter,
 ) -> Result<Docx, String> {
     let body = &normalized.body;
+    let anchors = Anchors::new(body);
+    let mut bookmark = None;
+    let mut diagrams = Diagrams::default();
+    let mut diagram_source = None;
+    let mut next_list = layout::DECIMAL;
     let mut link_start = None;
     let mut link_count = 0;
     let mut image_count = 0;
@@ -194,6 +194,10 @@ pub fn render(
         }
         match event {
             Event::Start(Tag::Heading { .. }) => {
+                if let Some(name) = anchors.bookmark(span.start) {
+                    bookmark = Some(span.start);
+                    p = p.add_bookmark_start(span.start, name);
+                }
                 heading.clear();
                 in_heading = true;
             }
@@ -209,7 +213,10 @@ pub fn render(
                 ..
             }) => {
                 // DocxBodyBuilder strips the brackets, retaining target and alias.
-                if let pulldown_cmark::LinkType::WikiLink { has_pothole } = link_type {
+                if let Some(link) = anchors.hyperlink(&dest_url) {
+                    fmt.link = true;
+                    link_start = Some((p.children.len(), link));
+                } else if let pulldown_cmark::LinkType::WikiLink { has_pothole } = link_type {
                     if has_pothole {
                         p = p.add_run(fmt.run(&format!("{dest_url}|"), in_heading));
                     }
@@ -226,7 +233,12 @@ pub fn render(
                 }
                 fmt.link = false;
             }
-            Event::Start(Tag::CodeBlock(_)) => {
+            Event::Start(Tag::CodeBlock(kind)) => {
+                if let CodeBlockKind::Fenced(language) = kind
+                    && language.trim().eq_ignore_ascii_case("mermaid")
+                {
+                    diagram_source = Some(String::new());
+                }
                 fmt.code = true;
                 p.property.shading = Some(Shading::new().fill("F0F0F0"));
             }
@@ -253,7 +265,12 @@ pub fn render(
                 style.quote -= 1;
             }
             Event::Start(Tag::List(start)) => {
-                lists.push(if start.is_some() { 3 } else { 2 });
+                lists.push(layout::start_list(
+                    &mut doc,
+                    start,
+                    lists.len(),
+                    &mut next_list,
+                )?);
                 style.list_depth = lists.len();
             }
             Event::End(TagEnd::List(_)) => {
@@ -268,7 +285,11 @@ pub fn render(
                 if in_heading {
                     heading.push_str(&text);
                 }
-                p = p.add_run(fmt.run(&text, in_heading));
+                if let Some(source) = &mut diagram_source {
+                    source.push_str(&text);
+                } else {
+                    p = p.add_run(fmt.run(&text, in_heading));
+                }
             }
             Event::Code(text) => {
                 if in_heading {
@@ -335,6 +356,13 @@ pub fn render(
                 if geometry.is_some_and(|g| g.len() != rows.len()) {
                     return Err("Проверьте границы строк таблицы.".into());
                 }
+                // Repeating a vertically merged header alone breaks the merge.
+                if rows.len() > 1
+                    && !geometry
+                        .is_some_and(|g| g[0].iter().any(|cell| cell.starts_vertical_merge()))
+                {
+                    rows[0].property = mem::take(&mut rows[0].property).cant_split();
+                }
                 doc = doc.add_table(layout::table(mem::take(&mut rows), mem::take(&mut grid)));
                 fmt.mono_table = false;
             }
@@ -345,6 +373,17 @@ pub fn render(
                 | TagEnd::CodeBlock
                 | TagEnd::HtmlBlock),
             ) => {
+                if let Some(source) = diagram_source.take() {
+                    let text = fmt.run(&source, false);
+                    if let Some(picture) = diagrams.render(&source) {
+                        image_count += 1;
+                        p = p
+                            .add_run(text.vanish())
+                            .add_run(Run::new().add_image(picture.inline(image_count, 0)));
+                    } else {
+                        p = p.add_run(text);
+                    }
+                }
                 fmt.code = false;
                 if p.children().is_empty() {
                     p = Paragraph::new();
@@ -354,6 +393,9 @@ pub fn render(
                 }
                 let heading = if let TagEnd::Heading(level) = tag {
                     in_heading = false;
+                    if let Some(id) = bookmark.take() {
+                        p = p.add_bookmark_end(id);
+                    }
                     let depth = section_depth(&heading, level as usize);
                     // The original style catalog ends at level 5. Supply the
                     // missing style only for documents that actually need it.

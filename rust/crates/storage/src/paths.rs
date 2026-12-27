@@ -126,3 +126,72 @@ pub(crate) fn publish_dir(from: &Path, to: &Path) -> Result<()> {
     }
     sync_dir(to.parent().ok_or(Error::Path)?)
 }
+
+/// Check an explicit read-only configuration path or a path from an OS file
+/// picker. This does not relax the relative workspace rules for CLI input.
+pub fn external_checked(path: &Path) -> Result<()> {
+    use std::path::Component;
+    if path.as_os_str().is_empty() {
+        return Err(Error::Path);
+    }
+    let mut current = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => continue,
+            Component::ParentDir => return Err(Error::Path),
+            Component::Prefix(prefix) => {
+                if !path.is_absolute()
+                    || !matches!(
+                        prefix.kind(),
+                        std::path::Prefix::Disk(_) | std::path::Prefix::UNC(_, _)
+                    )
+                {
+                    return Err(Error::Path);
+                }
+                current.push(prefix.as_os_str());
+                continue;
+            }
+            Component::RootDir => current.push(component),
+            Component::Normal(name) => {
+                #[cfg(windows)]
+                if name.to_string_lossy().contains(':') {
+                    return Err(Error::Path);
+                }
+                current.push(name);
+            }
+        }
+        let meta = fs::symlink_metadata(&current)?;
+        if link(&meta) || !(meta.is_dir() || meta.is_file()) {
+            return Err(Error::Path);
+        }
+    }
+    Ok(())
+}
+
+pub fn external_read(path: &Path, max: u64) -> Result<Vec<u8>> {
+    external_checked(path)?;
+    read_limited(fs::File::open(path)?, max)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn external_read_is_bounded_and_refuses_indirection() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("АБ.md");
+        fs::write(&file, b"abc").unwrap();
+        assert_eq!(external_read(&file, 3).unwrap(), b"abc");
+        assert!(matches!(external_read(&file, 2), Err(Error::Limit)));
+        assert!(external_checked(&dir.path().join("..")).is_err());
+        #[cfg(unix)]
+        {
+            let link = dir.path().join("link");
+            std::os::unix::fs::symlink(dir.path(), &link).unwrap();
+            assert!(matches!(
+                external_read(&link.join("АБ.md"), 3),
+                Err(Error::Path)
+            ));
+        }
+    }
+}

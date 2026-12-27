@@ -32,3 +32,22 @@ impl Writer {
         Ok(file)
     }
 }
+
+impl Writer {
+    /// Rust-owned overlay. The original C# configuration remains read-only.
+    pub fn write_preferences(&self, bytes: &[u8], expected: Option<&str>) -> Result<()> {
+        let path = ".rdgen-state/settings.json";
+        let target = checked(path)?;
+        if bytes.len() > 1024 * 1024 {
+            return Err(Error::Limit);
+        }
+        let current = target
+            .try_exists()?
+            .then(|| crate::read(path, 1024 * 1024))
+            .transpose()?;
+        if current.as_deref().map(digest).as_deref() != expected {
+            return Err(Error::Conflict);
+        }
+        atomic(&target, bytes, expected.is_some())
+    }
+}

@@ -53,25 +53,78 @@ fn styles() -> Docx {
         );
     }
     // ID 1 is reserved by docx-rs. Use distinct IDs for our two list definitions.
-    for (id, kind, pattern) in [(2, "bullet", "•"), (3, "decimal", "%1.")] {
-        let level = Level::new(
-            0,
-            Start::new(1),
-            NumberFormat::new(kind),
-            LevelText::new(pattern),
-            LevelJc::new("left"),
-        )
-        .indent(
-            Some(1145),
-            Some(SpecialIndentType::Hanging(360)),
-            None,
-            None,
-        );
+    for id in [BULLET, DECIMAL] {
         out = out
-            .add_abstract_numbering(AbstractNumbering::new(id).add_level(level))
+            .add_abstract_numbering(AbstractNumbering::new(id).add_level(list_level(id, 0)))
             .add_numbering(Numbering::new(id, id));
     }
     out
+}
+
+const BULLET: usize = 2;
+pub const DECIMAL: usize = 3;
+
+fn list_level(id: usize, depth: usize) -> Level {
+    let (kind, pattern) = if id == DECIMAL {
+        ("decimal", format!("%{}.", depth + 1))
+    } else {
+        ("bullet", "•".to_owned())
+    };
+    Level::new(
+        depth,
+        Start::new(1),
+        NumberFormat::new(kind),
+        LevelText::new(pattern),
+        LevelJc::new("left"),
+    )
+    .indent(
+        Some(1145 + 425 * depth as i32),
+        Some(SpecialIndentType::Hanging(360)),
+        None,
+        None,
+    )
+}
+
+// A separate instance restarts each ordered list without disrupting the
+// parent. Expand only those abstract levels that the input actually uses.
+pub fn start_list(
+    doc: &mut Docx,
+    start: Option<u64>,
+    depth: usize,
+    next_id: &mut usize,
+) -> Result<usize, String> {
+    if depth >= 9 {
+        return Err("Для выпуска Word сократите вложенность списка до 9 уровней.".into());
+    }
+    let kind = if start.is_some() { DECIMAL } else { BULLET };
+    let definition = doc
+        .numberings
+        .abstract_nums
+        .iter_mut()
+        .find(|a| a.id == kind)
+        .ok_or("Не найден стиль списка Word.")?;
+    while definition.levels.len() <= depth {
+        definition
+            .levels
+            .push(list_level(kind, definition.levels.len()));
+    }
+    let Some(start) = start else {
+        return Ok(BULLET);
+    };
+    let id = *next_id;
+    *next_id += 1;
+    let mut list = Numbering::new(id, DECIMAL);
+    if start != 1 {
+        list = list.add_override(LevelOverride::new(depth).start(start as usize));
+    }
+    if id == DECIMAL {
+        if let Some(first) = doc.numberings.numberings.iter_mut().find(|n| n.id == id) {
+            *first = list;
+        }
+    } else {
+        doc.numberings.numberings.push(list);
+    }
+    Ok(id)
 }
 
 pub fn table(rows: Vec<TableRow>, widths: Vec<usize>) -> Table {

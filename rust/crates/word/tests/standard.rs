@@ -577,3 +577,105 @@ fn normal_style_and_header_offsets_match_the_reference_page_geometry() {
     assert_eq!(values(&styles, "spacing", "line"), ["276"; 9]);
     assert!(!styles.contains("docDefaults"));
 }
+
+fn with_body(body: &str) -> Document {
+    let mut doc = release();
+    doc.apply(Command::Edit {
+        id: "s4".into(),
+        value: json!({"body": body}),
+    })
+    .unwrap();
+    doc
+}
+
+#[test]
+fn mermaid_projects_russian_diagrams_and_keeps_source_on_failure() {
+    let code = "```mermaid\ngraph TD\n    Start([Старт]) --> Step1[Шаг 1]\n    Step1 --> End([Финиш])\n```\n\n```mermaid\nsequenceDiagram\n    A->>B: Запрос\n    B-->>A: Ответ\n```\n\n```mermaid\notherDiagram\nЧерновик диаграммы\n```";
+    let doc = with_body(code);
+    let source = markdown::encode(&doc).unwrap();
+    let exporter = DocxExporter::new("ST", TEMPLATE).unwrap();
+    let bytes = exporter.export(&doc).unwrap();
+    assert!(bytes == exporter.export(&doc).unwrap());
+    assert!(source.contains(code));
+    assert_eq!(markdown::encode(&doc).unwrap(), source);
+    let xml = part(&bytes, "word/document.xml");
+    assert_eq!(values(&xml, "docPr", "id"), ["1", "2"]);
+    assert_eq!(xml.matches("<w:vanish").count(), 2);
+    let parsed = Xml::parse(&xml).unwrap();
+    let fallback = parsed
+        .descendants()
+        .find(|t| t.text() == Some("Черновик диаграммы"))
+        .unwrap();
+    assert!(
+        !fallback
+            .ancestors()
+            .find(|p| p.has_tag_name("p"))
+            .unwrap()
+            .descendants()
+            .any(|r| r.has_tag_name("vanish"))
+    );
+    let mut zip = ZipArchive::new(Cursor::new(&bytes)).unwrap();
+    for n in 1..=2 {
+        let mut png = Vec::new();
+        zip.by_name(&format!("word/media/rIdImage{n}.png"))
+            .unwrap()
+            .read_to_end(&mut png)
+            .unwrap();
+        let image = png::Decoder::new(Cursor::new(png)).read_info().unwrap();
+        let (w, h) = image.info().size();
+        assert!((50..=1241).contains(&w) && (50..=1641).contains(&h));
+    }
+}
+
+#[test]
+fn internal_links_resolve_forward_to_numbered_headings_without_external_relationships() {
+    let doc = with_body("[Вперёд](#41-сверка) и [название](#сверка), [пропуск](#неизвестно).");
+    let bytes = DocxExporter::new("ST", TEMPLATE)
+        .unwrap()
+        .export(&doc)
+        .unwrap();
+    let xml = part(&bytes, "word/document.xml");
+    let targets = values(&xml, "bookmarkStart", "name");
+    assert_eq!(targets.len(), 1);
+    assert_eq!(
+        values(&xml, "hyperlink", "anchor"),
+        [targets[0].clone(), targets[0].clone()]
+    );
+    assert_eq!(
+        values(&xml, "bookmarkStart", "id"),
+        values(&xml, "bookmarkEnd", "id")
+    );
+    assert!(xml.contains("пропуск"));
+    assert!(!part(&bytes, "word/_rels/document.xml.rels").contains("/hyperlink"));
+}
+
+#[test]
+fn list_numbers_restart_at_markdown_start_and_table_headings_repeat() {
+    let doc = with_body(
+        "3. Пуск\n   - Контур\n\n     7. Шаг\n4. Опыт\n\nПауза\n\n1. Повтор\n\n| Канал | Значение |\n|---|---|\n| AI | 12 |\n| DI | 1 |",
+    );
+    let bytes = DocxExporter::new("ST", TEMPLATE)
+        .unwrap()
+        .export(&doc)
+        .unwrap();
+    let xml = part(&bytes, "word/document.xml");
+    assert!(
+        values(&xml, "ilvl", "val")
+            .windows(5)
+            .any(|s| s == ["0", "1", "2", "0", "0"])
+    );
+    assert!(
+        values(&xml, "numId", "val")
+            .windows(5)
+            .any(|s| s == ["3", "2", "4", "3", "5"])
+    );
+    let numbering = part(&bytes, "word/numbering.xml");
+    assert_eq!(values(&numbering, "startOverride", "val"), ["3", "7"]);
+    assert!(
+        values(&numbering, "lvlText", "val")
+            .iter()
+            .any(|s| s == "%3.")
+    );
+    assert_eq!(xml.matches("<w:tblHeader").count(), 2); // data and revision tables
+    assert!(!part(&bytes, "word/header1.xml").contains("<w:tblHeader"));
+}

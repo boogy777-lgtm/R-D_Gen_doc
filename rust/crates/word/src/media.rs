@@ -11,9 +11,9 @@ const MAX_EMBEDDED: usize = 32 * 1024 * 1024;
 const INVALID: &str = "Проверьте изображение. Нужен PNG или JPEG до 16 мегапикселей.";
 
 pub(crate) struct Picture {
-    png: Vec<u8>,
-    width: u32,
-    height: u32,
+    pub(crate) png: Vec<u8>,
+    pub(crate) width: u32,
+    pub(crate) height: u32,
 }
 
 impl Picture {
@@ -134,5 +134,31 @@ impl DocxExporter {
                 .ok_or("Уменьшите суммарный объём изображений до 32 МиБ.")?;
             Ok(())
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Picture;
+
+    #[test]
+    fn fit_large_rasters_to_the_page_or_column_without_distorting_small_ones() {
+        for (width, height, columns, expected_width, expected_height) in [
+            (2480, 620, 0, 620, 155),
+            (620, 310, 2, 310, 155),
+            (410, 1640, 1, 205, 820),
+            (32, 24, 1, 32, 24),
+        ] {
+            let image = Picture {
+                png: vec![],
+                width,
+                height,
+            };
+            let drawing = image.inline(1, columns);
+            assert_eq!(
+                drawing.size,
+                (expected_width * 9525, expected_height * 9525)
+            );
+        }
     }
 }

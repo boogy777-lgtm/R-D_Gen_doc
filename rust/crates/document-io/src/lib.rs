@@ -1,10 +1,11 @@
 //! Both clients prepare the same versioned Markdown and Word publication.
 //! Transport errors and UI decisions stay outside this crate.
+pub mod settings;
 pub mod workspace;
 use document_core::{Document, catalog};
 use editor::{Editor, MarkdownCodec};
 use std::collections::BTreeMap;
-use storage::{Artifact, Manifest, Publication, Writer, digest};
+use storage::{Artifact, Manifest, Publication, Writer};
 
 const MAX_REQUEST: u64 = 1024 * 1024;
 const TEMPLATE: &str = "docs/_шаблоны/T_Стандарт.md";
@@ -33,41 +34,22 @@ impl MarkdownCodec for Codec {
     }
 }
 
-pub fn template() -> Result<String> {
-    if storage::checked(TEMPLATE)?
-        .try_exists()
-        .map_err(storage::Error::from)?
-    {
-        let raw = String::from_utf8(storage::read(TEMPLATE, MAX_REQUEST)?)
-            .map_err(|_| Error::Codec("Требуется шаблон UTF-8".into()))?;
-        if !raw.contains("<%") {
-            return Ok(raw);
-        }
-        // Keep broken templates readable for draft editing. Word will reject
-        // unresolved directives in a matching profile before publication.
-        Ok(word::resolve_template(&raw, |token| {
-            let path = format!("docs/_шаблоны/_shields/Shield_{token}.md");
-            let bytes = storage::read(&path, 64 * 1024).map_err(|e| e.to_string())?;
-            String::from_utf8(bytes).map_err(|_| "Проверьте кодировку Shield.".to_owned())
-        })
-        .unwrap_or(raw))
-    } else {
-        Ok(TEST_TEMPLATE.into())
-    }
-}
+pub mod templates;
+use templates::Catalog;
+pub use templates::load as template;
 
-fn etag(data: &[u8], template: &str) -> String {
+fn etag(data: &[u8], template: &Catalog) -> String {
     let fields = serde_json::to_vec(catalog()).expect("field catalogue");
     let key = format!(
         "rdgen-md-v1:{}:{}:{}",
         storage::digest(&fields),
-        storage::digest(template.as_bytes()),
+        template.digest,
         storage::digest(data)
     );
     storage::digest(key.as_bytes())
 }
 
-pub fn open(input: &str, template: &str) -> Result<(Document, String, storage::Artifact)> {
+pub fn open(input: &str, template: &Catalog) -> Result<(Document, String, storage::Artifact)> {
     let bytes = storage::source(input)?;
     let source = std::str::from_utf8(&bytes).map_err(|_| Error::Codec("Ожидается UTF-8".into()))?;
     let doc = Editor::new(Codec).open(source).map_err(Error::Codec)?;
@@ -106,10 +88,7 @@ fn release_missing(doc: &Document, profile: &word::DocxExporter) -> Vec<&'static
 }
 
 fn validate(doc: &Document) -> Result<Vec<&'static str>> {
-    Ok(release_missing(
-        doc,
-        &word::DocxExporter::new(doc.doc_type(), &template()?).map_err(Error::Word)?,
-    ))
+    Ok(release_missing(doc, &template()?.exporter(doc)?.0))
 }
 
 pub enum Target<'a> {
@@ -124,7 +103,7 @@ pub struct Prepared<'a> {
     binary: Option<Vec<u8>>,
     images: BTreeMap<String, Artifact>,
     input: Option<&'a Artifact>,
-    profile: &'a str,
+    profile: &'a Catalog,
 }
 
 impl Prepared<'_> {
@@ -137,7 +116,7 @@ impl Prepared<'_> {
             input: self.input,
         };
         writer.publish(job, || {
-            if template().map_err(|_| storage::Error::Conflict)? != self.profile {
+            if &template().map_err(|_| storage::Error::Conflict)? != self.profile {
                 return Err(storage::Error::Conflict);
             }
             Ok(())
@@ -193,7 +172,7 @@ pub fn prepare<'a>(
     fingerprint: String,
     doc: &Document,
     input: Option<&'a Artifact>,
-    profile: &'a str,
+    profile: &'a Catalog,
     target: Target<'_>,
 ) -> Result<Prepared<'a>> {
     if !storage::safe_name(doc.doc_id()) {
@@ -206,8 +185,10 @@ pub fn prepare<'a>(
         Target::Draft(dir) | Target::Release(dir) => Some(dir),
         Target::Update => None,
     };
+    let mut label = String::new();
     let mut exporter = if release {
-        let profile = word::DocxExporter::new(doc.doc_type(), profile).map_err(Error::Word)?;
+        let (profile, name) = profile.exporter(doc)?;
+        label = name;
         missing = release_missing(doc, &profile);
         if !missing.is_empty() {
             return Err(Error::Missing(missing));
@@ -277,20 +258,13 @@ pub fn prepare<'a>(
         None
     };
     let manifest = Manifest {
-        template: if exporter.is_some_and(|e| !e.uses_template()) {
-            "minimal"
-        } else if profile == TEST_TEMPLATE {
-            "synthetic"
-        } else {
-            TEMPLATE
-        }
-        .into(),
+        template: if release { label } else { "draft".into() },
         request_id: id.to_owned(),
         fingerprint,
         doc_id: doc.doc_id().into(),
         revision: doc.revision().into(),
         etag: etag(text.as_bytes(), profile),
-        template_sha256: digest(profile.as_bytes()),
+        template_sha256: profile.digest.clone(),
         missing: missing.iter().copied().map(String::from).collect(),
         files,
         images: images

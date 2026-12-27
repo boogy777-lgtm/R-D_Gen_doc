@@ -120,7 +120,7 @@ impl Workspace {
             doc,
             origin: Some(Origin {
                 file,
-                profile: digest(profile.as_bytes()),
+                profile: profile.digest,
             }),
             dirty: false,
         })
@@ -188,11 +188,11 @@ impl Workspace {
         Ok(files)
     }
 
-    fn check_origin(&self, profile: &str) -> Result<Option<&Artifact>> {
+    fn check_origin(&self, profile: &crate::Catalog) -> Result<Option<&Artifact>> {
         let Some(origin) = &self.origin else {
             return Ok(None);
         };
-        if origin.profile != digest(profile.as_bytes())
+        if origin.profile != profile.digest
             || digest(&storage::source(&origin.file.path).map_err(message)?) != origin.file.sha256
         {
             return Err(
@@ -276,7 +276,7 @@ impl Workspace {
         job.publish(&writer).map_err(message)?;
         Ok((
             job.manifest.files["docx"].path.clone(),
-            job.manifest.template != crate::TEMPLATE,
+            matches!(job.manifest.template.as_str(), "minimal" | "synthetic"),
         ))
     }
 
