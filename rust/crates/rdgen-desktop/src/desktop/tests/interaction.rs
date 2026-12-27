@@ -105,6 +105,11 @@ fn table_context_menu_and_confirmation_preserve_unsaved_input() {
         changed
     );
     assert_eq!(rt.state.workspace.document().title(), "Оставить в форме");
+    let previous = rt.state.files.code.text.to_lowercase();
+    fs::write(format!("docs/{previous}.MD"), "broken").unwrap();
+    tab(&mut rt, 2);
+    click(&mut rt, "suggest-id");
+    assert_ne!(rt.state.files.code.text.to_lowercase(), previous);
 }
 
 #[test]
@@ -140,8 +145,24 @@ fn background_save_preserves_subsequent_typing_and_open_never_discards_new_edits
         rt.state.message
     );
     assert!(!rt.state.dirty());
+    let saved = rt.state.workspace.list().unwrap().remove(0);
     rt.update(|s, _| {
-        s.open_file(path.into());
+        s.open_file(saved.clone());
+        s.pending = Some(Action::RemoveSection("s4".into()));
+    });
+    until(&mut rt, |s| s.job.is_none());
+    assert!(rt.state.message.is_err());
+    assert!(matches!(rt.state.pending, Some(Action::RemoveSection(_))));
+    key(&mut rt, Key::Escape);
+    rt.update(|s, _| {
+        s.open_file(saved.clone());
+        s.files.code = TextEdit::new("ST-002");
+    });
+    until(&mut rt, |s| s.job.is_none());
+    assert!(rt.state.message.is_ok());
+    assert_eq!(rt.state.files.code.text, "ST-002");
+    rt.update(|s, _| {
+        s.open_file(saved);
         s.inputs
             .insert(TITLE.into(), TextEdit::new("После открытия"));
         s.changed(TITLE);

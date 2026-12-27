@@ -13,7 +13,7 @@ pub(super) enum Read {
 }
 
 enum Done {
-    Open(Box<Workspace>),
+    Open(Box<Workspace>, Option<String>),
     Save(Box<Workspace>),
     Export(String, bool),
     Validate(Vec<String>),
@@ -75,12 +75,21 @@ impl State {
         }
     }
 
-    pub(super) fn open_file(&mut self, path: String) {
+    pub(super) fn open_file(&mut self, row: Saved) {
         self.task("Открывается документ…", move || {
-            let mut workspace = Workspace::default();
-            workspace.open(&path)?;
-            Ok(Done::Open(Box::new(workspace)))
+            Ok(Done::Open(Box::new(Workspace::from_selection(&row)?), None))
         });
+    }
+
+    pub(super) fn new_file(&mut self, kind: String, id: String) {
+        self.task(
+            "Проверяется код документа…",
+            move || {
+                let mut workspace = Workspace::default();
+                workspace.create_typed(&kind, &id)?;
+                Ok(Done::Open(Box::new(workspace), Some(id)))
+            },
+        );
     }
 
     pub(super) fn trash(&mut self, row: Saved) {
@@ -115,21 +124,28 @@ impl State {
         });
     }
 
-    pub(super) fn export(&mut self, source: Option<String>) {
+    pub(super) fn export(&mut self, source: Option<Saved>) {
         if source.is_none()
             && let Err(error) = self.ready()
         {
             self.message = Err(error);
             return;
         }
-        let snapshot = self.workspace.clone();
+        enum Source {
+            Form(Box<Workspace>),
+            Row(Saved),
+        }
+        let source = match source {
+            None => Source::Form(Box::new(self.workspace.clone())),
+            Some(row) => Source::Row(row),
+        };
         self.task(
             "Создаётся выпуск из выбранной версии…",
             move || {
                 let (path, synthetic) = match source {
-                    Some(path) => snapshot.export_saved(&path),
-                    None => snapshot.export_form(),
-                }?;
+                    Source::Form(form) => form.export_form()?,
+                    Source::Row(row) => Workspace::from_selection(&row)?.export_form()?,
+                };
                 Ok(Done::Export(path, synthetic))
             },
         );
@@ -138,13 +154,19 @@ impl State {
     fn finish(&mut self, done: Done, generation: u64, tx: &mut Tx) -> Result<String> {
         let edited = generation != self.drafts.generation;
         match done {
-            Done::Open(_) if edited => Err(concat!(
+            Done::Open(..) if self.pending.is_some() => {
+                Err("Открытие отменено. Завершите действие в текущем документе и повторите.".into())
+            }
+            Done::Open(..) if edited => Err(concat!(
                 "Во время открытия вы изменили форму. ",
                 "Правки остались в окне. Откройте файл ещё раз."
             )
             .into()),
             Done::Validate(_) if edited => Err("Форма изменилась. Повторите проверку.".into()),
-            Done::Open(workspace) => {
+            Done::Open(workspace, created) => {
+                if created.as_deref() == Some(self.files.code.text.trim()) {
+                    self.files.code = TextEdit::default();
+                }
                 self.workspace = *workspace;
                 self.loaded(tx);
                 Ok(String::new())

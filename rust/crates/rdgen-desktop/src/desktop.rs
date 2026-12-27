@@ -27,7 +27,7 @@ const LOG: &str = "body.change_log";
 
 enum Action {
     Recover(Box<drafts::Resumed>),
-    Open(String),
+    Open(crate::workspace::Saved),
     Trash(crate::workspace::Saved),
     New(String, String),
     Remove(NodeId),
@@ -95,6 +95,8 @@ impl Default for State {
 impl State {
     fn bind(&mut self) {
         self.read.cancel();
+        self.files.menu = None;
+        self.references.open = None;
         self.release = None;
         self.dialog = None;
         self.inputs.clear();
@@ -331,20 +333,16 @@ impl State {
     }
 
     fn confirm(&mut self, tx: &mut Tx) {
-        let result = match self.pending.take() {
-            Some(Action::Open(path)) => return self.open_file(path),
-            Some(Action::Trash(row)) => return self.trash(row),
-            Some(Action::New(kind, id)) => self.workspace.create_typed(&kind, &id),
-            Some(Action::RemoveRevision(revision)) => return self.delete_revision(revision, tx),
-            Some(Action::RemoveSection(id)) => return self.delete_section(id, tx),
-            Some(Action::Remove(node)) => return self.remove_block(node, tx),
-            Some(Action::Quit) => return self.discard_and_quit(tx),
-            Some(Action::Recover(draft)) => return self.recover_draft(*draft, tx),
-            None => return,
-        };
-        match result {
-            Ok(()) => self.loaded(tx),
-            Err(err) => self.message = Err(err),
+        match self.pending.take() {
+            Some(Action::Open(row)) => self.open_file(row),
+            Some(Action::Trash(row)) => self.trash(row),
+            Some(Action::New(kind, id)) => self.new_file(kind, id),
+            Some(Action::RemoveRevision(revision)) => self.delete_revision(revision, tx),
+            Some(Action::RemoveSection(id)) => self.delete_section(id, tx),
+            Some(Action::Remove(node)) => self.remove_block(node, tx),
+            Some(Action::Quit) => self.discard_and_quit(tx),
+            Some(Action::Recover(draft)) => self.recover_draft(*draft, tx),
+            None => (),
         }
     }
 
@@ -355,7 +353,6 @@ impl State {
         if self.dirty() {
             self.schedule_draft();
         }
-        self.files.code = TextEdit::default();
         self.message = Ok(String::new());
         tx.focus(format!("field-{TITLE}"), true);
     }

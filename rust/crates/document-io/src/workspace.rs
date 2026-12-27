@@ -126,6 +126,25 @@ impl Workspace {
         })
     }
 
+    /// Read and validate the same bytes rather than checking a path and
+    /// opening it a second time after another process may have replaced it.
+    pub fn from_selection(row: &Saved) -> Result<Self> {
+        let expected = row
+            .sha256
+            .as_ref()
+            .ok_or("Проверьте файл и обновите список клавишей F5.")?;
+        let loaded = Self::from_disk(&row.path)
+            .map_err(|error| format!("{error} Обновите список клавишей F5."))?;
+        if loaded
+            .origin
+            .as_ref()
+            .is_none_or(|o| &o.file.sha256 != expected)
+        {
+            return Err("Файл изменён. Нажмите F5 и выберите нужную версию.".into());
+        }
+        Ok(loaded)
+    }
+
     pub fn open(&mut self, path: &str) -> Result<()> {
         *self = Self::from_disk(path)?;
         Ok(())
@@ -140,7 +159,7 @@ impl Workspace {
         let profile = template().map_err(message)?;
         for entry in fs::read_dir(dir).map_err(message)? {
             let name = entry.map_err(message)?.file_name();
-            let Some(name) = name.to_str().filter(|n| n.ends_with(".md")) else {
+            let Some(name) = name.to_str().filter(|n| storage::is_markdown(n)) else {
                 continue;
             };
             let path = format!("docs/{name}");
@@ -291,7 +310,7 @@ impl Workspace {
         let baseline = match (&origin, checkpoint.baseline) {
             (Some(source), Some(raw))
                 if source.file.path.starts_with("docs/")
-                    && source.file.path.ends_with(".md")
+                    && storage::is_markdown(&source.file.path)
                     && source.file.path.matches('/').count() == 1
                     && digest(raw.as_bytes()) == source.file.sha256 =>
             {
@@ -326,26 +345,28 @@ impl Workspace {
         let path = row.path.as_str();
         let name = path
             .strip_prefix("docs/")
-            .filter(|name| storage::safe_name(name) && name.ends_with(".md"))
+            .filter(|name| storage::safe_name(name) && storage::is_markdown(name))
             .ok_or("Для удаления выберите документ из списка.")?;
         let expected = row
             .sha256
             .as_ref()
             .ok_or("Сначала устраните ошибку чтения документа.")?;
-        let _writer = Writer::acquire().map_err(message)?;
+        let writer = Writer::acquire().map_err(message)?;
         let file = storage::checked(path).map_err(message)?;
-        if let Some(current) = self.path()
-            && file.canonicalize().map_err(message)?
-                == storage::checked(current)
-                    .map_err(message)?
-                    .canonicalize()
-                    .map_err(message)?
+        if let Some(active) = self
+            .path()
+            .map(storage::checked)
+            .transpose()
+            .map_err(message)?
+            && active.try_exists().map_err(message)?
+            && file.canonicalize().map_err(message)? == active.canonicalize().map_err(message)?
         {
             return Err("Сначала закройте документ или откройте другой файл.".into());
         }
         let folder = storage::checked(".rdgen-state/trash").map_err(message)?;
         fs::create_dir_all(&folder).map_err(message)?;
-        let target = folder.join(next_id());
+        let id = next_id();
+        let target = folder.join(&id);
         fs::create_dir(&target).map_err(message)?;
         let dest = target.join(name);
         let move_file = || {
@@ -359,6 +380,18 @@ impl Workspace {
         if let Err(e) = move_file() {
             let _ = fs::remove_dir(&target);
             return Err(e);
+        }
+        // Non-cooperating editors may replace a file after the first hash.
+        // Leave the moved version intact even when recovery succeeds.
+        let moved = format!(".rdgen-state/trash/{id}/{name}");
+        let bytes = storage::read(&moved, 8 * 1024 * 1024)
+            .map_err(|e| format!("Проверьте перемещённый файл {moved}. {e}"))?;
+        if &digest(&bytes) != expected {
+            return Err(if writer.create_markdown(path, &bytes).is_ok() {
+                format!("Файл изменился при переносе и восстановлен. Нажмите F5. Копия — {moved}")
+            } else {
+                format!("Файл изменился при переносе. Сверьте {moved} и {path}, затем нажмите F5.")
+            });
         }
         Ok(format!(
             "Для восстановления верните в docs файл {}",

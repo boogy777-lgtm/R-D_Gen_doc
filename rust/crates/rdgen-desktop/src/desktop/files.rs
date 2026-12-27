@@ -75,11 +75,17 @@ impl State {
                 .find(|r| r.label == name || r.code == name)
                 .map(|r| r.parent.as_deref().unwrap_or(&r.code))
         });
-        let taken: std::collections::BTreeSet<_> =
-            self.files.list.iter().map(|r| r.id.as_str()).collect();
+        let mut taken = std::collections::BTreeSet::new();
+        taken.insert(doc.doc_id().to_uppercase());
+        for row in &self.files.list {
+            taken.insert(row.id.to_uppercase());
+            if let Some(stem) = std::path::Path::new(&row.path).file_stem() {
+                taken.insert(stem.to_string_lossy().to_uppercase());
+            }
+        }
         let suggestion = (1..)
             .map(|seq| doc.proposed_id(kind, department, seq))
-            .find(|id| id != doc.doc_id() && !taken.contains(id.as_str()))
+            .find(|id| !taken.contains(&id.to_uppercase()))
             .expect("one free code");
         self.files.code = TextEdit::new(suggestion);
         tx.focus("new-id", true);
@@ -103,14 +109,14 @@ impl State {
     fn open_selected(&mut self, tx: &mut Tx) {
         self.files.menu = None;
         if let Some(row) = self.selected_file() {
-            self.request(Action::Open(row.path.clone()), tx);
+            self.request(Action::Open(row.clone()), tx);
         }
     }
 
     fn export_selected(&mut self) {
         self.files.menu = None;
         if let Some(row) = self.selected_file() {
-            self.export(Some(row.path.clone()));
+            self.export(Some(row.clone()));
         }
     }
 
@@ -191,7 +197,11 @@ pub(super) fn render(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
             })
         })
         .on_sort(|s, key, dir, _| s.files.sort(key, dir))
-        .on_open(|s, path, tx| s.request(Action::Open(path.into()), tx))
+        .on_open(|s, path, tx| {
+            if let Some(row) = s.files.list.iter().find(|r| r.path == path) {
+                s.request(Action::Open(row.clone()), tx);
+            }
+        })
         .scroll_bar(true)
         .zebra(true)
         .build(s, k)

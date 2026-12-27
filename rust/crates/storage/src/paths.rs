@@ -74,8 +74,15 @@ pub fn read(path: &str, max: u64) -> Result<Vec<u8>> {
     read_limited(fs::File::open(checked(path)?)?, max)
 }
 
+pub fn is_markdown(path: &str) -> bool {
+    Path::new(path)
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
+}
+
 pub fn source(path: &str) -> Result<Vec<u8>> {
-    if !path.ends_with(".md") || !(path.starts_with("docs/") || path.starts_with("out/")) {
+    if !is_markdown(path) || !(path.starts_with("docs/") || path.starts_with("out/")) {
         return Err(Error::Path);
     }
     read(path, 8 * 1024 * 1024)

@@ -7,17 +7,25 @@ impl Writer {
         if !safe_name(id) {
             return Err(Error::Path);
         }
+        self.create_markdown(&format!("docs/{id}.md"), data)
+    }
+
+    /// Keep the original file name and extension on recovery. Never replace
+    /// a document recreated by an external editor during the move.
+    pub fn create_markdown(&self, path: &str, data: &[u8]) -> Result<Artifact> {
+        if !path.strip_prefix("docs/").is_some_and(safe_name) || !crate::is_markdown(path) {
+            return Err(Error::Path);
+        }
         if data.len() > 8 * 1024 * 1024 {
             return Err(Error::Limit);
         }
-        let name = format!("docs/{id}.md");
-        let target = checked(&name)?;
+        let target = checked(path)?;
         if target.try_exists()? {
             return Err(Error::Conflict);
         }
         fs::create_dir_all(checked("docs")?)?;
         atomic(&target, data, false)?;
-        let file = Artifact::new(name, data);
+        let file = Artifact::new(path.into(), data);
         if digest(&source(&file.path)?) != file.sha256 {
             return Err(Error::Damaged);
         }

@@ -511,6 +511,7 @@ fn rune_selects_a_type_and_preserves_a_pending_link() {
     click(&mut rt, "new-id");
     key(&mut rt, Key::Text("Basis-009".into()));
     click(&mut rt, "new");
+    until(&mut rt, |s| s.job.is_none());
     assert_eq!(rt.state.workspace.document().doc_type(), "Basis");
     navigate(&mut rt, Key::End, LOG);
     navigate(&mut rt, Key::Up, blocks::APPS);

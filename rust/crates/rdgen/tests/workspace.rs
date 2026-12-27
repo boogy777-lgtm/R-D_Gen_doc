@@ -188,3 +188,65 @@ fn trash_checks_the_version_and_preserves_every_byte() {
         assert_eq!(other.list().unwrap()[0].title, "Внешний редактор");
     });
 }
+
+#[test]
+fn selection_binds_mixed_case_markdown_to_the_listed_bytes() {
+    isolated(
+        "selection_binds_mixed_case_markdown_to_the_listed_bytes",
+        || {
+            let mut current = fill(&serde_json::from_str(RELEASE).unwrap());
+            let path = "docs/ST-001.MD";
+            let initial = current.save().unwrap();
+            fs::rename(initial, "docs/temp.md").unwrap();
+            fs::rename("docs/temp.md", path).unwrap();
+            let listed = current.list().unwrap().remove(0);
+            assert_eq!(listed.path, path);
+            let mut selected = Workspace::from_selection(&listed).unwrap();
+            assert_eq!(
+                Workspace::recover(selected.checkpoint()).unwrap().path(),
+                Some(path)
+            );
+            selected
+                .apply(Command::Set {
+                    field: "meta.title".into(),
+                    value: json!("Правка в другом окне"),
+                })
+                .unwrap();
+            assert_eq!(selected.save().unwrap(), path);
+            assert!(Workspace::from_selection(&listed).is_err_and(|e| e.contains("F5")));
+            let fresh = selected.list().unwrap().remove(0);
+            assert_eq!(
+                Workspace::from_selection(&fresh).unwrap().document(),
+                selected.document()
+            );
+            let other = Workspace::default();
+            other.trash(&fresh).unwrap();
+            assert!(Workspace::from_selection(&fresh).is_err_and(|e| e.contains("F5")));
+            // A missing active file cannot block moving a different document.
+            let mut second = Workspace::default();
+            second.create("ST-002").unwrap();
+            let second_path = second.save().unwrap();
+            let entry = selected.list().unwrap().remove(0);
+            selected.trash(&entry).unwrap();
+            assert!(!Path::new(&second_path).exists());
+        },
+    );
+}
+
+#[test]
+fn restoring_an_external_edit_never_replaces_a_newer_file() {
+    isolated(
+        "restoring_an_external_edit_never_replaces_a_newer_file",
+        || {
+            let writer = storage::Writer::acquire().unwrap();
+            let path = "docs/Исходник.Md";
+            writer
+                .create_markdown(path, b"more recent external edit")
+                .unwrap();
+            assert!(writer.create_markdown(path, b"moved copy").is_err());
+            assert_eq!(storage::source(path).unwrap(), b"more recent external edit");
+            assert!(writer.create_markdown("docs/../other.md", b"").is_err());
+            assert!(writer.create_markdown("docs/other.txt", b"").is_err());
+        },
+    );
+}

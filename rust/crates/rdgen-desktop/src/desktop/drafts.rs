@@ -59,7 +59,7 @@ pub(super) struct Resumed {
 enum Job {
     Edit(u64),
     Write(Box<Snapshot>, String, u64, bool),
-    Switch(Option<Entry>, bool),
+    Switch(Option<Entry>, Option<u64>),
     Refresh,
     Resume(Entry),
     Import(String),
@@ -223,8 +223,12 @@ fn work(app: &AppHandle<State>, receiver: Receiver<Job>) {
             Job::Switch(entry, quit) => {
                 timer = None;
                 let result = database().and_then(|path| switch(&path, &mut active, entry));
-                if quit && result.is_ok() {
-                    app.update(|_, tx| tx.quit());
+                if let Some(generation) = quit && result.is_ok() {
+                    app.update(move |s, tx| {
+                        if s.may_finish_quit(generation) {
+                            tx.quit();
+                        }
+                    });
                 }
                 result.and_then(|_| refresh(app, active.as_ref()))
             }
@@ -238,7 +242,7 @@ fn work(app: &AppHandle<State>, receiver: Receiver<Job>) {
                                 s.message = Ok("Исходный черновик изменился. Правки сохранены отдельной копией.".into());
                                 s.refresh_drafts();
                             }
-                            if quit {
+                            if quit && s.may_finish_quit(generation) {
                                 tx.quit();
                             }
                         }
@@ -310,6 +314,11 @@ impl State {
         }
     }
 
+    // A delayed SQLite completion must never close over newer input or an IO job.
+    fn may_finish_quit(&self, generation: u64) -> bool {
+        self.drafts.generation == generation && self.job.is_none()
+    }
+
     pub(super) fn schedule_draft(&mut self) {
         self.drafts.generation += 1;
         self.drafts.status.clear();
@@ -360,7 +369,7 @@ impl State {
         self.drafts.epoch += 1;
         self.drafts.generation += 1;
         self.drafts.status.clear();
-        self.queue(Job::Switch(entry, quit));
+        self.queue(Job::Switch(entry, quit.then_some(self.drafts.generation)));
     }
 
     pub(super) fn discard_and_quit(&mut self, tx: &mut Tx) {
@@ -485,6 +494,24 @@ pub(super) fn controls(s: &State, k: &Kit) -> El {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn typing_after_discard_revokes_delayed_quit() {
+        let mut state = State::default();
+        let (sender, receiver) = std::sync::mpsc::channel();
+        state.drafts.worker = Some(sender);
+        state.reset_draft(None, true);
+        let Job::Switch(None, Some(generation)) = receiver.recv().unwrap() else {
+            panic!("expected a versioned quit request");
+        };
+        assert!(state.may_finish_quit(generation));
+        state
+            .inputs
+            .insert("term".into(), rune::TextEdit::new("АСУ"));
+        state.changed("term");
+        assert!(!state.may_finish_quit(generation));
+        assert!(matches!(receiver.recv().unwrap(), Job::Edit(_)));
+    }
 
     #[test]
     fn concurrent_forms_fork_once_and_keep_editing_independently() {
