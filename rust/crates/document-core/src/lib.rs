@@ -187,12 +187,17 @@ impl Document {
     /// for the current text. Original YAML is still available for patching.
     pub fn resume(data: Snapshot, baseline: Option<Self>) -> Result<Self, DomainError> {
         let mut doc = Self::restore(data, None)?;
-        if let Some(base) = baseline {
+        if let Some(mut base) = baseline {
             if base.doc_id() != doc.doc_id() || base.doc_type() != doc.doc_type() {
                 return Err(DomainError::Invalid("meta.doc_id".into()));
             }
-            doc.body_changed = doc != base;
             doc.metadata_changed = doc.data.metadata != base.data.metadata;
+            // Do not reformat the original Markdown body after recovering a
+            // metadata-only edit. Compare without cloning the document.
+            let metadata = std::mem::take(&mut doc.data.metadata);
+            base.data.metadata.clear();
+            doc.body_changed = doc != base;
+            doc.data.metadata = metadata;
             doc.original = base.original;
         }
         Ok(doc)
@@ -204,6 +209,11 @@ impl Document {
         } else {
             self.original.as_deref()
         }
+    }
+
+    /// The original Markdown body can be copied verbatim after metadata-only edits.
+    pub fn original_body_is_current(&self) -> bool {
+        self.original.is_some() && !self.body_changed
     }
 
     /// Imported bytes and whether their metadata needs patching before reuse.

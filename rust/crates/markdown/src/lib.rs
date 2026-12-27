@@ -45,6 +45,41 @@ pub fn encode(document: &Document) -> Result<String, MarkdownError> {
         return Ok(raw.to_owned());
     }
     let data = document.snapshot();
+    let output = if let Some((raw, changed)) = document.imported_source() {
+        let (first, rest) = raw.split_once('\n').ok_or(MarkdownError::Yaml)?;
+        let eol = if first.ends_with('\r') { "\r\n" } else { "\n" };
+        let (yaml, body) = rest
+            .split_once(&format!("{eol}---{eol}"))
+            .ok_or(MarkdownError::Yaml)?;
+        let header = if changed {
+            patch_metadata(yaml, data, eol)?
+        } else {
+            yaml.to_owned()
+        };
+        if document.original_body_is_current() {
+            format!("{first}\n{header}{eol}---{eol}{body}")
+        } else {
+            let mut out = encode_body(data);
+            if eol != "\n" {
+                out = out.replace('\n', eol);
+            }
+            format!("{first}\n{header}{eol}---{eol}{eol}{out}")
+        }
+    } else {
+        let yaml = serde_saphyr::to_string(&data.metadata).map_err(|_| MarkdownError::Yaml)?;
+        format!(
+            "---\n{}\n---\n\n{}",
+            yaml.trim_end_matches('\n'),
+            encode_body(data)
+        )
+    };
+    if decode(&output)? != *document {
+        return Err(MarkdownError::Lossy);
+    }
+    Ok(output)
+}
+
+fn encode_body(data: &document_core::Snapshot) -> String {
     let mut out = String::new();
     block(&mut out, PURPOSE, &data.purpose);
     block(&mut out, SCOPE, &data.scope);
@@ -119,29 +154,7 @@ pub fn encode(document: &Document) -> Result<String, MarkdownError> {
         }
     }
     out.truncate(out.trim_end_matches('\n').len());
-    let output = if let Some((raw, changed)) = document.imported_source() {
-        let (first, rest) = raw.split_once('\n').ok_or(MarkdownError::Yaml)?;
-        let eol = if first.ends_with('\r') { "\r\n" } else { "\n" };
-        let (yaml, _) = rest
-            .split_once(&format!("{eol}---{eol}"))
-            .ok_or(MarkdownError::Yaml)?;
-        let header = if changed {
-            patch_metadata(yaml, data, eol)?
-        } else {
-            yaml.to_owned()
-        };
-        if eol != "\n" {
-            out = out.replace('\n', eol);
-        }
-        format!("{first}\n{header}{eol}---{eol}{eol}{out}")
-    } else {
-        let yaml = serde_saphyr::to_string(&data.metadata).map_err(|_| MarkdownError::Yaml)?;
-        format!("---\n{}\n---\n\n{out}", yaml.trim_end_matches('\n'))
-    };
-    if decode(&output)? != *document {
-        return Err(MarkdownError::Lossy);
-    }
-    Ok(output)
+    out
 }
 
 // Replace only unambiguous tokens located by the YAML parser. JSON
@@ -165,12 +178,30 @@ fn patch_metadata(
         if baseline.metadata.get(key) == Some(value) {
             continue;
         }
-        let Some(token) = positions.get(key) else {
+        let old_key = LEGACY_KEYS
+            .iter()
+            .find(|(_, current)| *current == key)
+            .map(|(old, _)| *old);
+        let Some(token) = positions.get(key).or_else(|| positions.get(old_key?)) else {
             write!(header, "{eol}{key}: {value}").unwrap();
             continue;
         };
         let span = token.referenced.span();
         let start = span.byte_offset().ok_or(MarkdownError::Lossy)? as usize;
+        if !positions.contains_key(key) {
+            // Patch an unambiguous legacy key on the same line. Appending a
+            // second alias would make the mapping impossible to reopen.
+            let line_start = yaml[..start].rfind('\n').map_or(0, |i| i + 1);
+            let name = yaml[line_start..start]
+                .trim_end()
+                .strip_suffix(':')
+                .ok_or(MarkdownError::Lossy)?
+                .trim_end();
+            if Some(name) != old_key {
+                return Err(MarkdownError::Lossy);
+            }
+            replacements.push((line_start..line_start + name.len(), key.clone()));
+        }
         let len = span.byte_len().ok_or(MarkdownError::Lossy)? as usize;
         let mut range = start..start.checked_add(len).ok_or(MarkdownError::Lossy)?;
         let raw = yaml.get(range.clone()).ok_or(MarkdownError::Lossy)?;

@@ -21,6 +21,8 @@
 
   <ItemGroup>
     <Using Include="Xunit" />
+    <EmbeddedResource Include="../Migration/fixtures/rich-release.json" LogicalName="rich-release.json" />
+    <EmbeddedResource Include="../Assets/Burservis_B.png" LogicalName="Burservis_B.png" />
   </ItemGroup>
 
   <ItemGroup>

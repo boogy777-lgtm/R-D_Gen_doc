@@ -112,7 +112,7 @@ fn allowed(key: &str, op: &str) -> Result<FieldKind, DomainError> {
     Ok(spec.kind)
 }
 
-fn one_line(s: &str) -> bool {
+pub(crate) fn one_line(s: &str) -> bool {
     !s.trim().is_empty() && !s.contains(['\n', '\r'])
 }
 

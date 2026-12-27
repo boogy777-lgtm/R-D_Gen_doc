@@ -38,8 +38,19 @@ pub fn template() -> Result<String> {
         .try_exists()
         .map_err(storage::Error::from)?
     {
-        String::from_utf8(storage::read(TEMPLATE, MAX_REQUEST)?)
-            .map_err(|_| Error::Codec("Требуется шаблон UTF-8".into()))
+        let raw = String::from_utf8(storage::read(TEMPLATE, MAX_REQUEST)?)
+            .map_err(|_| Error::Codec("Требуется шаблон UTF-8".into()))?;
+        if !raw.contains("<%") {
+            return Ok(raw);
+        }
+        // Keep broken templates readable for draft editing. Word will reject
+        // unresolved directives in a matching profile before publication.
+        Ok(word::resolve_template(&raw, |token| {
+            let path = format!("docs/_шаблоны/_shields/Shield_{token}.md");
+            let bytes = storage::read(&path, 64 * 1024).map_err(|e| e.to_string())?;
+            String::from_utf8(bytes).map_err(|_| "Проверьте кодировку Shield.".to_owned())
+        })
+        .unwrap_or(raw))
     } else {
         Ok(TEST_TEMPLATE.into())
     }
@@ -111,6 +122,7 @@ pub struct Prepared<'a> {
     pub manifest: Manifest,
     text: String,
     binary: Option<Vec<u8>>,
+    images: BTreeMap<String, Artifact>,
     input: Option<&'a Artifact>,
     profile: &'a str,
 }
@@ -121,6 +133,7 @@ impl Prepared<'_> {
             manifest: &self.manifest,
             md: self.text.as_bytes(),
             docx: self.binary.as_deref(),
+            images: &self.images,
             input: self.input,
         };
         writer.publish(job, || {
@@ -131,6 +144,48 @@ impl Prepared<'_> {
         })?;
         Ok(())
     }
+}
+
+/// Only workspace-local, relative links. Resolve relative to the Markdown
+/// source so an exported package can be moved and re-opened independently.
+fn load_image(
+    url: &str,
+    input: Option<&Artifact>,
+    images: &mut BTreeMap<String, Artifact>,
+) -> std::result::Result<Vec<u8>, String> {
+    let invalid = "Укажите относительный путь к PNG или JPEG рядом с документом, без переходов .. и внешних адресов.";
+    let relative = percent_encoding::percent_decode_str(url)
+        .decode_utf8()
+        .map_err(|_| invalid)?;
+    let relative = relative.strip_prefix("./").unwrap_or(&relative);
+    let extension = relative
+        .rsplit_once('.')
+        .ok_or(invalid)?
+        .1
+        .to_ascii_lowercase();
+    if !matches!(extension.as_str(), "png" | "jpg" | "jpeg")
+        || !relative.split('/').all(storage::safe_name)
+    {
+        return Err(invalid.into());
+    }
+    let base = input
+        .and_then(|i| i.path.rsplit_once('/'))
+        .map_or("docs", |(directory, _)| directory);
+    let path = format!("{base}/{relative}");
+    let bytes = storage::read(&path, storage::MAX_IMAGE)
+        .map_err(|_| format!("Проверьте наличие файла {relative} и размер до 8 МиБ."))?;
+    if !word::is_raster(&bytes) {
+        return Err("Проверьте содержимое PNG или JPEG.".into());
+    }
+    let artifact = Artifact::new(path, &bytes);
+    if images
+        .get(relative)
+        .is_some_and(|previous| previous != &artifact)
+    {
+        return Err("Изображение изменилось. Повторите выпуск.".into());
+    }
+    images.insert(relative.to_owned(), artifact);
+    Ok(bytes)
 }
 
 pub fn prepare<'a>(
@@ -146,11 +201,12 @@ pub fn prepare<'a>(
     }
     let mut missing = doc.missing();
     let release = matches!(target, Target::Release(_));
+    let draft = matches!(target, Target::Draft(_));
     let dir = match target {
         Target::Draft(dir) | Target::Release(dir) => Some(dir),
         Target::Update => None,
     };
-    let exporter = if release {
+    let mut exporter = if release {
         let profile = word::DocxExporter::new(doc.doc_type(), profile).map_err(Error::Word)?;
         missing = release_missing(doc, &profile);
         if !missing.is_empty() {
@@ -187,9 +243,30 @@ pub fn prepare<'a>(
         storage::checked(&format!("{dir}/manifest.json"))?;
     }
     let mut files = BTreeMap::from([("md".into(), Artifact::new(path, text.as_bytes()))]);
-    let binary = if let Some(exporter) = &exporter {
+    let mut images = BTreeMap::new();
+    if draft {
+        // Preserve unresolved links during editing. Only release treats an
+        // incomplete image as a blocking error. Bound reads even for repeats.
+        let mut reads = 0;
+        let mut remaining = 32_usize * 1024 * 1024;
+        let mut visited = std::collections::BTreeSet::new();
+        word::visit_images(&text, |url| {
+            if reads < 128 && remaining > 0 && visited.insert(url.to_owned()) {
+                reads += 1;
+                if let Ok(bytes) = load_image(url, input, &mut images) {
+                    remaining = remaining.saturating_sub(bytes.len());
+                }
+            }
+            Ok(())
+        })
+        .map_err(Error::Word)?;
+    }
+    let binary = if let Some(exporter) = &mut exporter {
         let path = format!("{}/{}.docx", dir.ok_or(storage::Error::Path)?, doc.doc_id());
         storage::checked(&path)?;
+        exporter
+            .load_images(&text, |url| load_image(url, input, &mut images))
+            .map_err(Error::Word)?;
         let bytes = editor.export_form(doc, exporter).map_err(Error::Word)?;
         if bytes.len() > 64 * 1024 * 1024 {
             return Err(storage::Error::Limit.into());
@@ -216,6 +293,17 @@ pub fn prepare<'a>(
         template_sha256: digest(profile.as_bytes()),
         missing: missing.iter().copied().map(String::from).collect(),
         files,
+        images: images
+            .iter()
+            .map(|(relative, source)| {
+                let path = format!("{}/{relative}", dir.unwrap_or_default());
+                storage::checked(&path)?;
+                Ok(Artifact {
+                    path,
+                    sha256: source.sha256.clone(),
+                })
+            })
+            .collect::<Result<_>>()?,
         backup,
     };
 
@@ -223,6 +311,7 @@ pub fn prepare<'a>(
         manifest,
         text,
         binary,
+        images,
         input,
         profile,
     })

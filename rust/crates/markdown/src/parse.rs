@@ -36,14 +36,10 @@ impl<'de> serde::Deserialize<'de> for FrontMatter {
             ) -> Result<FrontMatter, A::Error> {
                 let mut fields = BTreeMap::new();
                 while let Some(key) = map.next_key::<String>()? {
-                    let canonical = match key.as_str() {
-                        "document_code" => "doc_id",
-                        "document_name" => "title",
-                        "approved_by" => "approver",
-                        "date_approved" => "effective_date",
-                        "domain" => "department",
-                        k => k,
-                    };
+                    let canonical = LEGACY_KEYS
+                        .iter()
+                        .find(|(old, _)| *old == key)
+                        .map_or(key.as_str(), |(_, current)| *current);
                     let kind = catalog()
                         .iter()
                         .find(|f| f.key.strip_prefix("meta.") == Some(canonical))

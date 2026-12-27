@@ -2,7 +2,12 @@
 mod blocks;
 mod grid;
 mod layout;
+mod media;
 mod package;
+mod template;
+
+pub use media::{is_raster, visit_images};
+pub use template::resolve_template;
 
 use document_core::{Document, TYPES};
 use editor::WordExporter;
@@ -20,6 +25,8 @@ pub struct DocxExporter {
     template: Option<Template>,
     raci: bool,
     jsa: bool,
+    shield: bool,
+    images: std::collections::BTreeMap<String, media::Picture>,
 }
 
 fn split_frontmatter(text: &str) -> Result<(&str, &str), String> {
@@ -50,6 +57,8 @@ impl DocxExporter {
             template: None,
             raci: false,
             jsa: false,
+            shield: false,
+            images: Default::default(),
         };
         if doc_type == "Basis" {
             return Ok(out);
@@ -65,11 +74,12 @@ impl DocxExporter {
             return Ok(out);
         }
         if body.contains("tp.file.include") {
-            return Err("Подключаемые блоки шаблона пока не поддерживаются".into());
+            return Err("Не найдено включение Shield. Проверьте каталог _shields.".into());
         }
         let flags = body.to_ascii_uppercase();
         out.raci = flags.contains("RACI");
         out.jsa = flags.contains("JSA");
+        out.shield = body.contains(template::SHIELD);
         out.template = Some(definition);
         Ok(out)
     }
@@ -98,7 +108,12 @@ impl WordExporter for DocxExporter {
             return Err("Invalid XML character".into());
         }
         let doc = layout::title_and_contents(document, self.fallback_role());
-        let doc = blocks::render(doc, &grid::normalize(body), self)?;
+        let doc = blocks::render(doc, &grid::normalize(body), self).inspect_err(|_| {
+            // docx-rs 0.4.22 resets its thread-local paragraph IDs only in
+            // build(). Discarding an unfinished document would change the
+            // next release's checksum after an export error on this thread.
+            let _ = docx_rs::Docx::new().build();
+        })?;
         package::pack(doc.build())
     }
 }

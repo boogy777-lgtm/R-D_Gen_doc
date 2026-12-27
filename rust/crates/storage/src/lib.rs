@@ -74,6 +74,8 @@ pub struct Manifest {
     pub template: String,
     pub missing: Vec<String>,
     pub files: BTreeMap<String, Artifact>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub images: Vec<Artifact>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub backup: Option<Artifact>,
 }
@@ -156,7 +158,7 @@ pub fn status(id: &str, fingerprint: &str) -> Result<Status> {
             return Err(Error::Damaged);
         }
     }
-    for file in m.files.values() {
+    for file in m.files.values().chain(&m.images) {
         file.verify()?
     }
     Ok(Status::Completed(Box::new(m)))
@@ -166,10 +168,13 @@ pub fn backup_path(id: &str) -> String {
     format!("{ROOT}/{}.before.md", digest(id.as_bytes()))
 }
 
+pub const MAX_IMAGE: u64 = 8 * 1024 * 1024;
+
 pub struct Publication<'a> {
     pub manifest: &'a Manifest,
     pub md: &'a [u8],
     pub docx: Option<&'a [u8]>,
+    pub images: &'a BTreeMap<String, Artifact>,
     pub input: Option<&'a Artifact>,
 }
 
@@ -193,7 +198,8 @@ impl Writer {
     ) -> Result<()> {
         let m = job.manifest;
         let md = m.files.get("md").ok_or(Error::Damaged)?;
-        if digest(job.md) != md.sha256
+        if job.images.len() != m.images.len()
+            || digest(job.md) != md.sha256
             || m.files.get("docx").map(|f| f.sha256.clone()) != job.docx.map(digest)
         {
             return Err(Error::Damaged);
@@ -245,6 +251,26 @@ impl Writer {
                 return Err(Error::Damaged);
             }
         }
+        // Keep Markdown links portable. A changed attachment invalidates
+        // the entire staged release before the directory rename.
+        for ((relative, source), target) in job.images.iter().zip(&m.images) {
+            if !relative.split('/').all(safe_name)
+                || target.path != format!("{dir}/{relative}")
+                || source.sha256 != target.sha256
+            {
+                return Err(Error::Path);
+            }
+            let bytes = read(&source.path, MAX_IMAGE)?;
+            if digest(&bytes) != target.sha256 {
+                return Err(Error::Conflict);
+            }
+            let path = stage.path().join(relative);
+            fs::create_dir_all(path.parent().ok_or(Error::Path)?)?;
+            atomic(&path, &bytes, false)?;
+            if digest(&fs::read(path)?) != target.sha256 {
+                return Err(Error::Damaged);
+            }
+        }
         atomic(
             &stage.path().join("manifest.json"),
             &serde_json::to_vec(m)?,
@@ -271,6 +297,7 @@ impl Writer {
     ) -> Result<()> {
         if !md.path.starts_with("docs/")
             || job.docx.is_some()
+            || !job.images.is_empty()
             || old.path != backup_path(&job.manifest.request_id)
             || job
                 .input

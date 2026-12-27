@@ -235,3 +235,59 @@ fn csharp_empty_heading_and_captions_in_a_section_survive_edit() {
     .unwrap();
     assert_eq!(decode(&encode(&doc).unwrap()).unwrap(), doc);
 }
+
+#[test]
+fn metadata_edits_preserve_body_bytes_after_recovery_and_migrate_only_touched_legacy_keys() {
+    let body =
+        "\r\n## 4 Раздел   \r\n\r\n\r\n### 4.1 Детали\r\n\r\n```mermaid\r\nA-->B\r\n```\r\n\r\n";
+    let raw = format!(
+        "\u{feff}---\r\ndocument_code: ST-10\r\ncustom: 007 # значение\r\ndocument_name: Было # заголовок\r\ndomain: отдел\r\napproved_by: Тест\r\n---\r\n{body}"
+    );
+    let baseline = decode(&raw).unwrap();
+    let mut doc = baseline.clone();
+    for (field, value) in [
+        ("meta.title", "Стало"),
+        ("meta.department", "Отдел"),
+        ("meta.approver", "Утвердил"),
+    ] {
+        doc.apply(command(json!({"op":"set","field":field,"value":value})))
+            .unwrap();
+    }
+    let text = encode(&doc).unwrap();
+    assert!(text.contains("document_code: ST-10\r\ncustom: 007 # значение"));
+    assert!(text.contains(
+        "title: \"Стало\" # заголовок\r\ndepartment: \"Отдел\"\r\napprover: \"Утвердил\""
+    ));
+    assert!(text.ends_with(body));
+    let recovered = Document::resume(doc.snapshot().clone(), Some(baseline)).unwrap();
+    assert_eq!(encode(&recovered).unwrap(), text);
+}
+
+#[test]
+fn imported_log_edits_rewrite_the_body_with_the_new_revision() {
+    let mut doc = decode(CSHARP).unwrap();
+    doc.apply(command(json!({"op":"revision.append","value":{
+        "date":"28.12.2026","author":"Автор","reviewer":"Проверил","description":"Новая запись"
+    }})))
+    .unwrap();
+    let text = encode(&doc).unwrap();
+    assert!(text.contains("Новая запись"));
+    assert_eq!(decode(&text).unwrap(), doc);
+}
+
+#[test]
+fn fresh_optional_fields_stay_empty_without_losing_imported_prompts() {
+    let imported = decode(CSHARP).unwrap();
+    let data = imported.snapshot();
+    assert!(!data.primary_training.is_empty());
+    assert!(!data.recurrent_training.is_empty());
+    assert_eq!(data.appendices.len(), 1);
+    for kind in TYPES {
+        let doc = Document::new(kind, "DOC-01").unwrap();
+        let recovered = decode(&encode(&doc).unwrap()).unwrap();
+        let data = recovered.snapshot();
+        assert!(data.primary_training.is_empty() && data.recurrent_training.is_empty());
+        assert!(data.parent_document.is_empty() && data.related_documents.is_empty());
+        assert!(data.appendices.is_empty());
+    }
+}

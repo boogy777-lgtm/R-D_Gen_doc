@@ -19,3 +19,16 @@
 | DocxDocumentBuilder, HeaderFooter, Styles, Body | word, layout, package | Из формы и с диска | release | OpenXmlValidator, семь пар | Шаблон синтетический. Визуальная приёмка отдельно |
 | BlockConverterRegistry, DocxBlockDispatcher, девять конвертеров | word::blocks и grid | Через общий выпуск | release | Набор word, WM и PM | На входе 010 нужны изображения, включения, объединения и ссылки |
 | Клавиатура, масштаб, доступность | Rune, rune-kit-core, apple-kit | Частично | Не применяется | Rune Runtime и снимки | В обработчиках Avalonia не найдены специальные сценарии DragDrop. Нужен нативный стенд с IME и экранным диктором |
+
+## Подробности SWARM-011
+
+| Функция C# | Реализация Rust | GUI | CLI | Тесты | Расхождения |
+| --- | --- | --- | --- | --- | --- |
+| TemplateLoader и DocxProfile | resolve_template и контроль зависимостей | Профиль из docs | То же | shield_changes_invalidate_an_inspected_profile | Только Shield и курсор. Нужна закрытая поставка |
+| HeadingBlockConverter, ParagraphBlockConverter | blocks, layout | Word | release | standard, семь пар | Различия определений стилей проверяются отдельно |
+| ListBlockConverter, QuoteBlockConverter | Списки, цитаты, предупреждения, задачи | Word | release | WM, standard | Сохранены флажки, глубокие вложения требуют проверки |
+| TableBlockConverter | pipe, gridSpan, vMerge, переносы, изображения в ячейках | Word | release | rich-release, standard | Неоднозначные сетки остаются текстом. C# может сохранить только первый абзац |
+| CodeBlockConverter, ThematicBreakBlockConverter | Моноширинный код, пустой абзац | Word | release | PM, standard | FencedCodeBlock сохраняется. Mermaid выводится как исходник |
+| HtmlBlockConverter, FallbackBlockConverter | Видимый текст без исполнения | Word | release | standard | C# оставляет пустой абзац или пропускает блок |
+| DocxInlinesProcessor | emphasis, strike, ссылки, PNG и JPEG | Word | release, draft | media.rs, ValidateImagesLinksAndMergedCellsAsync | Сетевые картинки не загружаются. В C# у картинки могла остаться только подпись |
+| DocxBlockRecognizers, BodyBuilder | RACI, JSA, KPI, приложения, ЛРИ | Word | release | PM, WM, revision.rs | Нужен закрытый корпус таблиц и специализированных блоков |

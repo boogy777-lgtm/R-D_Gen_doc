@@ -388,3 +388,192 @@ fn grid_tables_are_editable_and_examples_in_fences_stay_code() {
     assert_eq!(xml.matches("+========+========+").count(), 1);
     assert!(markdown::encode(&doc).unwrap().contains(&raw));
 }
+
+const RICH: &str = include_str!("../../../../Migration/fixtures/rich-release.json");
+const LOGO: &[u8] = include_bytes!("../../../../Assets/Burservis_B.png");
+
+fn rich() -> Document {
+    let request: Value = serde_json::from_str(RICH).unwrap();
+    let mut doc = Document::new("ST", "ST-IMG").unwrap();
+    for op in request["ops"].as_array().unwrap() {
+        doc.apply(serde_json::from_value(op.clone()).unwrap())
+            .unwrap();
+    }
+    doc
+}
+
+#[test]
+fn rich_release_embeds_unique_pictures_merges_and_clickable_links() {
+    let doc = rich();
+    let md = markdown::encode(&doc).unwrap();
+    assert_eq!(markdown::decode(&md).unwrap(), doc);
+    let source =
+        format!("{TEMPLATE}\n<% tp.file.cursor(4) %>\n<% tp.file.include(\"[[Shield_ST]]\") %>");
+    let resolved = word::resolve_template(&source, |key| {
+        assert_eq!(key, "ST");
+        Ok("> [!shield] Нормативный текст".to_owned())
+    })
+    .unwrap();
+    assert!(!resolved.contains("tp.file."));
+    let mut profile = DocxExporter::new("ST", &resolved).unwrap();
+    assert!(profile.export(&doc).is_err());
+    let mut calls = 0;
+    profile
+        .load_images(&md, |path| {
+            assert_eq!(path, "media/Burservis_B.png");
+            calls += 1;
+            Ok(LOGO.to_vec())
+        })
+        .unwrap();
+    assert_eq!(calls, 1);
+    let bytes = profile.export(&doc).unwrap();
+    let second = profile.export(&doc).unwrap();
+    assert!(bytes == second);
+    let body = part(&bytes, "word/document.xml");
+    assert_eq!(values(&body, "docPr", "id"), ["1", "2"]);
+    assert_eq!(values(&body, "blip", "embed"), ["rIdImage1", "rIdImage1"]);
+    assert_eq!(values(&body, "gridSpan", "val"), ["2"]);
+    assert_eq!(values(&body, "vMerge", "val"), ["restart", "continue"]);
+    assert_eq!(values(&body, "hyperlink", "id"), ["rIdLink1", "rIdLink2"]);
+    assert!(body.contains("2E75B5") && body.contains("F5F5F5"));
+    assert!(body.contains("<w:strike"));
+    assert!(paragraphs(&body).contains(&"АБ".to_owned()));
+    let rels = part(&bytes, "word/_rels/document.xml.rels");
+    let targets = values(&rels, "Relationship", "Target");
+    for expected in [
+        "https://example.org/a?x=3&y=4",
+        "https://example.org/b",
+        "media/rIdImage1.png",
+    ] {
+        assert!(targets.iter().any(|t| t == expected), "{targets:?}");
+    }
+    let content_types = part(&bytes, "[Content_Types].xml");
+    assert!(content_types.contains("image/png"));
+    let mut zip = ZipArchive::new(Cursor::new(&bytes)).unwrap();
+    assert_eq!(zip.len(), 9);
+    let mut picture = vec![];
+    zip.by_name("word/media/rIdImage1.png")
+        .unwrap()
+        .read_to_end(&mut picture)
+        .unwrap();
+    assert_eq!(picture, LOGO);
+}
+
+#[test]
+fn reject_unsupported_includes_and_corrupt_media_without_opening_arbitrary_files() {
+    for name in ["../../secrets", "A/B", "ST.md", ""] {
+        let template = format!("<% tp.file.include(\"[[Shield_{name}]]\") %>");
+        assert!(word::resolve_template(&template, |_| panic!("unexpected lookup")).is_err());
+    }
+    let mut exporter = DocxExporter::new("ST", TEMPLATE).unwrap();
+    let md = markdown::encode(&rich()).unwrap();
+    assert!(
+        exporter
+            .load_images(&md, |_| Ok(LOGO[..100].to_vec()))
+            .is_err()
+    );
+    exporter
+        .load_images(
+            "---\nx: ![yaml](y.png)\n---\n\n```\n![code](x.png)\n```\n",
+            |_| panic!("literal example"),
+        )
+        .unwrap();
+}
+
+#[test]
+fn links_outside_supported_schemes_stay_text_and_broken_grids_stay_visible() {
+    let mut doc = release();
+    let raw = "[Подпись](file:///c:/hidden)\n\n+---+---+\n| сломано |\n+---+---+";
+    doc.apply(Command::Edit {
+        id: "s4".into(),
+        value: json!({"body":raw}),
+    })
+    .unwrap();
+    let bytes = DocxExporter::new("ST", TEMPLATE)
+        .unwrap()
+        .export(&doc)
+        .unwrap();
+    let body = part(&bytes, "word/document.xml");
+    assert!(body.contains("Подпись") && body.contains("сломано"));
+    assert!(values(&body, "hyperlink", "id").is_empty());
+    assert!(!part(&bytes, "word/_rels/document.xml.rels").contains("hidden"));
+}
+
+#[test]
+fn matching_raci_and_jsa_profiles_set_monospace_only_on_recognised_tables() {
+    let mut doc = release();
+    for (id, title) in [("s4", "RACI"), ("s5", "Матрица рисков"), ("s6", "KPI")] {
+        doc.apply(Command::Edit { id:id.into(), value:json!({"title":title,"body":format!("| {title} | Роль |\n|---|---|\n| Контроль | Исполнитель |")}) }).unwrap();
+    }
+    let xml = part(
+        &DocxExporter::new("ST", &format!("{TEMPLATE}\nRACI JSA"))
+            .unwrap()
+            .export(&doc)
+            .unwrap(),
+        "word/document.xml",
+    );
+    let tables = Xml::parse(&xml).unwrap();
+    let is_mono: Vec<_> = tables
+        .descendants()
+        .filter(|n| n.has_tag_name("tbl"))
+        .map(|t| {
+            t.descendants().any(|n| {
+                n.has_tag_name("rFonts") && n.attributes().any(|a| a.value() == "Consolas")
+            })
+        })
+        .collect();
+    assert_eq!(is_mono, [false, true, true, false, false]);
+}
+
+#[test]
+fn normal_style_and_header_offsets_match_the_reference_page_geometry() {
+    let mut source = release();
+    source
+        .apply(
+            serde_json::from_value(
+                json!({"op":"add","field":"body.appendices","value":{"title":"Форма"}}),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+    let exporter = DocxExporter::new("ST", TEMPLATE).unwrap();
+    let bytes = exporter.export(&source).unwrap();
+    let body = part(&bytes, "word/document.xml");
+    for edge in ["header", "footer"] {
+        assert_eq!(values(&body, "pgMar", edge), ["720"]);
+    }
+    let xml = Xml::parse(&body).unwrap();
+    let first_cell = xml
+        .descendants()
+        .find(|n| n.has_tag_name("tc") && n.descendants().any(|t| t.text() == Some("Дата ред.")))
+        .unwrap();
+    assert!(
+        first_cell
+            .descendants()
+            .flat_map(|n| n.attributes())
+            .any(|a| a.name() == "before" && a.value() == "240")
+    );
+    let appendix = xml
+        .descendants()
+        .find(|n| n.has_tag_name("p") && n.descendants().any(|t| t.text() == Some("Приложение 1")));
+    assert!(
+        appendix
+            .unwrap()
+            .descendants()
+            .flat_map(|n| n.attributes())
+            .all(|a| a.name() != "before")
+    );
+    let styles = part(&bytes, "word/styles.xml");
+    assert_eq!(
+        values(&styles, "style", "styleId"),
+        [
+            "Normal", "Heading1", "Heading2", "Heading3", "Heading4", "Heading5", "TOC1", "TOC2",
+            "TOC3"
+        ]
+    );
+    assert_eq!(values(&styles, "style", "default"), ["true"]);
+    assert_eq!(values(&styles, "rFonts", "ascii"), ["Roboto"; 9]);
+    assert_eq!(values(&styles, "sz", "val"), ["18"; 9]);
+    assert_eq!(values(&styles, "spacing", "line"), ["276"; 9]);
+    assert!(!styles.contains("docDefaults"));
+}
