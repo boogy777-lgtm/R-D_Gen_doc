@@ -1,4 +1,5 @@
 //! UI state holds widget history only. Workspace owns the document and all persistence.
+mod drafts;
 mod files;
 mod form;
 mod references;
@@ -25,12 +26,14 @@ const LOG: &str = "body.change_log";
 type ExportResult = Result<(String, bool), String>;
 
 enum Action {
+    Recover(Box<drafts::Resumed>),
     Open(String),
     New(String),
     Quit,
 }
 
 struct State {
+    drafts: drafts::Drafts,
     workspace: Workspace,
     references: references::References,
     light: Kit,
@@ -53,6 +56,7 @@ struct State {
 impl Default for State {
     fn default() -> Self {
         let mut s = Self {
+            drafts: drafts::Drafts::default(),
             workspace: Workspace::default(),
             references: references::References::default(),
             light: ui::theme(false),
@@ -131,6 +135,9 @@ impl State {
     fn set_tab(&mut self, tab: usize) {
         self.references.open = None;
         self.tab = tab;
+        if tab == 2 {
+            self.refresh_drafts();
+        }
         self.message = Ok(String::new());
         match tab {
             2 => match self.workspace.list() {
@@ -168,6 +175,7 @@ impl State {
     }
 
     fn changed(&mut self, key: &str) {
+        self.schedule_draft();
         self.message = Ok(String::new());
         if TERM.contains(&key) || REVISION.contains(&key) {
             return;
@@ -217,6 +225,7 @@ impl State {
         };
         match self.workspace.apply(cmd) {
             Ok(change) => {
+                self.schedule_draft();
                 let id = change.id.expect("added section");
                 let heading = format!("{id}.title");
                 self.inputs.insert(heading.clone(), TextEdit::new(title));
@@ -257,6 +266,7 @@ impl State {
         };
         match self.workspace.apply(cmd) {
             Ok(_) => {
+                self.schedule_draft();
                 for key in if log { &REVISION[..] } else { &TERM[..] } {
                     self.inputs.insert((*key).into(), TextEdit::default());
                 }
@@ -286,12 +296,18 @@ impl State {
         let result = match self.pending.take() {
             Some(Action::Open(path)) => self.workspace.open(&path),
             Some(Action::New(id)) => self.workspace.create(&id),
-            Some(Action::Quit) => return tx.quit(),
+            Some(Action::Quit) => return self.discard_and_quit(tx),
+            Some(Action::Recover(draft)) => return self.recover_draft(*draft),
             None => return,
         };
         match result {
             Ok(()) => {
                 self.bind();
+                self.reset_draft(None, false);
+                self.drafts.source = None;
+                if self.dirty() {
+                    self.schedule_draft();
+                }
                 self.files.code = TextEdit::default();
                 self.message = Ok(String::new());
                 tx.focus(format!("field-{TITLE}"), true);
@@ -334,6 +350,9 @@ impl State {
                 .ready()
                 .and_then(|()| self.workspace.save())
                 .map(|p| format!("Сохранено · {p}"));
+            if self.message.is_ok() {
+                self.reset_draft(None, false);
+            }
         }
     }
 
@@ -423,7 +442,7 @@ fn scene(state: &mut State, tab: usize) {
 }
 
 fn app() -> App<State> {
-    App::new(AppSpec {
+    drafts::attach(App::new(AppSpec {
         min_size: Some((900., 600.)),
         #[cfg(feature = "tooling")]
         scenes: &[
@@ -443,7 +462,7 @@ fn app() -> App<State> {
             State::default,
             view::render,
         )
-    })
+    }))
     .on_quit_request(|s, tx| {
         if s.job.is_some() || s.dirty() {
             s.request(Action::Quit, tx);

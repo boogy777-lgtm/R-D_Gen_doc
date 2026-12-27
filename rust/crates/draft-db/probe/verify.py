@@ -1,6 +1,7 @@
 """Exercise C# and Rust SQLite draft operations on isolated copies of the smoke database."""
 import argparse
 import hashlib
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -64,6 +65,24 @@ def main():
         new.write_text(text.replace("ST-002", "ST-003"), encoding="utf-8")
         save = [*cargo[:-2], "save_draft", "--"]
         subprocess.run(["dotnet", executable, "seed", flat], cwd=work, check=True)
+
+        # Rune imports an actual C# record, edits it, recovers the form from
+        # SQLite after restart, then exports to a new C#-compatible copy.
+        gui = work / "rune"
+        gui.mkdir()
+        shutil.copyfile(local, gui / "template.db")
+        subprocess.run(["cargo", "test", "--locked", "--manifest-path", root / "rust/Cargo.toml",
+                        "-p", "rdgen-desktop", "rune_reads_and_exports_csharp_draft"],
+                       env={**os.environ, "RDGEN_CSHARP_RUNE": str(gui)}, cwd=work, check=True)
+        result, = (gui / "out").glob("draft-*.db")
+        expected = gui / "expected.md"
+        expected.write_text(text.replace("Проверка черновика", "Проверка Rune"), encoding="utf-8")
+        local.rename(work / "before-gui.db")
+        shutil.copyfile(result, local)
+        subprocess.run(["dotnet", executable, "read", expected], cwd=work, check=True)
+        local.rename(work / "after-gui.db")
+        (work / "before-gui.db").rename(local)
+        print("C# -> Rune -> autosave -> restart -> SQLite copy -> C# passed.")
 
         def publish(label, *documents):
             original = digest(local)

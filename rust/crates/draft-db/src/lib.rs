@@ -1,6 +1,7 @@
 //! Offline verification and editing of isolated copies of the C# draft database.
 //! This adapter never seeds or migrates a source and never writes Markdown.
 mod drafts;
+pub mod recovery;
 pub use drafts::{Draft, load, save_copy};
 
 use rusqlite::{

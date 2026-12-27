@@ -138,6 +138,7 @@ pub(super) fn render(s: &State, k: &Kit) -> El {
                 ),
         )
         .child(table)
+        .child(super::drafts::controls(s, k))
         .child(
             row()
                 .gap(12.)

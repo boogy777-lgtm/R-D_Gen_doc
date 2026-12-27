@@ -12,6 +12,16 @@ pub struct Draft {
 }
 
 impl Draft {
+    /// Opaque version for clients that cannot keep a database open across restarts.
+    pub fn fingerprint(&self) -> [u8; 32] {
+        use sha2::{Digest, Sha256};
+        let mut hash = Sha256::new();
+        for table in TABLES {
+            hash.update(self.version[table].sha256);
+        }
+        hash.finalize().into()
+    }
+
     pub fn document(&self) -> &Document {
         &self.document
     }
