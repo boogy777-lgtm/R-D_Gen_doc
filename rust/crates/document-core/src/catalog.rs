@@ -10,6 +10,7 @@ pub enum FieldKind {
     Links,
     Revisions,
     Appendices,
+    Tables,
     Strings,
 }
 
@@ -41,6 +42,7 @@ const fn field(
 }
 
 const SET: &[&str] = &["set"];
+const ROW: &[&str] = &["add", "edit", "remove"];
 const APPEND: &[&str] = &["revision.append"];
 const EXTRA: &[&str] = &["extra.set"];
 // Required means required for a release. Identity comes from source.new, revisions from the log.
@@ -84,7 +86,7 @@ const FIELDS: &[FieldSpec] = &[
         "body.terms",
         Terms,
         false,
-        &["add"],
+        ROW,
         "Термин — кратко; определение — полная формулировка",
     ),
     field(
@@ -119,7 +121,7 @@ const FIELDS: &[FieldSpec] = &[
         "body.related_documents",
         Links,
         false,
-        &["add"],
+        ROW,
         "ST-RUS-BUR-QHSE-0601",
     ),
     field(
@@ -133,8 +135,15 @@ const FIELDS: &[FieldSpec] = &[
         "body.appendices",
         Appendices,
         false,
-        &["add"],
+        ROW,
         "Например: «Форма заявки на материалы»",
+    ),
+    field(
+        "body.appendices.tables",
+        Tables,
+        false,
+        ROW,
+        "Таблица приложения",
     ),
     field("extra.tags", Strings, false, EXTRA, ""),
     field("extra.aliases", Strings, false, EXTRA, ""),

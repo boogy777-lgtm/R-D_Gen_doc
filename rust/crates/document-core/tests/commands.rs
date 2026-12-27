@@ -85,3 +85,79 @@ fn revisions_preserve_history_and_reject_bad_dates_and_conflicts() {
     );
     assert!(conflict.missing().contains(&"body.change_log"));
 }
+
+#[test]
+fn edit_remove_and_renumber_collections_without_touching_the_log() {
+    use document_core::NodeId;
+    let mut doc = Document::new("BP", "BP-42").unwrap();
+    let mut apply = |v| doc.apply(op(v)).unwrap().id.unwrap();
+    assert_eq!(
+        apply(json!({"op":"add","field":"body.terms","value":{"term":"A","definition":"B"}})),
+        "t1"
+    );
+    assert_eq!(
+        apply(json!({"op":"add","field":"body.related_documents","value":"PM-1"})),
+        "l1"
+    );
+    apply(json!({"op":"edit","id":"t1","value":{"definition":"Слово"}}));
+    apply(json!({"op":"edit","id":"l1","value":"Code-1"}));
+    for n in 1..=2 {
+        let id = apply(
+            json!({"op":"add","field":"body.appendices","value":{"title":format!("Форма {n}"),"tables":[{"title":"Первая"}]}}),
+        );
+        assert_eq!(id, format!("a{n}"));
+        let table = apply(
+            json!({"op":"add","field":"body.appendices.tables","parent_id":id,"value":{"title":"Вторая"}}),
+        );
+        assert_eq!(table, format!("a{n}.t2"));
+        assert_eq!(table.parse::<NodeId>().unwrap(), NodeId::Table(n - 1, 1));
+    }
+    apply(json!({"op":"edit","id":"a2","value":{"title":"Реестр"}}));
+    apply(json!({"op":"edit","id":"a2.t2","value":{"body":"Данные"}}));
+    assert_eq!(doc.snapshot().related_documents, ["Code-1"]);
+    assert_eq!(doc.terms()[0].term, "A");
+    assert_eq!(doc.terms()[0].definition, "Слово");
+    assert_eq!(doc.table_number(1, 1), Some(4));
+    assert_eq!(doc.table_number(1, 2), None);
+    assert_eq!(doc.table_number(2, 0), None);
+    for id in ["t1", "l1", "a1", "a1.t1"] {
+        doc.apply(op(json!({"op":"remove","id":id}))).unwrap();
+    }
+    assert!(doc.terms().is_empty());
+    assert!(doc.snapshot().related_documents.is_empty());
+    assert_eq!(doc.table_number(0, 0), Some(1));
+    let app = &doc.snapshot().appendices[0];
+    assert_eq!(app.title, "Реестр");
+    assert_eq!(app.tables[0].title, "Вторая");
+    assert_eq!(app.tables[0].body, "Данные");
+    assert!(doc.change_log().is_empty());
+}
+
+#[test]
+fn malformed_collection_operations_are_atomic() {
+    let mut doc = Document::new("WM", "WM-3").unwrap();
+    doc.apply(op(json!({"op":"add","field":"body.appendices","value":{"title":"Форма","tables":[{"title":"Таблица"}]}}))).unwrap();
+    let before = doc.clone();
+    for invalid in [
+        json!({"op":"add","field":"body.appendices.tables","value":{"title":"Нет приложения"}}),
+        json!({"op":"add","field":"body.appendices.tables","parent_id":"a1.t1","value":{"title":"Вложение"}}),
+        json!({"op":"add","field":"body.appendices.tables","parent_id":"a2","value":{"title":"Нет родителя"}}),
+        json!({"op":"set","field":"body.parent_document","value":"A\nB"}),
+        json!({"op":"edit","id":"a1","value":{"title":"Другая","tables":[]}}),
+        json!({"op":"edit","id":"a1.t1","value":{"title":"A\nB","body":"Часть правки"}}),
+        json!({"op":"edit","id":"a1.t1","value":{}}),
+        json!({"op":"edit","id":"a1.t1","value":{"title":null,"body":"Подмена"}}),
+        json!({"op":"edit","id":"a1.t1","value":["Новый заголовок","Подмена"]}),
+        json!({"op":"edit","id":"a01","value":{"title":"Другая"}}),
+        json!({"op":"remove","id":"a0"}),
+        json!({"op":"remove","id":"a+1"}),
+        json!({"op":"remove","id":"a1.t0"}),
+        json!({"op":"remove","id":"a1.t2"}),
+        json!({"op":"remove","id":"a1.t1.t1"}),
+        json!({"op":"remove","id":"a999999999999999999999999"}),
+        json!({"op":"remove","id":"revision.1"}),
+    ] {
+        assert!(doc.apply(op(invalid.clone())).is_err(), "{invalid}");
+        assert_eq!(doc, before);
+    }
+}

@@ -1,4 +1,6 @@
-use crate::{Appendix, Content, Document, FieldKind, RevisionInput, Section, Term, catalog};
+use crate::{
+    Appendix, Content, Document, FieldKind, NodeId, RevisionInput, Section, Term, catalog,
+};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -22,6 +24,9 @@ pub enum Command {
     Edit {
         id: String,
         value: Value,
+    },
+    Remove {
+        id: String,
     },
     #[serde(rename = "revision.append")]
     RevisionAppend {
@@ -51,7 +56,7 @@ pub enum DomainError {
     ReadOnly(String),
     #[error("Недопустимое значение поля {0}")]
     Invalid(String),
-    #[error("Раздел не найден")]
+    #[error("Узел документа не найден")]
     NotFound,
     #[error("Допустимо не более пяти уровней разделов")]
     Depth,
@@ -95,6 +100,65 @@ struct Edit {
     body: Option<String>,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TermEdit {
+    term: Option<String>,
+    definition: Option<String>,
+}
+
+// serde can deserialize structs from positional arrays and Option fields
+// from explicit nulls. A patch must name each property and supply a value.
+fn object<T: serde::de::DeserializeOwned>(value: Value, field: &str) -> Result<T, DomainError> {
+    let invalid = || DomainError::Invalid(field.into());
+    let fields = value.as_object().ok_or_else(invalid)?;
+    if fields.values().any(Value::is_null) {
+        return Err(invalid());
+    }
+    serde_json::from_value(value).map_err(|_| invalid())
+}
+
+fn link_value(value: Value) -> Result<String, DomainError> {
+    match value {
+        Value::String(link) if one_line(&link) => Ok(link),
+        _ => Err(DomainError::Invalid("body.related_documents".into())),
+    }
+}
+
+fn edit_content(
+    title: &mut String,
+    body: &mut String,
+    value: Value,
+    field: &str,
+    allow_blank: bool,
+) -> Result<(), DomainError> {
+    let invalid = || DomainError::Invalid(field.into());
+    let edit: Edit = object(value, field)?;
+    if edit
+        .title
+        .as_ref()
+        .is_some_and(|s| !one_line(s) && !(allow_blank && s.is_empty()))
+        || (edit.title.is_none() && edit.body.is_none())
+    {
+        return Err(invalid());
+    }
+    if let Some(new_title) = edit.title {
+        *title = new_title;
+    }
+    if let Some(new_body) = edit.body {
+        *body = new_body;
+    }
+    Ok(())
+}
+
+fn remove_row<T>(items: &mut Vec<T>, index: usize) -> Result<(), DomainError> {
+    if index >= items.len() {
+        return Err(DomainError::NotFound);
+    }
+    items.remove(index);
+    Ok(())
+}
+
 impl Document {
     /// Each operation validates before mutating. Failed operations keep the source bytes intact.
     pub fn apply(&mut self, command: Command) -> Result<ChangeSet, DomainError> {
@@ -110,6 +174,9 @@ impl Document {
                 if let Some(key) = field.strip_prefix("meta.") {
                     self.data.metadata.insert(key.into(), value);
                 } else if let Value::String(value) = value {
+                    if field == "body.parent_document" && value.contains(['\n', '\r']) {
+                        return Err(DomainError::Invalid(field));
+                    }
                     let dest = match field.as_str() {
                         "body.purpose" => &mut self.data.purpose,
                         "body.scope" => &mut self.data.scope,
@@ -138,74 +205,53 @@ impl Document {
             Command::Add {
                 field,
                 parent_id,
-                reference,
                 value,
+                ..
             } => {
-                let kind = allowed(&field, "add")?;
-                if kind != FieldKind::Sections && (parent_id.is_some() || reference.is_some()) {
-                    return Err(DomainError::Invalid(field));
-                }
-                let invalid = || DomainError::Invalid(field.clone());
-                let mut id = None;
-                match kind {
-                    FieldKind::Sections => {
-                        let content: Content =
-                            serde_json::from_value(value).map_err(|_| invalid())?;
-                        if !one_line(&content.title) {
-                            return Err(invalid());
-                        }
-                        id = Some(self.add_section(parent_id.as_deref(), content)?);
-                    }
-                    FieldKind::Terms => {
-                        let term: Term = serde_json::from_value(value).map_err(|_| invalid())?;
-                        if !one_line(&term.term) || !one_line(&term.definition) {
-                            return Err(invalid());
-                        }
-                        self.data.terms.push(term);
-                    }
-                    FieldKind::Links => {
-                        let Value::String(link) = value else {
-                            return Err(invalid());
-                        };
-                        if !one_line(&link) {
-                            return Err(invalid());
-                        }
-                        self.data.related_documents.push(link);
-                    }
-                    FieldKind::Appendices => {
-                        let app: Appendix = serde_json::from_value(value).map_err(|_| invalid())?;
-                        if !one_line(&app.title)
-                            || app.tables.iter().any(|t| t.title.contains(['\n', '\r']))
-                        {
-                            return Err(invalid());
-                        }
-                        self.data.appendices.push(app);
-                    }
-                    _ => return Err(invalid()),
-                }
-                (field, id)
+                let id = self.add_row(&field, parent_id.as_deref(), value)?;
+                (field, Some(id))
             }
             Command::Edit { id, value } => {
-                let node = self
-                    .data
-                    .sections
-                    .iter_mut()
-                    .find(|s| s.id == id)
-                    .ok_or(DomainError::NotFound)?;
-                let invalid = || DomainError::Invalid("body.sections".into());
-                let edit: Edit = serde_json::from_value(value).map_err(|_| invalid())?;
-                if edit.title.as_ref().is_some_and(|s| !one_line(s))
-                    || (edit.title.is_none() && edit.body.is_none())
-                {
-                    return Err(invalid());
+                let field = if id.starts_with('s') {
+                    let section = self
+                        .data
+                        .sections
+                        .iter_mut()
+                        .find(|s| s.id == id)
+                        .ok_or(DomainError::NotFound)?;
+                    edit_content(
+                        &mut section.title,
+                        &mut section.body,
+                        value,
+                        "body.sections",
+                        false,
+                    )?;
+                    "body.sections"
+                } else {
+                    let node: NodeId = id.parse()?;
+                    allowed(node.field(), "edit")?;
+                    self.edit_row(node, value)?;
+                    node.field()
+                };
+                (field.into(), Some(id))
+            }
+            Command::Remove { id } => {
+                let node: NodeId = id.parse()?;
+                allowed(node.field(), "remove")?;
+                match node {
+                    NodeId::Appendix(i) => remove_row(&mut self.data.appendices, i)?,
+                    NodeId::Table(a, t) => {
+                        let app = self
+                            .data
+                            .appendices
+                            .get_mut(a)
+                            .ok_or(DomainError::NotFound)?;
+                        remove_row(&mut app.tables, t)?;
+                    }
+                    NodeId::Link(i) => remove_row(&mut self.data.related_documents, i)?,
+                    NodeId::Term(i) => remove_row(&mut self.data.terms, i)?,
                 }
-                if let Some(title) = edit.title {
-                    node.title = title;
-                }
-                if let Some(body) = edit.body {
-                    node.body = body;
-                }
-                ("body.sections".into(), Some(id))
+                (node.field().into(), Some(id))
             }
             Command::RevisionAppend { value } => {
                 self.append_revision(value)?;
@@ -218,6 +264,124 @@ impl Document {
             self.metadata_changed = true;
         }
         Ok(ChangeSet { field, id })
+    }
+
+    fn add_row(
+        &mut self,
+        field: &str,
+        parent_id: Option<&str>,
+        value: Value,
+    ) -> Result<String, DomainError> {
+        let kind = allowed(field, "add")?;
+        let invalid = || DomainError::Invalid(field.into());
+        if !matches!(kind, FieldKind::Sections | FieldKind::Tables) && parent_id.is_some() {
+            return Err(invalid());
+        }
+        Ok(match kind {
+            FieldKind::Sections => {
+                let content: Content = object(value, field)?;
+                if !one_line(&content.title) {
+                    return Err(invalid());
+                }
+                self.add_section(parent_id, content)?
+            }
+            FieldKind::Terms => {
+                let term: Term = object(value, field)?;
+                if !one_line(&term.term) || !one_line(&term.definition) {
+                    return Err(invalid());
+                }
+                let id = NodeId::Term(self.data.terms.len());
+                self.data.terms.push(term);
+                id.to_string()
+            }
+            FieldKind::Links => {
+                let link = link_value(value)?;
+                let id = NodeId::Link(self.data.related_documents.len());
+                self.data.related_documents.push(link);
+                id.to_string()
+            }
+            FieldKind::Appendices => {
+                let app: Appendix = object(value, field)?;
+                if !one_line(&app.title)
+                    || app
+                        .tables
+                        .iter()
+                        .any(|t| !t.title.is_empty() && !one_line(&t.title))
+                {
+                    return Err(invalid());
+                }
+                let id = NodeId::Appendix(self.data.appendices.len());
+                self.data.appendices.push(app);
+                id.to_string()
+            }
+            FieldKind::Tables => {
+                let NodeId::Appendix(i) = parent_id.ok_or_else(invalid)?.parse()? else {
+                    return Err(invalid());
+                };
+                let table: Content = object(value, field)?;
+                if !table.title.is_empty() && !one_line(&table.title) {
+                    return Err(invalid());
+                }
+                let app = self
+                    .data
+                    .appendices
+                    .get_mut(i)
+                    .ok_or(DomainError::NotFound)?;
+                let id = NodeId::Table(i, app.tables.len());
+                app.tables.push(table);
+                id.to_string()
+            }
+            _ => return Err(invalid()),
+        })
+    }
+
+    fn edit_row(&mut self, node: NodeId, value: Value) -> Result<(), DomainError> {
+        let field = node.field();
+        let invalid = || DomainError::Invalid(field.into());
+        match node {
+            NodeId::Appendix(i) => {
+                let app = self
+                    .data
+                    .appendices
+                    .get_mut(i)
+                    .ok_or(DomainError::NotFound)?;
+                edit_content(&mut app.title, &mut app.body, value, field, false)?;
+            }
+            NodeId::Table(a, t) => {
+                let row = self
+                    .data
+                    .appendices
+                    .get_mut(a)
+                    .and_then(|app| app.tables.get_mut(t))
+                    .ok_or(DomainError::NotFound)?;
+                edit_content(&mut row.title, &mut row.body, value, field, true)?;
+            }
+            NodeId::Link(i) => {
+                let link = link_value(value)?;
+                *self
+                    .data
+                    .related_documents
+                    .get_mut(i)
+                    .ok_or(DomainError::NotFound)? = link;
+            }
+            NodeId::Term(i) => {
+                let edit: TermEdit = object(value, field)?;
+                if edit.term.as_deref().is_some_and(|s| !one_line(s))
+                    || edit.definition.as_deref().is_some_and(|s| !one_line(s))
+                    || (edit.term.is_none() && edit.definition.is_none())
+                {
+                    return Err(invalid());
+                }
+                let row = self.data.terms.get_mut(i).ok_or(DomainError::NotFound)?;
+                if let Some(term) = edit.term {
+                    row.term = term;
+                }
+                if let Some(definition) = edit.definition {
+                    row.definition = definition;
+                }
+            }
+        }
+        Ok(())
     }
 
     fn add_section(

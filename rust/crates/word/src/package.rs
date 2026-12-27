@@ -97,6 +97,7 @@ fn emit(node: Node<'_, '_>, source: &str, out: &mut String) {
             "pageBreakBefore",
             "numPr",
             "pBdr",
+            "shd",
             "spacing",
             "ind",
             "jc",

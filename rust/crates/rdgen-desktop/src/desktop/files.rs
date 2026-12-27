@@ -19,6 +19,7 @@ fn cell<'a>(row: &'a Saved, column: &str) -> &'a str {
 #[derive(Default)]
 pub(super) struct Files {
     pub(super) code: TextEdit,
+    kind: Option<String>,
     search: TextEdit,
     table: TableState,
     list: Vec<Saved>,
@@ -62,8 +63,39 @@ impl Files {
     }
 }
 
-pub(super) fn render(s: &State, k: &Kit) -> El {
+pub(super) fn render(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     let files = &s.files;
+    let kind = files.kind.as_deref().unwrap_or("ST");
+    let types = ui::Select::options(
+        "kind",
+        document_core::TYPES.iter().map(|&code| {
+            let name = s
+                .references
+                .rows
+                .get("types")
+                .and_then(|rows| rows.iter().find(|r| r.code == code));
+            let opt = ui::SelectOption::new(code, code);
+            if let Some(row) = name {
+                opt.detail(&row.label)
+            } else {
+                opt
+            }
+        }),
+    )
+    .label("Тип документа")
+    .width(94.)
+    .menu_width(336.)
+    .current(Some(kind))
+    .open(s.references.open == Some("kind"))
+    .on_toggle(|s: &mut State| {
+        s.references.open = (s.references.open != Some("kind")).then_some("kind")
+    })
+    .on_close(|s: &mut State| s.references.open = None)
+    .on_choose(|s: &mut State, id: &str, _: &mut Tx| {
+        s.files.kind = Some(id.into());
+        s.references.open = None;
+    })
+    .build(k, layer);
     let search = ui::search_field(k, &files.search, "Код или название")
         .on_edit(|s: &mut State| &mut s.files.search)
         .on_change(|s: &mut State, _| s.files.filter())
@@ -150,19 +182,26 @@ pub(super) fn render(s: &State, k: &Kit) -> El {
                         .color(k.c.text_muted)
                         .grow(1.),
                 )
+                .child(types)
                 .child(
                     ui::text_field(&files.code, "Код нового документа")
-                        .placeholder("Например, ST-002")
+                        .placeholder(format!("Например, {kind}-002"))
                         .on_edit(|s: &mut State| &mut s.files.code)
                         .build(k)
                         .key("new-id")
                         .w(235.),
                 )
                 .child(
-                    Button::new("Создать ST")
+                    Button::new("Создать")
                         .disabled(s.job.is_some() || files.code.text.trim().is_empty())
                         .on_press(|s: &mut State, tx: &mut Tx| {
-                            s.request(Action::New(s.files.code.text.trim().into()), tx)
+                            s.request(
+                                Action::New(
+                                    s.files.kind.clone().unwrap_or_else(|| "ST".into()),
+                                    s.files.code.text.trim().into(),
+                                ),
+                                tx,
+                            )
                         })
                         .build(k)
                         .key("new"),

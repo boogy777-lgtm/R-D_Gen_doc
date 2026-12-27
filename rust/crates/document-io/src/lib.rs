@@ -18,8 +18,6 @@ pub enum Error {
     Codec(String),
     #[error("Не удалось создать Word. {0}")]
     Word(String),
-    #[error("Экспорт Word проверяется только для ST")]
-    Unsupported,
     #[error("Заполните обязательные поля. {}", .0.join(", "))]
     Missing(Vec<&'static str>),
 }
@@ -77,7 +75,7 @@ pub fn preview(doc: &Document) -> Result<String> {
     Ok(text)
 }
 
-fn release_missing(doc: &Document, profile: &word::StExporter) -> Vec<&'static str> {
+fn release_missing(doc: &Document, profile: &word::DocxExporter) -> Vec<&'static str> {
     let mut missing = doc.missing();
     if profile.has_approval(doc) {
         for field in document_core::catalog()
@@ -99,7 +97,7 @@ fn release_missing(doc: &Document, profile: &word::StExporter) -> Vec<&'static s
 fn validate(doc: &Document) -> Result<Vec<&'static str>> {
     Ok(release_missing(
         doc,
-        &word::StExporter::new(&template()?).map_err(Error::Word)?,
+        &word::DocxExporter::new(doc.doc_type(), &template()?).map_err(Error::Word)?,
     ))
 }
 
@@ -153,10 +151,7 @@ pub fn prepare<'a>(
         Target::Update => None,
     };
     let exporter = if release {
-        if doc.doc_type() != "ST" {
-            return Err(Error::Unsupported);
-        }
-        let profile = word::StExporter::new(profile).map_err(Error::Word)?;
+        let profile = word::DocxExporter::new(doc.doc_type(), profile).map_err(Error::Word)?;
         missing = release_missing(doc, &profile);
         if !missing.is_empty() {
             return Err(Error::Missing(missing));
@@ -192,10 +187,10 @@ pub fn prepare<'a>(
         storage::checked(&format!("{dir}/manifest.json"))?;
     }
     let mut files = BTreeMap::from([("md".into(), Artifact::new(path, text.as_bytes()))]);
-    let binary = if let Some(exporter) = exporter {
+    let binary = if let Some(exporter) = &exporter {
         let path = format!("{}/{}.docx", dir.ok_or(storage::Error::Path)?, doc.doc_id());
         storage::checked(&path)?;
-        let bytes = editor.export_form(doc, &exporter).map_err(Error::Word)?;
+        let bytes = editor.export_form(doc, exporter).map_err(Error::Word)?;
         if bytes.len() > 64 * 1024 * 1024 {
             return Err(storage::Error::Limit.into());
         }
@@ -205,7 +200,9 @@ pub fn prepare<'a>(
         None
     };
     let manifest = Manifest {
-        template: if profile == TEST_TEMPLATE {
+        template: if exporter.is_some_and(|e| !e.uses_template()) {
+            "minimal"
+        } else if profile == TEST_TEMPLATE {
             "synthetic"
         } else {
             TEMPLATE

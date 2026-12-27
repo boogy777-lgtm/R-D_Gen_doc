@@ -34,20 +34,54 @@ fn discard(s: &State, k: &Kit, layer: &mut Vec<El>) {
         None => return,
         Some(Action::Recover(_)) => "Открыть черновик без сохранения?",
         Some(Action::Open(_)) => "Открыть файл без сохранения?",
-        Some(Action::New(_)) => "Создать документ без сохранения?",
+        Some(Action::New(..)) => "Создать документ без сохранения?",
+        Some(Action::Remove(_)) => "Удалить выбранную запись?",
         Some(Action::Quit) => "Выйти без сохранения?",
     };
-    Dialog::new("discard",title)
-        .description("Вы потеряете несохранённые изменения формы. Чтобы оставить их, нажмите «Отмена» и сохраните документ.")
-        .fit().width(540.).close_label("Закрыть")
+    let deleting = matches!(s.pending, Some(Action::Remove(_)));
+    let description = match s.pending {
+        Some(Action::Remove(document_core::NodeId::Appendix(_))) => {
+            "Приложение и его таблицы будут удалены из формы. Номера остальных приложений и таблиц обновятся."
+        }
+        Some(Action::Remove(_)) => {
+            "Запись будет удалена из формы. Номера остальных записей обновятся."
+        }
+        _ => {
+            "Вы потеряете несохранённые изменения формы. Чтобы оставить их, нажмите «Отмена» и сохраните документ."
+        }
+    };
+    let mut buttons = row().gap(10.).padding(14.).w_full().justify_end().child(
+        Button::new("Отмена")
+            .on_press(cancel)
+            .build(k)
+            .key("cancel"),
+    );
+    if matches!(s.pending, Some(Action::Quit)) {
+        buttons = buttons.child(
+            Button::new("Оставить черновик")
+                .on_press(State::keep_draft)
+                .build(k)
+                .key("keep-draft"),
+        );
+    }
+    let confirm = Button::new(if deleting {
+        "Удалить"
+    } else {
+        "Не сохранять"
+    })
+    .variant(ButtonVariant::Danger)
+    .on_press(State::confirm)
+    .build(k)
+    .key("discard-confirm");
+    Dialog::new("discard", title)
+        .description(description)
+        .fit()
+        .width(540.)
+        .close_label("Закрыть")
         .open(true)
         .on_close_tx(cancel)
-        .child(row().gap(10.).padding(14.).w_full().justify_end()
-            .child(Button::new("Отмена").on_press(cancel).build(k).key("cancel"))
-            .child(Button::new("Оставить черновик").disabled(!matches!(s.pending,Some(Action::Quit))).on_press(State::keep_draft).build(k).key("keep-draft"))
-            .child(Button::new("Не сохранять").variant(ButtonVariant::Danger)
-                .on_press(State::confirm).build(k).key("discard-confirm")))
-        .build(k,layer);
+        .child(buttons.child(confirm))
+        .build(k, layer);
 }
 
 pub(super) fn render(s: &State, cx: &mut Cx<State>) -> El {
@@ -133,7 +167,7 @@ pub(super) fn render(s: &State, cx: &mut Cx<State>) -> El {
     let page = match s.tab {
         0 => form::document(s, k),
         1 => form::settings(s, k, &mut layer),
-        2 => files::render(s, k),
+        2 => files::render(s, k, &mut layer),
         _ => preview(s, k, cx.window_size().1),
     };
     let (message, error) = match &s.message {
@@ -148,7 +182,7 @@ pub(super) fn render(s: &State, cx: &mut Cx<State>) -> El {
         _ => (
             s.workspace
                 .path()
-                .unwrap_or("Новый стандарт. Для другого кода откройте вкладку «Документы»."),
+                .unwrap_or("Для выбора типа и кода откройте вкладку «Документы»."),
             false,
         ),
     };

@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using System.Text.Json;
 using AvaloniaApp.Models;
 using AvaloniaApp.Services;
 using DocumentFormat.OpenXml.Packaging;
@@ -84,6 +86,165 @@ public sealed class RustRoundTripTests
         }
     }
 
+    [RustCliTheory]
+    [InlineData("Code")]
+    [InlineData("Policy")]
+    [InlineData("BP")]
+    [InlineData("ST")]
+    [InlineData("PM")]
+    [InlineData("WM")]
+    [InlineData("Basis")]
+    public async Task ReleaseReadReexportAndInspectAsync(string kind)
+    {
+        const string Primary = "Вводное занятие до начала работ";
+        const string Recurrent = "Повторная проверка ежегодно";
+        const string TableBody = "| Канал | Результат |\n|---|---|\n| AI-07 | Проверено |";
+        var id = $"{kind}-009";
+        var job = new
+        {
+            v = 1,
+            request_id = id,
+            source = new { @new = new { type = kind, doc_id = id } },
+            ops = new object[]
+            {
+                new { op = "set", field = "meta.title", value = Title },
+                new { op = "set", field = "meta.approver", value = "Утверждающий стенда" },
+                new { op = "set", field = "meta.protocol", value = "TEST-009" },
+                new { op = "set", field = "body.purpose", value = Purpose },
+                new { op = "set", field = "body.scope", value = Scope },
+                new { op = "set", field = "body.primary_training", value = Primary },
+                new { op = "set", field = "body.recurrent_training", value = Recurrent },
+                new { op = "set", field = "body.parent_document", value = "BASE-001" },
+                new { op = "add", field = "body.related_documents", value = "REF-002" },
+                new { op = "add", field = "body.terms", value = new { term = "ЛРИ", definition = "Лист регистрации изменений" } },
+                new { op = "add", field = "body.sections", parent_id = "s4", value = new { title = "Сверка", body = ChildBody } },
+                new { op = "revision.append", value = new { date = "27.12.2026", author = "Автор стенда", reviewer = "Проверяющий стенда", description = "Первый выпуск" } },
+                new { op = "add", field = "body.appendices", @ref = "form", value = new { title = "Карта проверки", body = "Контроль ввода" } },
+                new { op = "add", field = "body.appendices.tables", parent_id = "form", value = new { title = "Измерения", body = TableBody } },
+            },
+            output = new { mode = "release", dir = "out/test", formats = new[] { "md", "docx" } },
+        };
+
+        var work = Directory.CreateTempSubdirectory("rdgen-types-");
+        try
+        {
+            await File.WriteAllTextAsync(Path.Combine(work.FullName, "job.json"), JsonSerializer.Serialize(job));
+            await RunCliAsync(work.FullName, "run", "--request", "job.json");
+            var release = Path.Combine(work.FullName, "out", "test", id);
+            var (metadata, text) = MarkdownService.Parse(await File.ReadAllTextAsync(release + ".md"));
+            var body = DocumentBodyParser.Parse(text);
+            using var engine = new DocumentChangeEngine(body, metadata);
+            Assert.Equal(kind, metadata.DocType);
+            Assert.Equal(id, metadata.DocId);
+            Assert.Equal(new FormsCatalog().GetTemplate(kind).StarterSections.Select(s => s.Title), body.Sections.Select(s => s.Title));
+            Assert.Equal(ChildBody, Assert.Single(body.Sections[0].Children).Body);
+            Assert.Equal(Primary, body.PrimaryTraining);
+            Assert.Equal(Recurrent, body.RecurrentTraining);
+            Assert.Equal("BASE-001", body.ParentDocument);
+            Assert.Equal("REF-002", Assert.Single(body.RelatedDocuments).Value);
+            var appendix = Assert.Single(body.Appendices);
+            Assert.Equal("Карта проверки", appendix.Title);
+            Assert.Equal("Контроль ввода", appendix.Body);
+            var table = Assert.Single(appendix.Sections);
+            Assert.Equal(1, table.GlobalTableIndex);
+            Assert.Equal("Измерения", table.Title);
+            Assert.Equal(TableBody, table.Body.ReplaceLineEndings("\n"));
+
+            var output = Path.Combine(work.FullName, "reopened.docx");
+            await new DocumentExportService().ExportDocxAsync(metadata, body, output);
+            var rust = CheckPackage(release + ".docx", id);
+            var original = CheckPackage(output, id);
+            foreach (var paragraphs in new[] { rust, original })
+            {
+                foreach (var expected in new[] { Primary, Recurrent, "BASE-001", "REF-002", "Приложение 1", "Карта проверки", "Контроль ввода", "AI-07", "Проверено" })
+                {
+                    Assert.Single(paragraphs, line => line == expected);
+                }
+            }
+
+            CompareParagraphs(kind, rust, original);
+            var saved = MarkdownService.Compose(metadata, DocumentBodyToMarkdown.Convert(metadata, body));
+            var docs = work.CreateSubdirectory("docs");
+            await File.WriteAllTextAsync(Path.Combine(docs.FullName, "saved.md"), saved);
+            var read = await RunCliAsync(work.FullName, "inspect", "--input", "docs/saved.md", "--select", "body.primary_training,body.related_documents", "--node", "a1.t1");
+            Assert.Equal(kind, read.GetProperty("type").GetString());
+            Assert.Equal(Primary, read.GetProperty("fields").GetProperty("body.primary_training").GetString());
+            Assert.Equal("REF-002", read.GetProperty("fields").GetProperty("body.related_documents")[0].GetString());
+            Assert.Equal("Измерения", read.GetProperty("node").GetProperty("title").GetString());
+            Assert.Equal(TableBody, read.GetProperty("node").GetProperty("body").GetString());
+        }
+        finally
+        {
+            work.Delete(recursive: true);
+        }
+    }
+
+    private static void CompareParagraphs(string kind, string[] rust, string[] original)
+    {
+        // C# dispatches exact block types. It currently skips FencedCodeBlock
+        // and leaves task list markers blank. Keep both in the Rust release.
+        if (kind == "PM")
+        {
+            var graph = Assert.Single(rust, p => p.StartsWith("graph TD", StringComparison.Ordinal));
+            Assert.Contains("Старт", graph);
+            Assert.Contains("Финиш", graph);
+            if (!original.Contains(graph))
+            {
+                rust = rust.Where(p => p != graph).ToArray();
+            }
+        }
+        else if (kind == "WM")
+        {
+            Assert.Equal(2, rust.Count(p => p == "☐ "));
+            Assert.Equal(rust.Length, original.Length);
+            for (var i = 0; i < rust.Length; i++)
+            {
+                if (rust[i] == "☐ " && original[i].Length == 0)
+                {
+                    rust[i] = string.Empty;
+                }
+            }
+        }
+
+        Assert.Equal(original, rust);
+    }
+
+    private static async Task<JsonElement> RunCliAsync(string directory, params string[] arguments)
+    {
+        var bin = Environment.GetEnvironmentVariable("RDGEN_BIN") ?? throw new InvalidOperationException("Set RDGEN_BIN");
+        Assert.True(Path.IsPathFullyQualified(bin));
+        var settings = new ProcessStartInfo(bin)
+        {
+            WorkingDirectory = directory,
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            StandardOutputEncoding = System.Text.Encoding.UTF8,
+        };
+        foreach (var arg in arguments)
+        {
+            settings.ArgumentList.Add(arg);
+        }
+
+        using var child = Process.Start(settings) ?? throw new InvalidOperationException("Failed to start rdgen");
+        var result = await child.StandardOutput.ReadToEndAsync();
+        await child.WaitForExitAsync();
+        Assert.True(child.ExitCode == 0, result);
+        var reply = JsonSerializer.Deserialize<JsonElement>(result);
+        Assert.True(reply.GetProperty("ok").GetBoolean(), result);
+        return reply;
+    }
+
+    private sealed class RustCliTheoryAttribute : TheoryAttribute
+    {
+        public RustCliTheoryAttribute()
+        {
+            if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("RDGEN_BIN")))
+            {
+                Skip = "Set RDGEN_BIN to the absolute path of rdgen.";
+            }
+        }
+    }
+
     private static void CheckSubsection(BodySection parent)
     {
         Assert.Equal("4", parent.HierarchyPath);
@@ -94,22 +255,26 @@ public sealed class RustRoundTripTests
         Assert.Equal(ChildBody, child.Body);
     }
 
-    private static void CheckPackage(string file)
+    private static string[] CheckPackage(string file, string id = "ST-001")
     {
         using var package = WordprocessingDocument.Open(file, false);
         Assert.Empty(new OpenXmlValidator().Validate(package));
         var main = Assert.IsType<MainDocumentPart>(package.MainDocumentPart);
-        var paragraphs = main.Document.Descendants<Paragraph>().Select(p => p.InnerText).ToArray();
+        // Compare all visible w:t runs in order. TOC instruction flags vary in order.
+        var paragraphs = main.Document.Descendants<Paragraph>()
+            .Select(p => string.Concat(p.Descendants<Text>().Select(t => t.Text)))
+            .ToArray();
         foreach (var expected in new[] { Title, Purpose, Scope, "4.1 Сверка", ChildBody, "Первый выпуск", "Проверяющий стенда" })
         {
             Assert.Single(paragraphs, line => line == expected);
         }
 
         var header = Assert.Single(main.HeaderParts).Header;
-        Assert.Contains("ST-001", header.InnerText);
+        Assert.Contains(id, header.InnerText);
         Assert.Contains("27.12.2026", header.InnerText);
         Assert.Equal(new[] { "PAGE", "NUMPAGES" }, header.Descendants<FieldCode>().Select(f => f.Text.Trim()));
         Assert.Contains("НЕКОНТРОЛИРУЕМЫМИ", Assert.Single(main.FooterParts).Footer.InnerText);
+        return paragraphs;
     }
 
     private sealed class RustReleaseFactAttribute : FactAttribute

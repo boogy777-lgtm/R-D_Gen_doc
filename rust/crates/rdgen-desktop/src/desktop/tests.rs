@@ -118,11 +118,7 @@ fn finish(rt: &mut Runtime<State>, compare_saved: bool) -> String {
         settle(rt);
     }
     let status = rt.state.message.as_ref().unwrap();
-    let path = Path::new(
-        status
-            .strip_prefix("Встроенный тестовый шаблон · ")
-            .unwrap(),
-    );
+    let path = Path::new(status.strip_prefix("Встроенный профиль · ").unwrap());
     assert!(fs::read(path).unwrap().starts_with(b"PK"));
     if compare_saved && let Some(reference) = std::env::var_os("RDGEN_RELEASE") {
         use sha2::{Digest, Sha256};
@@ -429,4 +425,81 @@ fn rune_reads_and_exports_csharp_draft() {
     });
     assert_eq!(fs::read("template.db").unwrap(), original);
     assert!(!Path::new("docs/ST-002.md").exists());
+}
+
+#[test]
+fn editor_creates_all_types_and_edits_numbered_appendices() {
+    let mut rt = runtime();
+    for &kind in document_core::TYPES {
+        rt.update(|s, _| {
+            s.workspace
+                .create_typed(kind, &format!("{kind}-009"))
+                .unwrap();
+            s.bind();
+        });
+        settle(&mut rt);
+        assert_eq!(rt.state.workspace.document().doc_type(), kind);
+        assert!(rt.state.workspace.preview().unwrap().contains(kind));
+        assert!(rt.state.tree.get("s4").is_some());
+    }
+    // Move to the appendix group using the keyboard. LOG remains the last item.
+    navigate(&mut rt, Key::End, LOG);
+    navigate(&mut rt, Key::Up, blocks::APPS);
+    click(&mut rt, "add-appendix");
+    fill(&mut rt, "a1.title", "Протокол измерений");
+    fill(&mut rt, "a1.body", "Условия испытаний");
+    click(&mut rt, "add-table");
+    assert_eq!(rt.state.active, "a1.t2");
+    fill(&mut rt, "a1.t2.title", "Каналы");
+    fill(
+        &mut rt,
+        "a1.t2.body",
+        "| Обозначение | Показание |\n|---|---|\n| AI-07 | 16 |",
+    );
+    navigate(&mut rt, Key::Up, "a1.t1");
+    click(&mut rt, "remove-a1.t1");
+    key(&mut rt, Key::Escape);
+    assert_eq!(
+        rt.state.workspace.document().snapshot().appendices[0]
+            .tables
+            .len(),
+        2
+    );
+    click(&mut rt, "remove-a1.t1");
+    click(&mut rt, "discard-confirm");
+    assert_eq!(rt.state.active, "a1");
+    assert_eq!(rt.state.inputs["a1.t1.title"].text, "Каналы");
+    tab(&mut rt, 3);
+    assert!(
+        rt.state.preview.text.contains("### Таблица 1: Каналы"),
+        "{:?}",
+        rt.state.message
+    );
+    assert!(rt.state.preview.text.contains("AI-07"));
+}
+
+#[test]
+fn rune_selects_a_type_and_preserves_a_pending_link() {
+    let mut rt = runtime();
+    // Avoid reading from the actual list of files during the test.
+    rt.update(|s, _| s.tab = 2);
+    settle(&mut rt);
+    click(&mut rt, "kind-trigger");
+    key(&mut rt, Key::End);
+    key(&mut rt, Key::Enter);
+    click(&mut rt, "new-id");
+    key(&mut rt, Key::Text("Basis-009".into()));
+    click(&mut rt, "new");
+    assert_eq!(rt.state.workspace.document().doc_type(), "Basis");
+    navigate(&mut rt, Key::End, LOG);
+    navigate(&mut rt, Key::Up, blocks::APPS);
+    navigate(&mut rt, Key::Up, "body.related_documents");
+    fill(&mut rt, blocks::LINK, "PM-003");
+    assert!(rt.state.ready().is_err());
+    click(&mut rt, "add-link");
+    assert_eq!(
+        rt.state.workspace.document().snapshot().related_documents,
+        ["PM-003"]
+    );
+    assert!(rt.state.ready().is_ok());
 }

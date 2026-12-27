@@ -3,7 +3,7 @@ mod protocol;
 mod run;
 
 use clap::{Parser, Subcommand};
-use document_core::{Document, TYPES, catalog};
+use document_core::{Document, NodeId, TYPES, catalog};
 use document_io::{open, template};
 use protocol::{Failure, Request, Result};
 use serde_json::{Value, json};
@@ -38,6 +38,7 @@ enum Action {
         input: String,
         #[arg(long, value_delimiter = ',', default_value = "meta.title,missing")]
         select: Vec<String>,
+        /// Один узел с текстом. Например s4.1, a1, a1.t1, l1 или t1
         #[arg(long)]
         node: Option<String>,
         #[arg(long, default_value_t = 50)]
@@ -68,6 +69,44 @@ enum Action {
     },
 }
 
+fn read_node(doc: &Document, id: &str) -> Option<Value> {
+    let data = doc.snapshot();
+    if id.starts_with('s') {
+        return Some(json!(doc.sections().iter().find(|s| s.id == id)?));
+    }
+    Some(match id.parse::<NodeId>().ok()? {
+        NodeId::Appendix(a) => {
+            let item = data.appendices.get(a)?;
+            json!({"id":id, "title":item.title, "body":item.body, "tables":item.tables.len()})
+        }
+        NodeId::Table(a, t) => {
+            let row = data.appendices.get(a)?.tables.get(t)?;
+            json!({"id":id,"parent_id":NodeId::Appendix(a).to_string(),"number":doc.table_number(a,t)?,"title":row.title,"body":row.body})
+        }
+        NodeId::Link(i) => json!({"id":id,"value":data.related_documents.get(i)?}),
+        NodeId::Term(i) => {
+            let row = data.terms.get(i)?;
+            json!({"id":id,"term":row.term,"definition":row.definition})
+        }
+    })
+}
+
+// A page of addresses never materializes the full collection in JSON.
+fn page(
+    result: &mut Value,
+    key: &str,
+    nodes: impl Iterator<Item = Value>,
+    limit: usize,
+    cursor: usize,
+) {
+    let mut items: Vec<_> = nodes.skip(cursor).take(limit + 1).collect();
+    if items.len() > limit {
+        items.pop();
+        result["next_cursor"] = json!(cursor + limit);
+    }
+    result[key] = Value::Array(items);
+}
+
 fn inspect(
     input: &str,
     select: Vec<String>,
@@ -83,12 +122,20 @@ fn inspect(
     for key in select {
         match key.as_str() {
             "body.sections" => {
-                let nodes = doc.sections();
-                let page:Vec<_>=nodes.iter().skip(cursor).take(limit).map(|s| json!({"id":s.id,"parent_id":s.parent_id,"number":s.number,"title":s.title})).collect();
-                if cursor.saturating_add(page.len()) < nodes.len() {
-                    result["next_cursor"] = json!(cursor + page.len());
-                }
-                result["sections"] = json!(page);
+                let entries = doc.sections().iter().map(|s| json!({"id":s.id,"parent_id":s.parent_id,"number":s.number,"title":s.title}));
+                page(&mut result, "sections", entries, limit, cursor);
+            }
+            "appendices" => {
+                let entries = doc.snapshot().appendices.iter().enumerate().map(|(i,a)|
+                    json!({"id":NodeId::Appendix(i).to_string(),"title":a.title,"tables":a.tables.len()}));
+                page(&mut result, "appendices", entries, limit, cursor);
+            }
+            "tables" => {
+                let entries = doc.snapshot().appendices.iter().enumerate().flat_map(|(a,app)|
+                    app.tables.iter().enumerate().map(move |(t,row)| (a,t,row))
+                ).enumerate().map(|(number,(a,t,row))|
+                    json!({"id":NodeId::Table(a,t).to_string(),"parent_id":NodeId::Appendix(a).to_string(),"number":number+1,"title":row.title}));
+                page(&mut result, "tables", entries, limit, cursor);
             }
             "missing" => result["missing"] = json!(doc.missing()),
             _ if catalog().iter().any(|f| f.key == key) => {
@@ -102,12 +149,8 @@ fn inspect(
         }
     }
     if let Some(id) = node {
-        let section = doc
-            .sections()
-            .iter()
-            .find(|s| s.id == id)
+        result["node"] = read_node(&doc, &id)
             .ok_or_else(|| Failure::domain(document_core::DomainError::NotFound))?;
-        result["node"] = json!(section);
     }
     Ok(result)
 }
@@ -161,6 +204,12 @@ fn execute(cli: Cli, id: &mut Option<String>) -> Result<Value> {
                     .collect();
                 return Ok(
                     json!({"ok":true,"type":kind,"fields":fields,"sections":sections,
+                    "rows":{
+                        "t1":{"field":"body.terms","value":{"term":"…","definition":"…"}},
+                        "l1":{"field":"body.related_documents","value":"…"},
+                        "a1":{"field":"body.appendices","value":{"title":"…","body":"…"}},
+                        "a1.t1":{"field":"body.appendices.tables","parent_id":"a1","value":{"title":"…","body":"…"}}
+                    },
                     "limits":{"depth":5,"operations":512,"request_bytes":MAX_REQUEST,"response_bytes":MAX_RESPONSE}}),
                 );
             }

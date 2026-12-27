@@ -305,3 +305,94 @@ fn release_from_file_is_bound_to_the_source_and_profile() {
 
 #[path = "cases/obsidian.rs"]
 mod obsidian;
+
+#[test]
+fn seven_types_release_with_training_links_and_renumbered_tables() {
+    for kind in document_core::TYPES {
+        let root = tempdir().unwrap();
+        let dir = root.path();
+        let mut job = release();
+        let id = format!("{kind}-001");
+        job["source"]["new"] = json!({"type":kind,"doc_id":id});
+        job["output"]["dir"] = json!("out/demo");
+        job["ops"].as_array_mut().unwrap().extend([
+            json!({"op":"set","field":"body.primary_training","value":"Вводное"}),
+            json!({"op":"set","field":"body.recurrent_training","value":"Раз в год"}),
+            json!({"op":"set","field":"body.parent_document","value":"Code-7"}),
+            json!({"op":"add","field":"body.related_documents","ref":"guide","value":"WM-10"}),
+            json!({"op":"edit","id":"guide","value":"WM-11"}),
+            json!({"op":"add","field":"body.appendices","ref":"scratch","value":{"title":"Пробная форма"}}),
+            json!({"op":"add","field":"body.appendices","ref":"form","value":{"title":"Форма","body":"Текст над первой таблицей"}}),
+            json!({"op":"add","field":"body.appendices.tables","parent_id":"form","ref":"old","value":{"title":"До обновления"}}),
+            json!({"op":"add","field":"body.appendices.tables","parent_id":"form","ref":"measurement","value":{"title":"Замеры"}}),
+            json!({"op":"remove","id":"scratch"}),
+            json!({"op":"remove","id":"old"}),
+            json!({"op":"edit","id":"measurement","value":{"body":"| Число | Ед. |\n|---|---|\n| 123 | мм |"}}),
+            json!({"op":"add","field":"body.appendices","value":{"title":"Журнал","tables":[{"title":"Подписи","body":"Контрольный текст"}]}}),
+        ]);
+        let answer = run(dir, &job, 0);
+        let path = answer["files"]["md"]["path"].as_str().unwrap();
+        let md = fs::read_to_string(dir.join(path)).unwrap();
+        assert!(md.contains("Вводное") && md.contains("Раз в год"));
+        assert!(md.contains("[[Code-7]]") && md.contains("[[WM-11]]"));
+        assert!(md.contains("### Таблица 1: Замеры"));
+        assert!(md.contains("### Таблица 2: Подписи"));
+        assert!(!md.contains("Пробная форма") && !md.contains("До обновления"));
+        assert!(
+            fs::read(dir.join(format!("out/demo/{id}.docx")))
+                .unwrap()
+                .starts_with(b"PK")
+        );
+        let outline = call(
+            dir,
+            &[
+                "inspect",
+                "--input",
+                path,
+                "--select",
+                "appendices,tables",
+                "--limit",
+                "1",
+            ],
+            &Value::Null,
+            0,
+        );
+        assert_eq!(outline["type"], *kind);
+        assert_eq!(outline["next_cursor"], 1);
+        assert_eq!(outline["appendices"][0]["id"], "a1");
+        assert_eq!(outline["tables"][0]["id"], "a1.t1");
+        assert!(!outline.to_string().contains("123 | мм"));
+        let page = call(
+            dir,
+            &[
+                "inspect", "--input", path, "--select", "tables", "--cursor", "1", "--node",
+                "a2.t1",
+            ],
+            &Value::Null,
+            0,
+        );
+        assert_eq!(page["tables"][0]["number"], 2);
+        assert_eq!(page["node"]["body"], "Контрольный текст");
+        assert_eq!(page["node"]["parent_id"], "a2");
+        assert!(page.get("next_cursor").is_none());
+    }
+}
+
+#[test]
+fn deleting_an_appendix_invalidates_child_aliases_and_rolls_back_bad_batches() {
+    let root = tempdir().unwrap();
+    let mut job = draft();
+    job["ops"] = json!([
+        {"op":"add","field":"body.appendices","ref":"sheet","value":{"title":"Форма"}},
+        {"op":"add","field":"body.appendices.tables","ref":"table","parent_id":"sheet","value":{"title":"A"}},
+        {"op":"remove","id":"sheet"},
+        {"op":"add","field":"body.appendices","value":{"title":"Иная форма","tables":[{"title":"B"}]}},
+        {"op":"edit","id":"table","value":{"title":"Подмена"}}
+    ]);
+    let rejected = run(root.path(), &job, 3);
+    assert_eq!(rejected["errors"][0]["op_index"], 4);
+    assert_eq!(rejected["errors"][0]["code"], "NODE_NOT_FOUND");
+    job["ops"][0]["ref"] = json!("a1");
+    assert_eq!(run(root.path(), &job, 3)["errors"][0]["field"], "ref");
+    assert!(!root.path().join("out").exists());
+}

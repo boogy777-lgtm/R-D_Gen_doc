@@ -30,7 +30,7 @@ pub(super) fn input(s: &State, k: &Kit, key: &str, label: &str, rows: usize) -> 
     )
 }
 
-fn pair(left: El, right: El) -> El {
+pub(super) fn pair(left: El, right: El) -> El {
     row()
         .w_full()
         .gap(12.)
@@ -86,15 +86,7 @@ fn collection(s: &State, k: &Kit, log: bool) -> El {
             );
         }
     } else {
-        for term in doc.terms() {
-            fields = fields.child(
-                text(format!("{} — {}", term.term, term.definition))
-                    .font(k.ty.text_small)
-                    .color(k.c.text_muted)
-                    .wrap()
-                    .w_full(),
-            );
-        }
+        fields = fields.child(super::blocks::terms(s, k));
     }
     fields
 }
@@ -137,6 +129,7 @@ pub(super) fn document(s: &State, k: &Kit) -> El {
             s.tree.get(&s.active).expect("active item"),
             8,
         ),
+        id if super::blocks::handles(id) => super::blocks::view(s, k),
         id => col()
             .gap(12.)
             .w_full()
