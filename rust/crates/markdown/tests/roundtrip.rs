@@ -131,3 +131,59 @@ fn body_only_change_keeps_unknown_yaml_lexemes_and_comments() {
     .unwrap();
     assert!(encode(&doc).unwrap().starts_with(head));
 }
+
+#[test]
+fn metadata_and_log_edits_preserve_unedited_tokens_and_comments() {
+    let extra = "# данные Obsidian\r\ncustom: 001 # код\r\nx: 3.10\r\ntags: [первый, второй]\r\n";
+    let header = format!(
+        "\u{feff}---\r\ndoc_id: ST-001\r\n{extra}title: 'Было' # заголовок\r\nrevision: 0 # номер\r\n"
+    );
+    let mut doc = decode(&format!("{header}---\r\n## 1 Цель\r\n\r\nТекст")).unwrap();
+    doc.apply(command(
+        json!({"op":"set","field":"meta.title","value":"Тест: # пример"}),
+    ))
+    .unwrap();
+    doc.apply(command(json!({"op":"revision.append","value":{"date":"27.12.2026","author":"Автор","reviewer":"Проверил","description":"Текст"}}))).unwrap();
+    let result = encode(&doc).unwrap();
+    assert!(
+        result.starts_with(
+            &header
+                .replace("'Было'", "\"Тест: # пример\"")
+                .replace("0 # номер", "\"1\" # номер")
+        )
+    );
+    assert!(!result.replace("\r\n", "").contains('\n'));
+    assert_eq!(decode(&result).unwrap(), doc);
+}
+
+#[test]
+fn ambiguous_yaml_alias_is_not_rewritten() {
+    let mut doc =
+        decode("---\ndoc_id: ST-001\ncustom: &label Test\ntitle: *label\n---\n## 1 Цель\n")
+            .unwrap();
+    doc.apply(command(
+        json!({"op":"set","field":"meta.title","value":"Изменение"}),
+    ))
+    .unwrap();
+    assert!(matches!(encode(&doc), Err(markdown::MarkdownError::Lossy)));
+}
+
+#[test]
+fn repeated_obsidian_list_edits_preserve_unrelated_custom_fields() {
+    for old in ["tags: [а, б]", "tags:\n- а\n- б"] {
+        let mut doc = decode(&format!(
+            "---\ndoc_id: ST-001\n{old}\ncustom: 001 # код\n---\n## 1 Цель\n"
+        ))
+        .unwrap();
+        for next in [json!(["тест"]), json!([])] {
+            doc.apply(command(
+                json!({"op":"extra.set","field":"extra.tags","value":next}),
+            ))
+            .unwrap();
+            let text = encode(&doc).unwrap();
+            assert!(text.contains("custom: 001 # код"));
+            doc = decode(&text).unwrap();
+            assert_eq!(doc.field("extra.tags"), Some(next));
+        }
+    }
+}

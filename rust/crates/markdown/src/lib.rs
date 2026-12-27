@@ -45,19 +45,7 @@ pub fn encode(document: &Document) -> Result<String, MarkdownError> {
         return Ok(raw.to_owned());
     }
     let data = document.snapshot();
-    let mut out = if let Some(raw) = document.unchanged_metadata_source() {
-        let mut prefix_len = 0;
-        for (i, line) in raw.split_inclusive('\n').enumerate() {
-            prefix_len += line.len();
-            if i > 0 && line.trim_end_matches(['\r', '\n']) == "---" {
-                break;
-            }
-        }
-        format!("{}\n", &raw[..prefix_len])
-    } else {
-        let yaml = serde_saphyr::to_string(&data.metadata).map_err(|_| MarkdownError::Yaml)?;
-        format!("---\n{}\n---\n\n", yaml.trim_end_matches('\n'))
-    };
+    let mut out = String::new();
     block(&mut out, PURPOSE, &data.purpose);
     block(&mut out, SCOPE, &data.scope);
     block(&mut out, TERMS, "");
@@ -131,8 +119,109 @@ pub fn encode(document: &Document) -> Result<String, MarkdownError> {
         }
     }
     out.truncate(out.trim_end_matches('\n').len());
-    if decode(&out)? != *document {
+    let output = if let Some((raw, changed)) = document.imported_source() {
+        let (first, rest) = raw.split_once('\n').ok_or(MarkdownError::Yaml)?;
+        let eol = if first.ends_with('\r') { "\r\n" } else { "\n" };
+        let (yaml, _) = rest
+            .split_once(&format!("{eol}---{eol}"))
+            .ok_or(MarkdownError::Yaml)?;
+        let header = if changed {
+            patch_metadata(yaml, data, eol)?
+        } else {
+            yaml.to_owned()
+        };
+        if eol != "\n" {
+            out = out.replace('\n', eol);
+        }
+        format!("{first}\n{header}{eol}---{eol}{eol}{out}")
+    } else {
+        let yaml = serde_saphyr::to_string(&data.metadata).map_err(|_| MarkdownError::Yaml)?;
+        format!("---\n{}\n---\n\n{out}", yaml.trim_end_matches('\n'))
+    };
+    if decode(&output)? != *document {
         return Err(MarkdownError::Lossy);
     }
-    Ok(out)
+    Ok(output)
+}
+
+// Replace only unambiguous tokens located by the YAML parser. JSON
+// literals are valid YAML flow values, even when the new text contains '#' or LF.
+fn patch_metadata(
+    yaml: &str,
+    data: &document_core::Snapshot,
+    eol: &str,
+) -> Result<String, MarkdownError> {
+    use serde_json::Value;
+    use serde_saphyr::Spanned;
+    use std::collections::BTreeMap;
+
+    let mut baseline = document_core::Snapshot::with_defaults();
+    parse::read_yaml(yaml, &mut baseline)?;
+    let positions: BTreeMap<String, Spanned<Value>> =
+        serde_saphyr::from_str(yaml).map_err(|_| MarkdownError::Yaml)?;
+    let mut header = yaml.to_owned();
+    let mut replacements = Vec::new();
+    for (key, value) in &data.metadata {
+        if baseline.metadata.get(key) == Some(value) {
+            continue;
+        }
+        let Some(token) = positions.get(key) else {
+            write!(header, "{eol}{key}: {value}").unwrap();
+            continue;
+        };
+        let span = token.referenced.span();
+        let start = span.byte_offset().ok_or(MarkdownError::Lossy)? as usize;
+        let len = span.byte_len().ok_or(MarkdownError::Lossy)? as usize;
+        let mut range = start..start.checked_add(len).ok_or(MarkdownError::Lossy)?;
+        let raw = yaml.get(range.clone()).ok_or(MarkdownError::Lossy)?;
+        if token.referenced != token.defined
+            || token.value.is_object()
+            || raw.contains(['\n', '\r'])
+        {
+            return Err(MarkdownError::Lossy);
+        }
+        let mut replacement = value.to_string();
+        // Spanned points at the opening bracket or first sequence element,
+        // not at the full list. Only replace exact, verified representations.
+        if token.value.is_array() && raw == "[" {
+            let line = yaml[start..]
+                .lines()
+                .next()
+                .ok_or(MarkdownError::Lossy)?
+                .trim_end();
+            if line.contains('#')
+                || serde_saphyr::from_str::<Value>(line).ok().as_ref() != Some(&token.value)
+            {
+                return Err(MarkdownError::Lossy);
+            }
+            range.end = start + line.len();
+        } else if token.value.is_array() && raw.is_empty() {
+            let line = yaml[..start].rfind('\n').map_or(0, |p| p + 1);
+            let block = serde_saphyr::to_string(&token.value)
+                .map_err(|_| MarkdownError::Yaml)?
+                .replace('\n', eol);
+            let original = block.trim_end_matches(['\r', '\n']);
+            let suffix = yaml[line..]
+                .strip_prefix(original)
+                .ok_or(MarkdownError::Lossy)?;
+            if !(suffix.is_empty() || suffix.starts_with(eol)) {
+                return Err(MarkdownError::Lossy);
+            }
+            range = line..line + original.len();
+            replacement.insert_str(0, "  ");
+        } else if token.value.is_array() || raw.is_empty() {
+            return Err(MarkdownError::Lossy);
+        }
+        replacements.push((range, replacement));
+    }
+    replacements.sort_by_key(|(r, _)| r.start);
+    let mut bound = yaml.len();
+    for (range, replacement) in replacements.into_iter().rev() {
+        if range.end > bound {
+            return Err(MarkdownError::Lossy);
+        }
+        bound = range.start;
+        header.replace_range(range, &replacement);
+    }
+    Ok(header)
 }

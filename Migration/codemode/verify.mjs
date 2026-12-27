@@ -9,6 +9,7 @@ import { createHash } from "node:crypto"
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
+import { fileURLToPath } from "node:url"
 
 const binary = resolve(process.argv[2])
 const fixture = file => readFileSync(new URL("../fixtures/" + file, import.meta.url), "utf8")
@@ -84,20 +85,77 @@ try {
     return {doc_id:result.doc_id, revision:result.revision, files:result.files}
   `,["write","run"])
   const prepared = readFileSync(join(work,created.files.md.path),"utf8")
+    .replace("Проверка комплекта документации","Исходное название")
+    .replace("Комплекты проектной документации.","Исходная область.")
     .replace("- **ЛРИ** — Лист регистрации изменений\n","")
     .replace("## 4.1 Сверка\n\nСверить состав комплекта с ведомостью.\n\n","")
     .replace("Проверить комплектность перед передачей документации.","Исходная цель.")
   assert(!prepared.includes("4.1 Сверка") && !prepared.includes("**ЛРИ**"))
+  for (const text of ["Исходное название","Исходная область.","Исходная цель.","4 Нормативные ссылки"]) {
+    assert(prepared.includes(text))
+  }
   const input = join(work,"docs/ST-001.md")
   writeFileSync(input,prepared)
   const edited = await run("edit",readFileSync(new URL("./edit.js.txt",import.meta.url),"utf8"),
     ["inspect","write","run"])
   assert.equal(readFileSync(input,"utf8"),prepared)
-  const md = readFileSync(join(work,edited.files.md.path),"utf8")
-  for (const text of ["4 Порядок проверки","4.1 Сверка","**ЛРИ**","Проверить комплектность перед передачей документации."]) {
-    assert.equal(md.split(text).length,2)
-  }
+  const check = spawnSync(process.platform === "win32" ? "python" : "python3",
+    [fileURLToPath(new URL("./check_edit.py",import.meta.url)),edited.files.md.path,edited.files.docx.path],
+    {cwd:work,encoding:"utf8",timeout:30000})
+  assert.ifError(check.error)
+  assert.equal(check.status,0,check.stderr)
   assert.equal(JSON.parse(execute(commands[2]).output).state,"completed")
+
+  // Repeat the same six operations as individual Code Mode turns. Pass only
+  // the etag between turns. The first five updates use a disposable source.
+  const batch = JSON.parse(readFileSync(join(work,".rdgen/job.json"),"utf8"))
+  assert.equal(batch.ops.length,6)
+  calls = []
+  responseBytes = 0
+  let returnedBytes = 0, returnedTokensO200k = 0, etag, elapsed = 0
+  for (const [i,op] of batch.ops.entries()) {
+    const last = i === batch.ops.length - 1
+    const step = {
+      v:1, request_id:"seq-" + i, source:{file:batch.source.file, if_match:etag}, ops:[op],
+      output:last ? {...batch.output,dir:"out/ST-001-r3"} : {mode:"update",formats:["md"]},
+    }
+    const program = `
+      const job = ${JSON.stringify(step)}
+      if (!job.source.if_match) {
+        const info = JSON.parse((await tools.shell({command:${JSON.stringify(commands[0])}})).output)
+        if (!info.ok) return info
+        job.source.if_match = info.etag
+      }
+      await tools.write({path:".rdgen/job.json",content:JSON.stringify(job)})
+      const output = await tools.shell({command:${JSON.stringify(commands[1])}})
+      const result = JSON.parse(output.output)
+      if (output.exitCode !== 0 || !result.ok) return result
+      if (job.output.mode === "update") return {etag:result.etag}
+      return {doc_id:result.doc_id, revision:result.revision, files:result.files}
+    `
+    const started = performance.now()
+    const result = await Effect.runPromise(runtime.execute(program))
+    elapsed += performance.now() - started
+    assert(result.ok && !result.truncated, JSON.stringify(result.error))
+    const compact = JSON.stringify(result.value)
+    returnedBytes += Buffer.byteLength(compact)
+    returnedTokensO200k += tokenizer.encode(compact).length
+    if (!last) {
+      etag = result.value.etag
+      assert(etag,compact)
+      continue
+    }
+    assert.equal(result.value.doc_id,edited.doc_id,compact)
+    assert.equal(result.value.revision,edited.revision)
+    for (const ext of ["md","docx"]) {
+      const file = result.value.files[ext]
+      assert.equal(hash(readFileSync(join(work,file.path))),file.sha256)
+      assert.equal(file.sha256,edited.files[ext].sha256)
+    }
+  }
+  assert.deepEqual(calls,["inspect",...batch.ops.flatMap(() => ["write","run"])])
+  console.log(JSON.stringify({scenario:"sequential",execute:batch.ops.length,calls,
+    ms:Math.round(elapsed*10)/10,responseBytes,returnedBytes,returnedTokensO200k,retries:0}))
 } finally {
   rmSync(work,{force:true,recursive:true})
 }

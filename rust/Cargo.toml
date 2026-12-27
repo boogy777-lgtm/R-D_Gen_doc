@@ -5,6 +5,7 @@ members = [
     "crates/editor",
     "crates/markdown",
     "crates/storage",
+    "crates/draft-db",
     "crates/rdgen",
     "crates/word",
     "crates/apple-kit",

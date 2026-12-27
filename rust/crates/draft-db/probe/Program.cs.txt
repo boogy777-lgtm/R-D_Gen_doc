@@ -1,0 +1,32 @@
+using AvaloniaApp.Services;
+
+var expected = "Data Source=" + Path.Combine(AppContext.BaseDirectory, "template.db");
+if (AppSettings.DraftsDb != expected)
+{
+    throw new InvalidOperationException("The probe requires an isolated copy.");
+}
+
+var (metadata, text) = MarkdownService.Parse(await File.ReadAllTextAsync(args[1]));
+var body = DocumentBodyParser.Parse(text);
+if (args[0] == "seed")
+{
+    await DocumentRepository.SaveAsync(metadata, body);
+}
+
+var (reopened, content) = await DocumentRepository.LoadByDocIdAsync(metadata.DocId)
+    ?? throw new InvalidOperationException("Missing ST draft.");
+
+if (reopened.DocId != "ST-001" || reopened.Title != metadata.Title
+    || reopened.Revision != metadata.Revision || reopened.EffectiveDate != metadata.EffectiveDate
+    || content.Purpose != body.Purpose || content.Scope != body.Scope
+    || content.Terms.Single().Term != "ЛРИ"
+    || content.Sections.Count != 5
+    || !content.Sections.Select(s => (s.Title, s.Body)).SequenceEqual(body.Sections.Select(s => (s.Title, s.Body)))
+    || content.RelatedDocuments.Single().Value != body.RelatedDocuments.Single().Value
+    || content.ChangeLog.Single().Revision != "1"
+    || content.ChangeLog.Single().Description != body.ChangeLog.Single().Description)
+{
+    throw new InvalidOperationException("The reopened C# draft differs from the fixture.");
+}
+
+Console.WriteLine("C# DocumentRepository verified ST-001");
