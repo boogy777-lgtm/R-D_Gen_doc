@@ -123,3 +123,31 @@ jobs:
           path: ${{ runner.temp }}/rdgen/out/ST-001-r1/
           if-no-files-found: error
           retention-days: 7
+  linux-io:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            rust/target
+          key: pilot-io-${{ runner.os }}-${{ hashFiles('rust/Cargo.lock') }}-${{ github.sha }}
+          restore-keys: |
+            pilot-io-${{ runner.os }}-${{ hashFiles('rust/Cargo.lock') }}-
+      - run: cargo build --locked --manifest-path rust/Cargo.toml -p rdgen
+        env:
+          CARGO_PROFILE_DEV_DEBUG: "0"
+      - name: Abort and replay release and update with OS write limits
+        shell: bash
+        run: |
+          set -o pipefail
+          python3 rust/crates/storage/probe/publication.py rust/target/debug/rdgen | tee publication.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-io
+          path: publication.json
+          if-no-files-found: error

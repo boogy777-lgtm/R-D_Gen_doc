@@ -23,17 +23,22 @@ pub struct Entry {
     checksum: [u8; 32],
 }
 
-fn open(path: &Path) -> Result<Connection, Error> {
-    let mut db = Connection::open_with_flags(
-        path,
-        OpenFlags::SQLITE_OPEN_READ_WRITE
-            | OpenFlags::SQLITE_OPEN_CREATE
-            | OpenFlags::SQLITE_OPEN_NOFOLLOW,
-    )?;
+fn open(path: &Path, create: bool) -> Result<Connection, Error> {
+    // Listing, loading and replacing an existing generation must never
+    // recreate a deleted store or initialize an unrelated empty file.
+    let mut flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NOFOLLOW;
+    if create {
+        flags |= OpenFlags::SQLITE_OPEN_CREATE;
+    }
+    let mut db = Connection::open_with_flags(path, flags)?;
     db.busy_timeout(Duration::from_millis(500))?;
     db.set_db_config(DbConfig::SQLITE_DBCONFIG_TRUSTED_SCHEMA, false)?;
     db.pragma_update(None, "synchronous", "FULL")?;
-    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let tx = db.transaction_with_behavior(if create {
+        TransactionBehavior::Immediate
+    } else {
+        TransactionBehavior::Deferred
+    })?;
     let id: i32 = tx.pragma_query_value(None, "application_id", |r| r.get(0))?;
     let version: i32 = tx.pragma_query_value(None, "user_version", |r| r.get(0))?;
     let objects: i64 = tx.query_row(
@@ -41,7 +46,7 @@ fn open(path: &Path) -> Result<Connection, Error> {
         [],
         |r| r.get(0),
     )?;
-    if (id, version, objects) == (0, 0, 0) {
+    if create && (id, version, objects) == (0, 0, 0) {
         tx.pragma_update(None, "application_id", APP_ID)?;
         tx.pragma_update(None, "user_version", 1)?;
         tx.execute_batch(SCHEMA)?;
@@ -62,7 +67,10 @@ pub fn list(path: &Path) -> Result<Vec<Entry>, Error> {
     if !path.try_exists()? {
         return Ok(Vec::new());
     }
-    let db = open(path)?;
+    let db = open(path, false)?;
+    if db.query_row("PRAGMA quick_check", [], |row| row.get::<_, String>(0))? != "ok" {
+        return Err(Error::Integrity);
+    }
     let mut query =
         db.prepare("SELECT seq, code, created_at, checksum FROM recovery ORDER BY seq DESC")?;
     Ok(query
@@ -78,10 +86,24 @@ pub fn list(path: &Path) -> Result<Vec<Entry>, Error> {
 }
 
 fn read(db: &Connection, entry: &Entry) -> Result<Vec<u8>, Error> {
-    let payload: Vec<u8> = db.query_row(
-        "SELECT payload FROM recovery WHERE seq=?1 AND code=?2 AND checksum=?3 AND length(payload)<=?4",
-        params![entry.seq, entry.code, entry.checksum, MAX_SIZE as i64], |r| r.get(0),
-    ).optional()?.ok_or(Error::Conflict)?;
+    // A generation is immutable. A changed checksum for an existing seq
+    // is corruption, not a second editor retiring the old row.
+    let payload: Option<Vec<u8>> = db
+        .query_row(
+            "SELECT CASE WHEN code=?2 AND checksum=?3 AND length(payload)<=?4 AND created_at=?5
+         THEN payload END FROM recovery WHERE seq=?1",
+            params![
+                entry.seq,
+                entry.code,
+                entry.checksum,
+                MAX_SIZE as i64,
+                entry.created_at
+            ],
+            |r| r.get(0),
+        )
+        .optional()?
+        .ok_or(Error::Conflict)?;
+    let payload = payload.ok_or(Error::Integrity)?;
     if Sha256::digest(&payload)[..] != entry.checksum {
         return Err(Error::Integrity);
     }
@@ -89,7 +111,7 @@ fn read(db: &Connection, entry: &Entry) -> Result<Vec<u8>, Error> {
 }
 
 pub fn load(path: &Path, entry: &Entry) -> Result<Vec<u8>, Error> {
-    read(&open(path)?, entry)
+    read(&open(path, false)?, entry)
 }
 
 fn replace(
@@ -130,7 +152,7 @@ fn commit(
     prior: Option<&Entry>,
     value: Option<(&str, &[u8])>,
 ) -> Result<Option<Entry>, Error> {
-    let mut db = open(path)?;
+    let mut db = open(path, prior.is_none() && value.is_some())?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let result = replace(&tx, prior, value)?;
     tx.commit()?;
@@ -178,7 +200,7 @@ mod tests {
         let concurrent = save(&path, None, "ST-1", b"other").unwrap();
         assert_eq!(list(&path).unwrap(), [concurrent.clone(), v2.clone()]);
         clear(&path, &concurrent).unwrap();
-        open(&path)
+        open(&path, false)
             .unwrap()
             .execute("UPDATE recovery SET payload=x'99'", [])
             .unwrap();
@@ -195,7 +217,7 @@ mod tests {
         if let Ok(phase) = std::env::var(MARKER) {
             let path = Path::new("recovery.db");
             let prior = list(path).unwrap().pop().unwrap();
-            let mut db = open(path).unwrap();
+            let mut db = open(path, false).unwrap();
             let tx = db
                 .transaction_with_behavior(TransactionBehavior::Immediate)
                 .unwrap();
@@ -240,7 +262,7 @@ mod tests {
             } else {
                 assert_eq!(bytes, vec![3; 4 * 1024 * 1024]);
             }
-            let check: String = open(&path)
+            let check: String = open(&path, false)
                 .unwrap()
                 .query_row("PRAGMA integrity_check", [], |r| r.get(0))
                 .unwrap();

@@ -291,3 +291,57 @@ fn fresh_optional_fields_stay_empty_without_losing_imported_prompts() {
         assert!(data.appendices.is_empty());
     }
 }
+
+#[test]
+fn opaque_blocks_and_yaml_survive_combined_edit_but_zero_filled_pages_are_rejected() {
+    let custom = "# Obsidian\nplugin: {order: [b, a], flag: true}\nserial: 0031 # номер";
+    let block = "<!-- служебное -->\n\n:::custom\n[[Насос]]\n:::\n\n```vendor\n## 4.1 raw\n```";
+    let raw = format!("---\ndoc_id: ST-015\n{custom}\n---\n\n## 4 Данные\n\n{block}\n");
+    let mut doc = decode(&raw).unwrap();
+    doc.apply(command(
+        json!({"op":"set", "field":"meta.title", "value":"Правка"}),
+    ))
+    .unwrap();
+    doc.apply(command(json!({"op":"add", "field":"body.sections", "parent_id":"s4", "value":{"title":"Сверка","body":"Новый узел"}}))).unwrap();
+    let saved = encode(&doc).unwrap();
+    assert!(saved.contains(custom));
+    assert!(saved.contains(block));
+    assert_eq!(decode(&saved).unwrap(), doc);
+    assert!(decode(&raw.replace("Насос", "Нас\0ос")).is_err());
+    assert!(decode(&raw.replace("## 4 Данные", "## 7.1 Пропуск")).is_err());
+}
+
+#[test]
+fn avalonia_iso_and_localized_log_dates_compare_without_touching_user_spelling() {
+    let append = |date| {
+        command(json!({"op":"revision.append","value":{
+            "date":date,"author":"Новый автор","reviewer":"Эксперт","description":"Согласовано"
+        }}))
+    };
+    for (header, row) in [
+        ("2024-02-29", "29.02.2024"),
+        ("2024-02-29", "2024-02-29"),
+        ("29.02.2024", "2024-02-29"),
+    ] {
+        let raw = CSHARP
+            .replacen("27.12.2026", header, 1)
+            .replace("| 27.12.2026 |", &format!("| {row} |"));
+        let mut doc = decode(&raw).unwrap();
+        assert_eq!(doc.meta("effective_date"), header);
+        assert_eq!(doc.change_log()[0].date, row);
+        assert!(!doc.missing().contains(&"body.change_log"));
+        assert_eq!(encode(&doc).unwrap(), raw);
+        assert!(doc.apply(append("2025-02-29")).is_err());
+        assert_eq!(encode(&doc).unwrap(), raw);
+        doc.apply(append("2026-03-01")).unwrap();
+        let reread = decode(&encode(&doc).unwrap()).unwrap();
+        assert_eq!(reread.change_log()[0].date, row);
+        assert_eq!(reread.change_log()[1].date, "2026-03-01");
+        assert_eq!(reread.meta("effective_date"), "2026-03-01");
+    }
+    let raw = CSHARP.replacen("27.12.2026", "2026-12-28", 1);
+    let mut doc = decode(&raw).unwrap();
+    assert!(doc.missing().contains(&"body.change_log"));
+    assert!(doc.apply(append("2026-12-29")).is_err());
+    assert_eq!(encode(&doc).unwrap(), raw);
+}

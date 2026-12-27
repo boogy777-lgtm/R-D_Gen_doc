@@ -31,9 +31,20 @@ fn number(revision: &str) -> Option<u32> {
         .then_some(n)
 }
 
+// Avalonia creates ISO metadata and a localized starter log. Compare
+// calendar days without rewriting either spelling on import or resave.
+fn parse_date(value: &str) -> Option<Date> {
+    let pattern = if value.as_bytes().get(4) == Some(&b'-') {
+        format_description!("[year]-[month]-[day]")
+    } else {
+        format_description!("[day].[month].[year]")
+    };
+    Date::parse(value, pattern).ok()
+}
+
 impl Revision {
     fn complete(&self) -> bool {
-        Date::parse(&self.date, format_description!("[day].[month].[year]")).is_ok()
+        parse_date(&self.date).is_some()
             && number(&self.revision).is_some()
             && [&self.author, &self.reviewer, &self.description]
                 .iter()
@@ -45,11 +56,13 @@ impl Revision {
 
 impl Document {
     fn synced(&self, row: &Revision) -> bool {
+        let effective = self.meta("effective_date");
         self.revision()
             .strip_suffix(".0")
             .unwrap_or(self.revision())
             == row.revision
-            && self.meta("effective_date") == row.date
+            && (effective == row.date
+                || parse_date(effective).is_some_and(|day| parse_date(&row.date) == Some(day)))
     }
 
     pub(crate) fn complete_log(&self) -> bool {

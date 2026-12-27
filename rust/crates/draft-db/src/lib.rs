@@ -58,7 +58,10 @@ pub type Report = BTreeMap<&'static str, Fingerprint>;
 
 fn source(path: &Path) -> Result<Connection, Error> {
     // Deliberately omit CREATE and URI. The caller must pass a local copy.
-    let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let db = Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+    )?;
     db.busy_timeout(Duration::from_millis(300))?;
     db.set_db_config(DbConfig::SQLITE_DBCONFIG_TRUSTED_SCHEMA, false)?;
     db.pragma_update(None, "query_only", true)?;

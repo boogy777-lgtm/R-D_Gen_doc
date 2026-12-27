@@ -145,10 +145,11 @@ public sealed class CorpusRoundTripTests
 
     private static async Task<object> CreateOriginalAsync(string root, string kind, string id)
     {
+        // The Avalonia header and the starter log use different date formats.
         var meta = new DocumentMetadata
         {
             DocType = kind, DocId = id, Title = "До переноса", Author = "Автор 1", Approver = "Руководитель",
-            Protocol = "Р-01", EffectiveDate = "21.12.2026", Revision = "1",
+            Protocol = "Р-01", EffectiveDate = "2026-12-21", Revision = "1",
         };
         var body = new DocumentBody
         {
@@ -156,7 +157,7 @@ public sealed class CorpusRoundTripTests
             Purpose = "Контроль ввода", Scope = "Стенд", PrimaryTraining = "Вводное", RecurrentTraining = "Ежегодно",
             RelatedDocuments = [new() { Value = "REF-002" }], ParentDocument = "BASE-001",
             Terms = [new() { Term = "КИП", Definition = "Контрольно-измерительные приборы" }],
-            ChangeLog = [new() { Date = meta.EffectiveDate, Revision = "1", Author = meta.Author, Reviewer = "Проверяющий", Description = "Выпуск 1" }],
+            ChangeLog = [new() { Date = "21.12.2026", Revision = "1", Author = meta.Author, Reviewer = "Проверяющий", Description = "Выпуск 1" }],
         };
         using var engine = new DocumentChangeEngine(body, meta);
         engine.AddAppendix();
@@ -169,8 +170,11 @@ public sealed class CorpusRoundTripTests
         body.Sections[0].Children[0].Body = "Текст исходника";
         const string Input = "docs/original.md";
         await new MarkdownFileService().SaveAsync(Path.Combine(root, Input), meta, body);
-        var read = await RunCliAsync(root, "inspect", "--input", Input, "--select", "meta.title", "--node", "a1.t1");
+        var read = await RunCliAsync(root, "inspect", "--input", Input, "--select", "meta.title,meta.effective_date,last_revision,missing", "--node", "a1.t1");
         Assert.Equal("До переноса", read.GetProperty("fields").GetProperty("meta.title").GetString());
+        Assert.Equal("2026-12-21", read.GetProperty("fields").GetProperty("meta.effective_date").GetString());
+        Assert.Equal("21.12.2026", read.GetProperty("last_revision").GetProperty("date").GetString());
+        Assert.DoesNotContain("body.change_log", read.GetProperty("missing").EnumerateArray().Select(field => field.GetString()));
         Assert.Equal("До измерения", read.GetProperty("node").GetProperty("body").GetString());
         return new { file = Input, if_match = read.GetProperty("etag").GetString() };
     }
@@ -284,6 +288,7 @@ public sealed class CorpusRoundTripTests
                 break;
             case "resaved":
                 Assert.Equal("Проверка после переноса", meta.Title);
+                Assert.Equal("21.12.2026", body.ChangeLog[0].Date);
                 Assert.Equal("Пуск", body.Sections[0].Children[0].Children[0].Body);
                 Assert.Equal("Текст исходника", body.Sections[0].Children[1].Body);
                 var appendix = Assert.Single(body.Appendices);

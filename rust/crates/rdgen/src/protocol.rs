@@ -137,6 +137,11 @@ impl From<storage::Error> for Failure {
                 "INVALID_INPUT",
                 "Используйте относительные пути с / без ссылок. Вход — docs/ или out/, результат — out/",
             ),
+            Busy => (
+                5,
+                "STORAGE_ERROR",
+                "Дождитесь снятия блокировки, запросите status и повторите исходное задание",
+            ),
             Conflict => (
                 4,
                 "CONFLICT",
