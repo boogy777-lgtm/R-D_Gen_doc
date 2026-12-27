@@ -1,11 +1,13 @@
 //! Shared document state. Clients edit exclusively through Document::apply.
 mod catalog;
 mod commands;
+mod nodes;
 mod revisions;
 mod starter;
 
 pub use catalog::{FieldKind, FieldSpec, catalog};
 pub use commands::{ChangeSet, Command, DomainError};
+pub use nodes::NodeId;
 pub use revisions::{Revision, RevisionInput};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -262,14 +264,20 @@ impl Document {
             "body.sections" => json!(self.data.sections),
             "body.change_log" => json!(self.data.change_log),
             "body.appendices" => json!(self.data.appendices),
+            "body.appendices.tables" => json!(
+                self.data
+                    .appendices
+                    .iter()
+                    .map(|a| &a.tables)
+                    .collect::<Vec<_>>()
+            ),
             _ => return None,
         })
     }
 
     pub fn required(&self, spec: &FieldSpec) -> bool {
         spec.required
-            || (self.doc_type() == "ST"
-                && !self.meta("approver_role").trim().is_empty()
+            || (!self.meta("approver_role").trim().is_empty()
                 && matches!(spec.key, "meta.approver" | "meta.protocol"))
     }
 

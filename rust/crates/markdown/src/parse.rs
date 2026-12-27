@@ -83,41 +83,57 @@ pub(crate) fn read_yaml(yaml: &str, data: &mut Snapshot) -> Result<(), Error> {
 fn numbered(header: &str) -> Option<(&str, &str)> {
     let trimmed = header.trim_start_matches('#');
     let level = header.len() - trimmed.len();
-    let (number, title) = trimmed.strip_prefix(' ')?.split_once(' ')?;
+    if !(2..=6).contains(&level) || !trimmed.starts_with([' ', '\t']) {
+        return None;
+    }
+    let text = trimmed.trim_start_matches([' ', '\t']);
+    let (number, title) = text.split_once([' ', '\t']).unwrap_or((text, ""));
     if !number
         .split('.')
-        .all(|s| !s.is_empty() && s.bytes().all(|c| c.is_ascii_digit()))
+        .all(|s| !s.is_empty() && !s.starts_with('0') && s.bytes().all(|c| c.is_ascii_digit()))
     {
         return None;
     }
-    if level != 2 && level != number.split('.').count() + 1 {
+    let depth = number.split('.').count();
+    if depth > 5 || (level != 2 && level != depth + 1) {
         return None;
     }
-    Some((number, title))
+    Some((number, title.trim_start_matches([' ', '\t'])))
 }
 
-fn boundary(line: &str) -> bool {
-    matches!(
-        line,
-        PURPOSE
-            | SCOPE
-            | TERMS
-            | TRAINING
-            | PRIMARY
-            | RECURRENT
-            | REFERENCES
-            | PARENT
-            | RELATED
-            | LOG
-    ) || line.starts_with(APPENDIX)
-        || line.starts_with(TABLE)
+fn table_header(header: &str) -> Option<(&str, &str)> {
+    let label = header.strip_prefix(TABLE)?.trim_start();
+    let label = label.strip_prefix("№ ").unwrap_or(label).trim_start();
+    let (n, title) = label.split_once(':').unwrap_or((label, ""));
+    if n.is_empty() || !n.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    Some((n, title.trim_start()))
+}
+
+// C# treats an H3 caption as a table only inside an appendix.
+// A heading with the same spelling in a regular section is user content.
+fn boundary<'a>(line: &'a str, group: &mut &'a str) -> bool {
+    if matches!(line, PURPOSE | SCOPE | TERMS | TRAINING | REFERENCES | LOG)
+        || line.starts_with(APPENDIX)
         || numbered(line).is_some()
+    {
+        *group = line;
+        return true;
+    }
+    match *group {
+        TRAINING => matches!(line, PRIMARY | RECURRENT),
+        REFERENCES => matches!(line, PARENT | RELATED),
+        parent if parent.starts_with(APPENDIX) => table_header(line).is_some(),
+        _ => false,
+    }
 }
 
 fn parse_body(rest: &str, data: &mut Snapshot) -> Result<(), Error> {
     // Offsets keep source markdown intact, including fenced Mermaid and WM's
     // non-structural "### Шаг" headings. Do not treat headings in quotes as sections.
     let mut blocks = Vec::new();
+    let mut group = "";
     for (event, span) in Parser::new(rest).into_offset_iter() {
         if !matches!(event, Event::Start(Tag::Heading { .. }))
             || (span.start > 0 && rest.as_bytes()[span.start - 1] != b'\n')
@@ -125,7 +141,7 @@ fn parse_body(rest: &str, data: &mut Snapshot) -> Result<(), Error> {
             continue;
         }
         let line = rest[span.start..].lines().next().unwrap_or_default();
-        if boundary(line.trim_end()) {
+        if boundary(line.trim_end(), &mut group) {
             blocks.push((span.start, line));
         } else if line.starts_with(SECTION) || line.starts_with("# ") {
             return Err(Error::Structure("heading"));
@@ -195,8 +211,7 @@ fn parse_body(rest: &str, data: &mut Snapshot) -> Result<(), Error> {
                     .appendices
                     .last_mut()
                     .ok_or(Error::Structure("table"))?;
-                let label = header[TABLE.len()..].trim_start_matches("№ ");
-                let (n, title) = label.split_once(": ").unwrap_or((label, ""));
+                let (n, title) = table_header(header).ok_or(Error::Structure("table"))?;
                 tables += 1;
                 if n.parse::<usize>().ok() != Some(tables) {
                     return Err(Error::Structure("table number"));

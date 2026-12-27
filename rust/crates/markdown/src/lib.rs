@@ -62,14 +62,14 @@ pub fn encode(document: &Document) -> Result<String, MarkdownError> {
         out.push('\n');
     }
 
-    // C# DocumentBodyParser recognizes dotted paths at H2 only. The numeric
-    // path, not the hash count, therefore carries the hierarchy on disk.
+    // Keep dotted H2 paths readable by the original C# parser. Import also
+    // accepts the deeper heading levels produced by DocumentBodyToMarkdown.
     for s in &data.sections {
-        block(
-            &mut out,
-            &format!("{SECTION}{} {}", s.number, escape(&s.title)),
-            &s.body,
-        );
+        let mut heading = format!("{SECTION}{}", s.number);
+        if !s.title.is_empty() {
+            write!(heading, " {}", escape(&s.title)).unwrap();
+        }
+        block(&mut out, &heading, &s.body);
     }
     block(&mut out, TRAINING, "");
     block(&mut out, PRIMARY, &data.primary_training);

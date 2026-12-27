@@ -87,10 +87,14 @@ impl Workspace {
     }
 
     pub fn create(&mut self, id: &str) -> Result<()> {
+        self.create_typed("ST", id)
+    }
+
+    pub fn create_typed(&mut self, kind: &str, id: &str) -> Result<()> {
         if !storage::safe_name(id) || !storage::safe_name(&format!("{id}.docx")) {
             return Err("Проверьте код документа и допустимую длину имени файла.".into());
         }
-        let doc = Document::new("ST", id).map_err(message)?;
+        let doc = Document::new(kind, id).map_err(message)?;
         let dest = storage::checked(&format!("docs/{id}.md")).map_err(message)?;
         if dest.try_exists().map_err(message)? {
             return Err(
@@ -111,9 +115,6 @@ impl Workspace {
         }
         let profile = template().map_err(message)?;
         let (doc, _, file) = open(path, &profile).map_err(message)?;
-        if doc.doc_type() != "ST" {
-            return Err("В этом редакторе доступны только стандарты ST.".into());
-        }
         Ok(Self {
             doc,
             origin: Some(Origin {
@@ -143,14 +144,13 @@ impl Workspace {
             };
             let path = format!("docs/{name}");
             let entry = match open(&path, &profile) {
-                Ok((doc, _, _)) if doc.doc_type() == "ST" => Saved {
+                Ok((doc, _, _)) => Saved {
                     id: doc.doc_id().into(),
                     title: doc.title().into(),
                     revision: doc.revision().into(),
                     date: doc.meta("effective_date").into(),
                     path,
                 },
-                Ok(_) => continue,
                 // A damaged neighbour must neither disappear silently nor hide other files.
                 Err(err) => Saved {
                     id: name.into(),
@@ -232,7 +232,7 @@ impl Workspace {
         job.publish(&writer).map_err(message)?;
         Ok((
             job.manifest.files["docx"].path.clone(),
-            job.manifest.template == "synthetic",
+            job.manifest.template != crate::TEMPLATE,
         ))
     }
 

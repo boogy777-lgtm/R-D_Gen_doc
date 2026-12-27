@@ -187,3 +187,51 @@ fn repeated_obsidian_list_edits_preserve_unrelated_custom_fields() {
         }
     }
 }
+
+#[test]
+fn editable_trailing_blocks_and_real_starter_content_roundtrip_in_every_form() {
+    for kind in TYPES {
+        let mut doc = Document::new(kind, "D-001").unwrap();
+        for v in [
+            json!({"op":"set","field":"body.primary_training","value":"Вводное\n\n1. Пример"}),
+            json!({"op":"set","field":"body.recurrent_training","value":"Повторное"}),
+            json!({"op":"set","field":"body.parent_document","value":"Code_007"}),
+            json!({"op":"add","field":"body.related_documents","value":"ST_001"}),
+            json!({"op":"add","field":"body.appendices","value":{"title":"Форма_А","body":"Текст перед таблицей"}}),
+            json!({"op":"add","field":"body.appendices.tables","parent_id":"a1","value":{"title":"Исходное"}}),
+            json!({"op":"edit","id":"a1.t1","value":{"title":"Контроль | 1","body":"| Номер | Дата |\n|---|---|\n| 1 | Пн |"}}),
+            json!({"op":"add","field":"body.appendices","value":{"title":"Форма Б","tables":[{"title":"","body":"Подпись"}]}}),
+        ] {
+            doc.apply(command(v)).unwrap();
+        }
+        let text = encode(&doc).unwrap();
+        assert!(text.contains("### Таблица 2\n"));
+        assert_eq!(decode(&text).unwrap(), doc);
+        let mut reopened = decode(&text.replace("Таблица 1: ", "Таблица № 1:")).unwrap();
+        assert_eq!(reopened, doc);
+        reopened
+            .apply(command(json!({"op":"remove","id":"a1"})))
+            .unwrap();
+        let saved = encode(&reopened).unwrap();
+        assert!(!saved.contains("### Таблица 2"));
+        assert!(saved.contains("### Таблица 1\n\nПодпись"));
+        assert_eq!(decode(&saved).unwrap(), reopened);
+    }
+}
+
+#[test]
+fn csharp_empty_heading_and_captions_in_a_section_survive_edit() {
+    let raw = "---\ndoc_id: PM-1\ndoc_type: PM\n---\n\n## 4\n\n### Таблица 1: Состав\n\nТекст\n\n### 4.1\n\n### Первичное обучение\n\nСодержание";
+    let mut doc = decode(raw).unwrap();
+    assert_eq!(doc.sections().len(), 2);
+    assert_eq!(doc.sections()[0].title, "");
+    assert!(doc.sections()[0].body.contains("Таблица 1"));
+    assert!(doc.sections()[1].body.contains("Первичное обучение"));
+    assert!(doc.snapshot().primary_training.is_empty());
+    assert!(doc.snapshot().appendices.is_empty());
+    doc.apply(command(
+        json!({"op":"set","field":"body.scope","value":"Тест"}),
+    ))
+    .unwrap();
+    assert_eq!(decode(&encode(&doc).unwrap()).unwrap(), doc);
+}

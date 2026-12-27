@@ -110,7 +110,7 @@ impl Failure {
             }
             document_core::DomainError::Depth => "Выберите родителя выше пятого уровня",
             document_core::DomainError::NotFound => {
-                "Перечитайте body.sections и используйте id из этого снимка"
+                "Перечитайте список узлов и используйте id из текущего снимка"
             }
             _ => "Сверьте поле и допустимые операции с rdgen schema --type",
         };
@@ -196,13 +196,7 @@ impl From<document_io::Error> for Failure {
                 5,
                 "WORD_EXPORT",
                 message,
-                "Проверьте шаблон ST и блоки документа, сохраните копию Markdown",
-            ),
-            Unsupported => Self::new(
-                3,
-                "UNSUPPORTED_PROFILE",
-                error,
-                "Сохраните Markdown с mode=draft",
+                "Проверьте профиль и блоки документа, сохраните копию Markdown",
             ),
             Missing(missing) => {
                 let mut err = Self::new(

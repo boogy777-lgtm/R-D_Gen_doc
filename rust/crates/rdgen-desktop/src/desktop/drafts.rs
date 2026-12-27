@@ -23,6 +23,7 @@ pub(super) struct Drafts {
     generation: u64,
     pub(super) entries: Vec<Entry>,
     selected: usize,
+    resuming: bool,
     pub(super) source: Option<Version>,
     pub(super) status: String,
 }
@@ -129,10 +130,29 @@ fn export(doc: &Document, source: Option<Version>) -> Result<String> {
     Ok(format!("Сохранена копия для C# · {dest}"))
 }
 
-fn save(snapshot: &Snapshot, code: &str, prior: Option<&Entry>) -> Result<Entry> {
+// A second window can resume the same generation. Keep both versions once
+// their histories diverge. Integrity errors must still stop publication.
+fn persist(
+    path: &std::path::Path,
+    code: &str,
+    bytes: &[u8],
+    prior: Option<&Entry>,
+) -> Result<(Entry, bool)> {
+    match recovery::save(path, prior, code, bytes) {
+        Ok(next) => Ok((next, false)),
+        Err(draft_db::Error::Conflict) if prior.is_some() => {
+            recovery::save(path, None, code, bytes)
+                .map(|next| (next, true))
+                .map_err(message)
+        }
+        Err(error) => Err(message(error)),
+    }
+}
+
+fn save(snapshot: &Snapshot, code: &str, prior: Option<&Entry>) -> Result<(Entry, bool)> {
     let bytes = serde_json::to_vec(snapshot).map_err(message)?;
     std::fs::create_dir_all(storage::checked(".rdgen-state").map_err(message)?).map_err(message)?;
-    recovery::save(&database()?, prior, code, &bytes).map_err(message)
+    persist(&database()?, code, &bytes, prior)
 }
 
 fn refresh(app: &AppHandle<State>, active: Option<&Entry>) -> Result<()> {
@@ -151,6 +171,16 @@ fn refresh(app: &AppHandle<State>, active: Option<&Entry>) -> Result<()> {
     Ok(())
 }
 
+fn switch(path: &std::path::Path, active: &mut Option<Entry>, entry: Option<Entry>) -> Result<()> {
+    if *active == entry {
+        return Ok(());
+    }
+    if let Some(old) = std::mem::replace(active, entry) {
+        recovery::clear(path, &old).map_err(message)?;
+    }
+    Ok(())
+}
+
 fn work(app: &AppHandle<State>, receiver: Receiver<Job>) {
     let mut active: Option<Entry> = None;
     let mut timer: Option<(Instant, u64)> = None;
@@ -164,7 +194,11 @@ fn work(app: &AppHandle<State>, receiver: Receiver<Job>) {
                     timer = None;
                     app.update(move |s, _| {
                         if s.drafts.epoch == epoch {
-                            s.write_draft(false);
+                            if s.dirty() {
+                                s.write_draft(false);
+                            } else {
+                                s.reset_draft(None, false);
+                            }
                         }
                     });
                     continue;
@@ -182,23 +216,22 @@ fn work(app: &AppHandle<State>, receiver: Receiver<Job>) {
             }
             Job::Switch(entry, quit) => {
                 timer = None;
-                let old = std::mem::replace(&mut active, entry);
-                let result = if let Some(old) = old {
-                    database().and_then(|path| recovery::clear(&path, &old).map_err(message))
-                } else {
-                    Ok(())
-                };
+                let result = database().and_then(|path| switch(&path, &mut active, entry));
                 if quit && result.is_ok() {
                     app.update(|_, tx| tx.quit());
                 }
                 result.and_then(|_| refresh(app, active.as_ref()))
             }
             Job::Write(snapshot, code, generation, quit) => save(&snapshot, &code, active.as_ref())
-                .map(|next| {
+                .map(|(next, forked)| {
                     active = Some(next);
                     app.update(move |s, tx| {
                         if s.drafts.generation == generation {
                             s.drafts.status = "Черновик сохранён".into();
+                            if forked {
+                                s.message = Ok("Исходный черновик изменился. Правки сохранены отдельной копией.".into());
+                                s.refresh_drafts();
+                            }
                             if quit {
                                 tx.quit();
                             }
@@ -207,7 +240,18 @@ fn work(app: &AppHandle<State>, receiver: Receiver<Job>) {
                 }),
             Job::Refresh => refresh(app, active.as_ref()),
             Job::Import(code) => import(&code).map(|d| resume(app, d)),
-            Job::Resume(entry) => load(entry).map(|d| resume(app, d)),
+            Job::Resume(entry) => {
+                let result = load(entry);
+                app.update(move |s, tx| {
+                    s.drafts.resuming = false;
+                    match result {
+                        Ok(d) if s.pending.is_none() => s.request(Action::Recover(Box::new(d)), tx),
+                        Err(error) => s.message = Err(format!("SQLite · {error}")),
+                        _ => {}
+                    }
+                });
+                Ok(())
+            }
             Job::Export(doc, source) => {
                 export(&doc, source).map(|msg| app.update(move |s, _| s.message = Ok(msg)))
             }
@@ -321,6 +365,12 @@ impl State {
         let imported = draft.entry.is_none();
         self.workspace = draft.workspace;
         self.bind();
+        // The worker refresh runs asynchronously. Drop the selected row now,
+        // before any further press can queue another recovery of this record.
+        self.drafts
+            .entries
+            .retain(|e| Some(e) != draft.entry.as_ref());
+        self.drafts.selected = 0;
         self.reset_draft(draft.entry, false);
         self.drafts.source = draft.form.source;
         for (k, v) in draft.form.buffers {
@@ -374,9 +424,12 @@ pub(super) fn controls(s: &State, k: &Kit) -> El {
         )
         .child(
             Button::new("Восстановить")
-                .disabled(entry.is_none() || s.job.is_some())
+                .disabled(entry.is_none() || drafts.resuming || s.job.is_some())
                 .on_press(|s: &mut State| {
-                    if let Some(e) = s.drafts.entries.get(s.drafts.selected) {
+                    if !s.drafts.resuming
+                        && let Some(e) = s.drafts.entries.get(s.drafts.selected)
+                    {
+                        s.drafts.resuming = true;
                         s.queue(Job::Resume(e.clone()));
                     }
                 })
@@ -403,4 +456,51 @@ pub(super) fn controls(s: &State, k: &Kit) -> El {
                 .build(k)
                 .key("draft-export"),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn concurrent_forms_fork_once_and_keep_editing_independently() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("recovery.db");
+        let (base, _) = persist(&db, "WM-009", b"old", None).unwrap();
+        let (first, forked) = persist(&db, "WM-009", b"table 1", Some(&base)).unwrap();
+        assert!(!forked);
+        let (second, forked) = persist(&db, "WM-009", b"table 2", Some(&base)).unwrap();
+        assert!(forked);
+        let (last, forked) = persist(&db, "WM-009", b"table 2b", Some(&second)).unwrap();
+        assert!(!forked);
+        assert_eq!(recovery::list(&db).unwrap().len(), 2);
+        assert_eq!(recovery::load(&db, &first).unwrap(), b"table 1");
+        assert_eq!(recovery::load(&db, &last).unwrap(), b"table 2b");
+    }
+
+    #[test]
+    fn duplicate_resume_keeps_the_only_snapshot_and_its_version() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("recovery.db");
+        let (base, _) = persist(&db, "WM-009", b"appendix", None).unwrap();
+        let mut active = None;
+        for _ in 0..2 {
+            switch(&db, &mut active, Some(base.clone())).unwrap();
+        }
+        assert_eq!(recovery::load(&db, &base).unwrap(), b"appendix");
+        let (_, forked) = persist(&db, "WM-009", b"edited appendix", active.as_ref()).unwrap();
+        assert!(!forked);
+        assert_eq!(recovery::list(&db).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn clearing_the_only_pending_row_removes_its_snapshot() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("recovery.db");
+        let (entry, _) = persist(&db, "WM-009", b"pending link", None).unwrap();
+        let mut active = Some(entry);
+        switch(&db, &mut active, None).unwrap();
+        assert!(active.is_none());
+        assert!(recovery::list(&db).unwrap().is_empty());
+    }
 }

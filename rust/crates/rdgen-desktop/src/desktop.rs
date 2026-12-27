@@ -1,4 +1,5 @@
 //! UI state holds widget history only. Workspace owns the document and all persistence.
+mod blocks;
 mod drafts;
 mod files;
 mod form;
@@ -7,7 +8,7 @@ mod view;
 
 use crate::{brand::Brand, workspace::Workspace};
 use apple_kit::{self as ui, Kit, TreeModel};
-use document_core::{Command, RevisionInput};
+use document_core::{Command, NodeId, RevisionInput};
 use rune::{App, AppSpec, CloseResponse, QuitResponse, TextEdit, Tx, Waker};
 use serde_json::json;
 use std::{
@@ -28,7 +29,8 @@ type ExportResult = Result<(String, bool), String>;
 enum Action {
     Recover(Box<drafts::Resumed>),
     Open(String),
-    New(String),
+    New(String, String),
+    Remove(NodeId),
     Quit,
 }
 
@@ -105,6 +107,7 @@ impl State {
             self.inputs
                 .insert(format!("{}.body", section.id), TextEdit::new(&section.body));
         }
+        self.bind_blocks();
         self.fill_tree();
         self.tree.select(&self.active);
         self.tab = 0;
@@ -127,6 +130,7 @@ impl State {
                 format!("{}. {}", section.number, section.title),
             );
         }
+        self.block_tree();
         self.tree
             .insert(None, LOG, "Лист регистрации изменений".into());
         self.tree.expand_all();
@@ -167,6 +171,9 @@ impl State {
                 return Err(format!("Добавьте строку {name} или очистите её поля."));
             }
         }
+        if !self.inputs[blocks::LINK].text.is_empty() {
+            return Err("Добавьте ссылку или очистите её поле.".into());
+        }
         Ok(())
     }
 
@@ -177,11 +184,23 @@ impl State {
     fn changed(&mut self, key: &str) {
         self.schedule_draft();
         self.message = Ok(String::new());
-        if TERM.contains(&key) || REVISION.contains(&key) {
+        if TERM.contains(&key) || REVISION.contains(&key) || key == blocks::LINK {
+            if !self.dirty() {
+                self.reset_draft(None, false);
+            }
             return;
         }
         let value = self.inputs[key].text.clone();
-        let cmd = if key.starts_with('s') {
+        let cmd = if let Some((node, part)) = blocks::address(key) {
+            Command::Edit {
+                id: node.to_string(),
+                value: if matches!(node, NodeId::Link(_)) {
+                    value.into()
+                } else {
+                    json!({(part):value})
+                },
+            }
+        } else if key.starts_with('s') {
             let (id, field) = key.rsplit_once('.').expect("section property");
             Command::Edit {
                 id: id.into(),
@@ -196,6 +215,9 @@ impl State {
         match self.workspace.apply(cmd) {
             Ok(_) => {
                 self.rejected.remove(key);
+                if let Some((node, "title")) = blocks::address(key) {
+                    self.update_label(node);
+                }
                 if let Some(id) = key.strip_suffix(".title").filter(|id| id.starts_with('s')) {
                     let number = id.trim_start_matches('s');
                     if let Some(label) = self.tree.get_mut(id) {
@@ -267,6 +289,9 @@ impl State {
         match self.workspace.apply(cmd) {
             Ok(_) => {
                 self.schedule_draft();
+                if !log {
+                    self.bind_blocks();
+                }
                 for key in if log { &REVISION[..] } else { &TERM[..] } {
                     self.inputs.insert((*key).into(), TextEdit::default());
                 }
@@ -295,7 +320,8 @@ impl State {
     fn confirm(&mut self, tx: &mut Tx) {
         let result = match self.pending.take() {
             Some(Action::Open(path)) => self.workspace.open(&path),
-            Some(Action::New(id)) => self.workspace.create(&id),
+            Some(Action::New(kind, id)) => self.workspace.create_typed(&kind, &id),
+            Some(Action::Remove(node)) => return self.remove_block(node, tx),
             Some(Action::Quit) => return self.discard_and_quit(tx),
             Some(Action::Recover(draft)) => return self.recover_draft(*draft),
             None => return,
@@ -399,7 +425,7 @@ impl State {
             Err(TryRecvError::Disconnected) => Err("Потеряна связь с потоком экспорта.".into()),
             Ok(result) => result.map(|(path, synthetic)| {
                 let profile = if synthetic {
-                    "Встроенный тестовый шаблон"
+                    "Встроенный профиль"
                 } else {
                     "Шаблон из docs"
                 };
@@ -413,7 +439,9 @@ impl State {
 
 #[cfg(feature = "tooling")]
 fn scene(state: &mut State, tab: usize) {
-    // All four scenes are memory-only. Do not visit the real list during a capture.
+    // A capture is independent of the working directory.
+    state.references = references::References::default();
+    state.references.rows = storage::obsidian::defaults().expect("reference snapshot");
     let mut request: serde_json::Value =
         serde_json::from_str(include_str!("../../../../Migration/fixtures/release.json"))
             .expect("release fixture");
@@ -422,8 +450,30 @@ fn scene(state: &mut State, tab: usize) {
     for command in commands {
         state.workspace.apply(command).expect("demo edit");
     }
+    if tab == 4 {
+        let table = concat!(
+            "| Канал | Сигнал | Единица |\n",
+            "| --- | --- | --- |\n",
+            "| AI-01 | Давление воды | МПа |\n",
+            "| AI-02 | Температура | °C |",
+        );
+        let value = json!({
+            "title": "Карта проверки",
+            "body": "Контроль входных сигналов перед испытанием.",
+            "tables": [{"title": "Аналоговые входы", "body": table}]
+        });
+        state
+            .workspace
+            .apply(Command::Add {
+                field: blocks::APPS.into(),
+                parent_id: None,
+                reference: None,
+                value,
+            })
+            .expect("appendix fixture");
+    }
     state.bind();
-    state.active = "s4.1".into();
+    state.active = if tab == 4 { "a1.t1" } else { "s4.1" }.into();
     state.tree.select(&state.active);
     if tab == 2 {
         let doc = state.workspace.document();
@@ -436,7 +486,7 @@ fn scene(state: &mut State, tab: usize) {
         }]);
         state.tab = tab;
     } else {
-        state.set_tab(tab);
+        state.set_tab(if tab == 4 { 0 } else { tab });
     }
     state.message = Ok("Демонстрационные данные · ST-001".into());
 }
@@ -450,14 +500,17 @@ fn app() -> App<State> {
             ("editor-list", |s| scene(s, 2)),
             ("editor-preview", |s| scene(s, 3)),
             ("editor-settings", |s| scene(s, 1)),
+            ("editor-appendix", |s| scene(s, 4)),
         ],
         setup: Some(|s: &mut State, wake| {
-            s.references.start(wake.clone());
+            if s.references.rows.is_empty() {
+                s.references.start(wake.clone());
+            }
             s.wake = wake;
         }),
         poll: Some(|s, _, _| s.references.poll() | s.poll()),
         ..AppSpec::new(
-            "Генератор документации • Стандарт",
+            "Генератор документации",
             (1100., 720.),
             State::default,
             view::render,

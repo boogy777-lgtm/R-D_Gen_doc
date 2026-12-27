@@ -5,7 +5,7 @@ pub trait WordExporter {
     fn export(&self, document: &Document) -> Result<Vec<u8>, String>;
 }
 
-use document_core::{ChangeSet, Command, DomainError};
+use document_core::{ChangeSet, Command, DomainError, NodeId};
 use std::collections::BTreeMap;
 
 pub trait MarkdownCodec {
@@ -78,8 +78,8 @@ pub fn batch(
                     *parent_id = Some(resolved.clone());
                 }
                 if let Some(name) = reference
-                    && (field != "body.sections"
-                        || name.trim().is_empty()
+                    && (name.trim().is_empty()
+                        || name.parse::<NodeId>().is_ok()
                         || names.contains_key(name)
                         || name
                             .strip_prefix('s')
@@ -93,7 +93,7 @@ pub fn batch(
                 }
                 (field.clone(), reference.take())
             }
-            Command::Edit { id, .. } => {
+            Command::Edit { id, .. } | Command::Remove { id } => {
                 if let Some(resolved) = names.get(id) {
                     id.clone_from(resolved);
                 }
@@ -102,11 +102,26 @@ pub fn batch(
             Command::RevisionAppend { .. } => ("body.change_log".into(), None),
             Command::Set { field, .. } | Command::ExtraSet { field, .. } => (field.clone(), None),
         };
+        let deleting = matches!(operation, Command::Remove { .. });
         let change = document.apply(operation).map_err(|error| Rejected {
             index,
             field,
             error,
         })?;
+        if deleting
+            && let Some(deleted) = change.id.as_ref().and_then(|id| id.parse::<NodeId>().ok())
+        {
+            names.retain(|_, id| {
+                let Ok(current) = id.parse::<NodeId>() else {
+                    return true;
+                };
+                let Some(next) = current.after_remove(deleted) else {
+                    return false;
+                };
+                *id = next.to_string();
+                true
+            });
+        }
         if let (Some(name), Some(id)) = (alias, &change.id) {
             names.insert(name, id.clone());
         }

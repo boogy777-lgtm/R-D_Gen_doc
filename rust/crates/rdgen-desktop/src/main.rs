@@ -1,4 +1,4 @@
-//! ST editor. Keep the M1 in-memory gallery available for repeatable UI checks.
+//! Document editor. Keep the M1 in-memory gallery available for repeatable UI checks.
 #![forbid(unsafe_code)]
 #![cfg_attr(all(windows, not(feature = "tooling")), windows_subsystem = "windows")]
 
