@@ -391,6 +391,15 @@ pub(super) fn templates_page(s: &State, k: &Kit) -> El {
             Some(name) => name,
             None => "Встроенная форма",
         };
+        let source = s
+            .references
+            .rows
+            .get("types")
+            .and_then(|rows| rows.iter().find(|row| row.code == kind))
+            .map_or_else(
+                || source.to_owned(),
+                |row| format!("{} · {source}", row.label),
+            );
         fields = fields.child(
             row()
                 .w_full()
@@ -409,7 +418,8 @@ pub(super) fn templates_page(s: &State, k: &Kit) -> El {
                         .w(146.),
                 )
                 .child(
-                    text(source)
+                    text(&source)
+                        .help_when_truncated(&source)
                         .font(k.ty.text_small)
                         .color(k.c.text_muted)
                         .min_w(0.)
@@ -421,6 +431,7 @@ pub(super) fn templates_page(s: &State, k: &Kit) -> El {
     if let Some(e) = &s.config.issue {
         fields = fields.child(
             text(e)
+                .help_when_truncated(e)
                 .color(k.c.danger.fg)
                 .role("alert")
                 .truncate_fade()

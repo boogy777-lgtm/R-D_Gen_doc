@@ -372,18 +372,77 @@ fn native_dialog_callbacks_save_copies_and_never_clobber_a_path() {
     until(&mut rt, |s| s.job.is_none());
     assert!(rt.state.message.is_err());
     assert_eq!(fs::read_to_string(&input).unwrap(), original);
+
+    // A detached source and a workspace file with the same relative image name
+    // must not be mixed. Keep the link intact during export and recovery.
+    let link = "![Источник](image.png)";
+    fill(&mut rt, PURPOSE, link);
+    fs::create_dir_all("docs").unwrap();
+    fs::write(
+        "docs/image.png",
+        include_bytes!("../../../../../../Assets/Burservis_B.png"),
+    )
+    .unwrap();
+    let wrong = dir.path().join("Подмена.docx");
+    click(&mut rt, "file");
+    click(&mut rt, "copy-docx");
+    rt.resolve_file_dialog(Some(wrong.clone())).unwrap();
+    settle(&mut rt);
+    until(&mut rt, |s| s.job.is_none());
+    assert!(
+        rt.state
+            .message
+            .as_ref()
+            .unwrap_err()
+            .contains("изображения")
+    );
+    assert!(!wrong.exists());
+    let mut resumed = Workspace::recover(rt.state.workspace.checkpoint()).unwrap();
+    assert!(resumed.save().is_err());
+    assert!(resumed.export_form().is_err());
+    let md = dir.path().join("Ссылка.md");
+    resumed.export_copy(&md, false).unwrap();
+    assert!(fs::read_to_string(md).unwrap().contains(link));
+    assert_eq!(fs::read_to_string(input).unwrap(), original);
+}
+
+#[test]
+fn unicode_title_cut_and_paste_go_through_rune_and_update_the_model() {
+    let mut rt = runtime();
+    let board = rune::clipboard::memory();
+    rt.use_clipboard(&board);
+    let title = "Программа технического обслуживания и поверки датчиков давления — ".repeat(5);
+    let title = title.trim_end();
+    fill(&mut rt, TITLE, title);
+    key(&mut rt, Key::Command('a'));
+    key(&mut rt, Key::Command('x'));
+    assert_eq!(board.text().unwrap().as_str(), title);
+    assert_eq!(rt.state.workspace.document().title(), "");
+    key(&mut rt, Key::Command('v'));
+    assert_eq!(rt.state.workspace.document().title(), title);
+    tab(&mut rt, 3);
+    assert!(rt.state.message.is_ok(), "{:?}", rt.state.message);
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("Длинный заголовок.md");
+    fs::write(&path, &rt.state.preview.text).unwrap();
+    let decoded = Workspace::from_picker(&path).unwrap();
+    assert_eq!(decoded.document().title(), title);
 }
 
 #[test]
 fn paged_preview_can_reach_last_line_and_return_via_rune() {
     let mut rt = runtime();
     let body = format!("Первый\n{}\nПоследний", "а".repeat(24000));
+    let board = rune::clipboard::memory();
+    rt.use_clipboard(&board);
     rt.update(|s, _| {
         s.tab = 3;
-        s.set_preview(body);
+        s.set_preview(body.clone());
     });
     settle(&mut rt);
     assert!(rt.state.preview.text.starts_with("Первый"));
+    click(&mut rt, "copy-all");
+    assert_eq!(board.text().unwrap().as_str(), body);
     click(&mut rt, "next-page");
     click(&mut rt, "next-page");
     assert!(rt.state.preview.text.contains("Последний"));
@@ -423,6 +482,17 @@ fn settings_template_revision_and_save_before_new_preserve_the_original() {
     click(&mut rt, "default-author");
     key(&mut rt, Key::Command('a'));
     key(&mut rt, Key::Text("Новый автор".into()));
+    click(&mut rt, "factory");
+    key(&mut rt, Key::Command('a'));
+    key(&mut rt, Key::Text("недоступная-папка".into()));
+    click(&mut rt, "apply-config");
+    until(&mut rt, |s| s.job.is_none());
+    assert!(matches!(rt.state.dialog, Some(dialogs::Sheet::Preferences)));
+    assert!(rt.state.message.is_err());
+    assert!(!Path::new(".rdgen-state/settings.json").exists());
+    click(&mut rt, "factory");
+    key(&mut rt, Key::Command('a'));
+    key(&mut rt, Key::Text("factory".into()));
     click(&mut rt, "apply-config");
     until(&mut rt, |s| {
         s.job.is_none() && !s.config.loading.is_busy() && s.config.current.author == "Новый автор"

@@ -124,6 +124,7 @@ pub(super) fn show(s: &State, k: &Kit, layer: &mut Vec<El>) {
                 s.inputs["number"].text, s.inputs["date"].text)).font(k.ty.ui_medium).color(k.c.text_base).wrap().w_full());
             let actions = row().child(
                 Button::new("Добавить запись")
+                    .variant(ButtonVariant::Submit)
                     .on_press(|s: &mut State| {
                         s.dialog = None;
                         s.append(true);
@@ -232,17 +233,26 @@ pub(super) fn show(s: &State, k: &Kit, layer: &mut Vec<El>) {
                     .gap(8.)
                     .child(actions.grow(1.))
                     .child(
-                        Button::new(
+                        Button::new(if matches!(sheet, Sheet::Preferences) && s.job.is_some() {
+                            "Скрыть"
+                        } else if matches!(
+                            sheet,
+                            Sheet::Preferences | Sheet::Revision | Sheet::Templates
+                        ) {
+                            "Отмена"
+                        } else {
+                            "Готово"
+                        })
+                        .variant(
                             if matches!(
                                 sheet,
                                 Sheet::Preferences | Sheet::Revision | Sheet::Templates
                             ) {
-                                "Отмена"
+                                ButtonVariant::Neutral
                             } else {
-                                "Готово"
+                                ButtonVariant::Submit
                             },
                         )
-                        .variant(ButtonVariant::Submit)
                         .on_press(dismiss)
                         .build(k)
                         .key("sheet-ok"),

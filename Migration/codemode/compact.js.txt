@@ -1,0 +1,34 @@
+// The host exposes only "request" (run/status with JSON on stdin) and the
+// existing read-only inspect command. No shell is built from document text.
+const read = await tools.shell({command:"rdgen inspect --input docs/ST-001.md --select body.sections,missing --json"})
+if (read.exitCode !== 0 || read.truncated) return {error:"INSPECT_FAILED"}
+const source = JSON.parse(read.output)
+if (!source.ok || !source.etag || source.sections.filter(row => row.number === "4").length !== 1)
+  return {error:"CHECK_SOURCE"}
+const target = source.sections.find(row => row.number === "4")
+const job = {
+  v:1, request_id:"ST-001-stdin",
+  source:{file:"docs/ST-001.md", if_match:source.etag},
+  ops:[
+    {op:"set",field:"meta.title",value:"Проверка комплекта документации"},
+    {op:"set",field:"body.purpose",value:"Проверить комплектность перед передачей документации."},
+    {op:"set",field:"body.scope",value:"Комплекты проектной документации."},
+    {op:"add",field:"body.terms",value:{term:"ЛРИ",definition:"Лист регистрации изменений"}},
+    {op:"edit",id:target.id,value:{title:"Порядок проверки"}},
+    {op:"add",field:"body.sections",parent_id:target.id,value:{title:"Сверка",body:"Сверить состав комплекта с ведомостью."}}
+  ],
+  output:{mode:"release",dir:"out/ST-001-stdin",formats:["md","docx"]}
+}
+const content=JSON.stringify(job)
+for (const action of ["run","status"]) {
+  try {
+    const reply=await tools.request({action,content})
+    if (reply.truncated || reply.exitCode===null) continue
+    const res=JSON.parse(reply.output)
+    if (res.request_id!==job.request_id) continue
+    if (!res.ok) return {errors:res.errors,missing:res.missing}
+    if (res.state==="completed" && res.files?.md && res.files.docx)
+      return {doc_id:res.doc_id,revision:res.revision,md:res.files.md.path,docx:res.files.docx.path}
+  } catch {}
+}
+return {unresolved:job.request_id}

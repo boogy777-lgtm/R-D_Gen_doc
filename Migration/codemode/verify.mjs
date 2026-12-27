@@ -66,7 +66,26 @@ const write = Tool.make({
     return true
   }),
 })
-const runtime = CodeMode.make({tools: {shell,write},limits:{timeoutMs:60000,maxToolCalls:4}})
+let discardReply=false
+const request = Tool.make({
+  description: "Pass one JSON request to rdgen on stdin",
+  input: Schema.Struct({action:Schema.String,content:Schema.String}),
+  output: Schema.Struct({output: Schema.String, exitCode: Schema.Number, truncated: Schema.Boolean}),
+  execute: ({action,content}) => Effect.sync(() => {
+    assert(["run","status"].includes(action))
+    const result = spawnSync(binary,[action,"--request","-","--json"],{
+      cwd:work, input:content, encoding:"utf8", windowsHide:true, timeout:60000,
+    })
+    assert.ifError(result.error)
+    assert.equal(result.stderr,"")
+    calls.push(action)
+    if (discardReply && action==="run") return {output:"",exitCode:0,truncated:true}
+    rawReplies.push(result.stdout.trim())
+    responseBytes+=Buffer.byteLength(result.stdout.trim())
+    return {output:result.stdout,exitCode:result.status,truncated:false}
+  })
+})
+const runtime = CodeMode.make({tools: {shell,write,request},limits:{timeoutMs:60000,maxToolCalls:4}})
 async function run(scenario,program,expected) {
   calls = []
   responseBytes = 0
@@ -113,7 +132,8 @@ try {
   }
   const input = join(work,"docs/ST-001.md")
   writeFileSync(input,prepared)
-  const edited = await run("edit",readFileSync(new URL("./edit.js.txt",import.meta.url),"utf8"),
+  const editProgram = readFileSync(new URL("./edit.js.txt",import.meta.url),"utf8")
+  const edited = await run("edit",editProgram.replace("const pathsOnly = true","const pathsOnly = false"),
     ["inspect","write","run"])
   assert.equal(readFileSync(input,"utf8"),prepared)
   const check = spawnSync(process.platform === "win32" ? "python" : "python3",
@@ -122,6 +142,32 @@ try {
   assert.ifError(check.error)
   assert.equal(check.status,0,check.stderr)
   assert.equal(JSON.parse(execute(commands[2]).output).state,"completed")
+
+  // Same six edits through a host with explicit stdin support. Only paths
+  // cross the model boundary. Independently validate bytes against the first run.
+  const compactProgram=readFileSync(new URL("./compact.js.txt",import.meta.url),"utf8")
+  for (const [stock, lost] of [[true,false],[false,false],[false,true]]) {
+    discardReply=lost
+    calls=[]
+    rawReplies=[]
+    responseBytes=0
+    const started=performance.now()
+    const result=await Effect.runPromise(runtime.execute(stock ? editProgram : compactProgram))
+    assert(result.ok && !result.truncated,JSON.stringify(result))
+    assert.deepEqual(calls, stock ? ["inspect","write","run"] : lost ? ["inspect","run","status"] : ["inspect","run"])
+    for(const kind of ["md","docx"]) {
+      const file=result.value[kind]
+      assert.equal(file,stock ? edited.files[kind].path : "out/ST-001-stdin/ST-001."+kind)
+      assert.equal(hash(readFileSync(join(work,file))),edited.files[kind].sha256)
+    }
+    const compact=JSON.stringify(result.value)
+    const tokens=tokenizer.encode(compact).length
+    assert(tokens<=123)
+    console.log(JSON.stringify({scenario:stock?"edit-paths":lost?"stdin-recover":"stdin-edit",execute:1,calls,
+      ms:Math.round((performance.now()-started)*10)/10,responseBytes,
+      responseTokensO200k:responseTokens(),returnedBytes:Buffer.byteLength(compact),returnedTokensO200k:tokens,retries:0}))
+  }
+  discardReply=false
 
   // Repeat the same six operations as individual Code Mode turns. Pass only
   // the etag between turns. The first five updates use a disposable source.

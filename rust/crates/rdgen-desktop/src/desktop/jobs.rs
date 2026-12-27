@@ -266,6 +266,10 @@ impl State {
                 Ok(message)
             }
             Done::Preferences => {
+                if matches!(self.dialog, Some(super::dialogs::Sheet::Preferences)) {
+                    self.dialog = None;
+                    tx.focus("preferences", true);
+                }
                 self.reload_config();
                 Ok("Настройки сохранены. Обновляются каталоги.".into())
             }

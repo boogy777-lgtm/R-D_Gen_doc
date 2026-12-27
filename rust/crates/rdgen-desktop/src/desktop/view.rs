@@ -72,7 +72,7 @@ fn discard(s: &State, k: &Kit, layer: &mut Vec<El>) {
             "Запись будет удалена из формы. Номера остальных записей обновятся."
         }
         _ => {
-            "Вы потеряете несохранённые изменения формы. Чтобы оставить их, нажмите «Отмена» и сохраните документ."
+            "Нажмите «Сохранить», чтобы записать изменения и продолжить. Если выбрать «Не сохранять», изменения формы будут потеряны."
         }
     };
     let mut buttons = row().gap(10.).padding(14.).w_full().justify_end().child(
@@ -132,23 +132,20 @@ pub(super) fn render(s: &State, cx: &mut Cx<State>) -> El {
     } else {
         "сохранён"
     };
-    let title = format!(
-        "{}   ·   Ред. {}   ·   {}",
-        doc.doc_id(),
-        doc.revision(),
-        status
-    );
+    let title = format!("{}   ·   Ред. {}", doc.doc_id(), doc.revision());
     let mut toolbar = ui::toolbar("Документ")
         .h(34.)
         .child(s.brand.logo(160.))
         .child(
-            text(title)
+            text(&title)
+                .help_when_truncated(&title)
                 .font(k.ty.ui_medium)
                 .color(k.c.text_base)
                 .truncate_fade()
                 .min_w(0.)
                 .grow(1.),
-        );
+        )
+        .child(text(status).color(k.c.text_muted).font(k.ty.text_small));
     toolbar = toolbar.child(
         Button::new("Файл")
             .help("Открыть Markdown или экспортировать копию")

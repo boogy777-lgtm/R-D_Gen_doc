@@ -24,6 +24,9 @@ pub fn theme(dark: bool) -> Kit {
         accent: hex(accent).expect("accent color"),
     });
     kit.c.page = hex(if dark { "#101012" } else { "#F2F2F7" }).expect("page color");
+    // Keep active labels and hints legible on both the panel and page.
+    kit.c.text_muted = hex(if dark { "#C6C6CA" } else { "#535359" }).expect("secondary text");
+    kit.c.text_faint = hex(if dark { "#B6B6BA" } else { "#626268" }).expect("hint text");
     kit.radius = Radius {
         xs: 4.0,
         sm: 7.0,

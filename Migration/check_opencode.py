@@ -54,9 +54,11 @@ class Provider(BaseHTTPRequestHandler):
         self.wfile.write(b"data: [DONE]\n\n")
 
 
-def check(opencode, rdgen, work, server, *, edit):
+def check(opencode, rdgen, work, server, *, edit, detailed=False):
     server.calls = []
     server.program = (SCRIPTS / "edit.js.txt").read_text(encoding="utf-8") if edit else PROGRAM
+    if detailed:
+        server.program = server.program.replace("const pathsOnly = true", "const pathsOnly = false")
     actions = [INSPECT, RUN] if edit else [COMMAND]
     permission = {"*": "deny", "execute": "allow", "shell": {"*": "deny", **dict.fromkeys(actions, "allow")}}
     if edit:
@@ -115,20 +117,20 @@ def check(opencode, rdgen, work, server, *, edit):
     folder = "out/ST-001-r2" if edit else "out/ST-001-r1"
     manifest = json.loads((work / folder / "manifest.json").read_bytes())
     expected_output = {"doc_id": "ST-001", "revision": "1"}
-    if edit:
+    if detailed:
         expected_output["files"] = manifest["files"]
-    else:
+    elif not edit:
         expected_output["ok"] = True
     for ext in ["md", "docx"]:
         name = f"{folder}/ST-001.{ext}"
-        if not edit:
+        if not detailed:
             expected_output[ext] = name
         artifact = {"path": name, "sha256": sha256((work / name).read_bytes()).hexdigest()}
         if manifest["files"][ext] != artifact:
             raise ValueError(f"Unexpected {ext} checksum")
     if output != expected_output or manifest["missing"]:
         raise ValueError("Unexpected release result")
-    print(json.dumps({"scenario": "edit" if edit else "create", "execute": 1,
+    print(json.dumps({"scenario": "edit" if detailed else "edit-paths" if edit else "create", "execute": 1,
                       "calls": [step["tool"] for step in nested], "retries": 0, "wall_ms": elapsed,
                       "execute_ms": state["time"]["end"] - state["time"]["start"],
                       "response_bytes": len(state["output"].encode()), "result": output}))
@@ -156,6 +158,14 @@ def examples(opencode, rdgen, fixture, root, server):
     source = edit / "docs/ST-001.md"
     source.write_bytes(original.encode())
     second = check(opencode, rdgen, edit, server, edit=True)
+    full = root / "full"
+    (full / "docs").mkdir(parents=True)
+    (full / ".rdgen").mkdir()
+    (full / "docs/ST-001.md").write_bytes(original.encode())
+    detailed = check(opencode, rdgen, full, server, edit=True, detailed=True)
+    for name in ("ST-001.md", "ST-001.docx"):
+        if (second / name).read_bytes() != (detailed / name).read_bytes():
+            raise ValueError(f"Different content for {name}")
     if source.read_bytes() != original.encode():
         raise ValueError("Release modified the input Markdown")
     subprocess.run([sys.executable, SCRIPTS / "check_edit.py", second / "ST-001.md",

@@ -1,0 +1,217 @@
+"""Build and verify two portable kits and a per-user Inno pilot on Windows CI."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import tomllib
+import zipfile
+
+from notices import notices
+from windows import EXES, SETUP, compile_setup, executable_imports, install_cycle, native_window, runtime_env
+
+ROOT = Path(__file__).resolve().parents[2]
+TARGET = "x86_64-pc-windows-msvc"
+TYPES = {"Code", "Policy", "BP", "ST", "PM", "WM", "Basis"}
+SUMS = "SHA256SUMS.txt"
+
+
+def write_json(file, value):
+    file.write_text(json.dumps(value, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
+
+
+def checksum(file):
+    with file.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def manifest(directory):
+    hashes = {p.relative_to(directory).as_posix(): checksum(p)
+              for p in sorted(directory.rglob("*")) if p.is_file() and p != directory / SUMS}
+    (directory / SUMS).write_text(
+        "".join(f"{digest}  {name}\n" for name, digest in hashes.items()),
+        encoding="utf-8", newline="\n"
+    )
+    hashes[SUMS] = checksum(directory / SUMS)
+    return hashes
+
+
+def verify(home, expected):
+    for name, digest in expected.items():
+        if checksum(home / name) != digest:
+            raise RuntimeError(f"Payload hash mismatch for {name}")
+
+
+def pack(path, payload):
+    verified = manifest(payload)
+    with zipfile.ZipFile(path, "x") as archive:
+        for name in sorted(verified):
+            # Canonical ordering and timestamps for a given input set.
+            entry = zipfile.ZipInfo(name)
+            entry.compress_type = zipfile.ZIP_DEFLATED
+            entry.create_system = 0
+            entry.external_attr = 0x20
+            with (payload / name).open("rb") as src, archive.open(entry, "w") as dst:
+                shutil.copyfileobj(src, dst)
+    return verified
+
+
+def invoke(home, work, *args):
+    command = [home / EXES[0], *args, "--json"]
+    result = subprocess.run(command, cwd=work, env=runtime_env(), capture_output=True, timeout=60)
+    if result.returncode:
+        raise RuntimeError(f"{args} failed: {result.stdout!r} {result.stderr!r}")
+    response = json.loads(result.stdout)
+    if response["v"] != 1 or not response["ok"]:
+        raise RuntimeError(f"Bad v1 response: {response}")
+    return response
+
+
+def exercise_cli(home, work):
+    work.mkdir(exist_ok=True)
+    job = work / "release.json"
+    if not job.exists():
+        shutil.copyfile(home / "examples/release.json", job)
+    if set(invoke(home, work, "schema")["types"]) != TYPES:
+        raise RuntimeError("Unexpected document catalog")
+    request = ["--request", job.name]
+    result = invoke(home, work, "run", *request)
+    for action in ("status", "run"):
+        repeat = invoke(home, work, action, *request)
+        if repeat["state"] != "completed" or result["files"] != repeat["files"]:
+            raise RuntimeError("Request replay produced a different release")
+    for kind in ("md", "docx"):
+        file = result["files"][kind]
+        if checksum(work / file["path"]) != file["sha256"]:
+            raise RuntimeError(f"Manifest differs for {kind}")
+    read = invoke(home, work, "inspect", "--input", result["files"]["md"]["path"],
+                  "--select", "body.sections,missing", "--limit", "2")
+    if read["doc_id"] != "ST-001" or len(read["sections"]) != 2 or read["missing"]:
+        raise RuntimeError(f"Unexpected released document: {read}")
+    return result["files"]
+
+
+def prepare(payload, work, binary, examples):
+    payload.mkdir()
+    work.mkdir()
+    shutil.copy2(binary / EXES[0], payload / EXES[0])
+    schemas = payload / "schemas"
+    schemas.mkdir()
+    protocol = invoke(payload, work, "schema", "--protocol")["protocol"]
+    for entry in ("request", "response"):
+        if "$schema" not in protocol[entry]:
+            raise RuntimeError(f"No {entry} schema")
+        write_json(schemas / f"{entry}.schema.json", protocol[entry])
+    for kind in sorted(TYPES):
+        write_json(schemas / f"{kind}.json", invoke(payload, work, "schema", "--type", kind))
+    samples = payload / "examples"
+    samples.mkdir()
+    for fixture in ("draft.json", "release.json", "T_Стандарт.md"):
+        shutil.copyfile(ROOT / "Migration/fixtures" / fixture, samples / fixture)
+    shutil.copyfile(ROOT / "Migration/codemode/edit.js.txt", samples / "edit.js.txt")
+    shutil.copyfile(ROOT / "Migration/codemode/compact.js.txt", samples / "compact.js.txt")
+    shutil.copyfile(ROOT / "Migration/recovery.md", payload / "recovery.md")
+    for doc in ("README.md", "CHANGELOG.md"):
+        shutil.copyfile(ROOT / "Migration/pilot" / doc, payload / doc)
+    shutil.copyfile(ROOT / "rust/README.md", payload / "CLI.md")
+    shutil.copyfile(ROOT / "rust/Cargo.lock", payload / "Cargo.lock")
+    notices(ROOT, TARGET, payload / "licenses")
+    seen = set()
+    docs = work / "docs"
+    docs.mkdir(exist_ok=True)
+    samples = samples / "documents"
+    samples.mkdir()
+    for md in sorted(examples.rglob("*.md")):
+        shutil.copyfile(md, docs / md.name)
+        kind = invoke(payload, work, "inspect", "--input", "docs/" + md.name)["type"]
+        if kind in seen or kind not in TYPES:
+            raise ValueError(f"Unexpected example {md.name}: {kind}")
+        seen.add(kind)
+        docx = md.with_suffix(".docx")
+        with zipfile.ZipFile(docx) as package:
+            package.getinfo("word/document.xml")
+            if package.testzip():
+                raise RuntimeError(f"Corrupt DOCX: {docx.name}")
+        for src in (md, docx):
+            shutil.copyfile(src, samples / src.name)
+    if seen != TYPES:
+        raise RuntimeError(f"Missing document examples: {TYPES - seen}")
+
+
+def package(stage, output, binary, corpus, build, commit):
+    payload = stage / "payload"
+    prepare(payload, stage / "inspect", binary, corpus)
+    imports = {exe: executable_imports(binary / exe) for exe in EXES}
+    write_json(output / "dependencies.json", imports)
+    base = tomllib.loads((ROOT / "rust/crates/rdgen/Cargo.toml").read_text(encoding="utf-8"))["package"]["version"]
+    version = f"{base}.{build}"
+    previous_version = f"{base}.{build - 1}"
+    metadata = dict(channel="pilot", version=version, commit=commit,
+                    target=TARGET, cargoLock=checksum(payload / "Cargo.lock"))
+    write_json(payload / "pilot-version.json", metadata)
+
+    def try_zip(kind):
+        bundle = output / f"rdgen-pilot-win-x64-{kind}.zip"
+        expected = pack(bundle, payload)
+        extracted = stage / kind
+        with zipfile.ZipFile(bundle) as archive:
+            archive.extractall(extracted)
+        verify(extracted, expected)
+        work = extracted / "Workspace"
+        results = {"cli": exercise_cli(extracted, work)}
+        if kind == "portable":
+            results["gui"] = native_window(extracted / EXES[1], work, output / "native-editor.png")
+        return results, expected
+
+    evidence = dict(metadata)
+    evidence["standalone"], _ = try_zip("cli")
+    shutil.copyfile(binary / EXES[1], payload / EXES[1])
+    shutil.copytree(ROOT / "Assets", payload / "Assets")
+    launcher = (ROOT / "Migration/pilot/Start-Editor.cmd").read_text(encoding="ascii")
+    (payload / "Start-Editor.cmd").write_text(launcher, encoding="ascii", newline="\r\n")
+    # Same native binaries and two package versions. The first is a disposable
+    # installation fixture. Publish only the second installer.
+    write_json(payload / "pilot-version.json", dict(metadata, version=previous_version))
+    manifest(payload)
+    baseline = compile_setup(stage, previous_version).rename(stage / "baseline.exe")
+    write_json(payload / "pilot-version.json", metadata)
+    evidence["portable"], expected = try_zip("portable")
+    current = compile_setup(stage, version)
+    evidence["setup"] = install_cycle(stage, baseline, current, previous_version, version,
+                                      exercise_cli, lambda home: verify(home, expected))
+    for exe in EXES:
+        shutil.copyfile(payload / exe, output / exe)
+    shutil.copyfile(current, output / SETUP)
+    shutil.copytree(payload / "schemas", output / "schemas")
+    shutil.copytree(payload / "examples", output / "examples")
+    write_json(output / "windows-smoke.json", evidence)
+    manifest(output)
+
+
+def main():
+    if os.name != "nt":
+        raise RuntimeError("Installation tests require an isolated Windows x64 runner")
+    build = int(os.environ["GITHUB_RUN_NUMBER"])
+    if not 1 <= build <= 65535:
+        raise ValueError("Build number outside Windows four-part version range")
+    temp = Path(os.environ["RUNNER_TEMP"]).resolve()
+    binary = ROOT / "rust" / "target" / TARGET / "release"
+    corpus = temp / "evidence/corpus/full/rust"
+    destination = temp / "pilot"
+    if destination.exists():
+        raise FileExistsError(destination)
+    commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+    with tempfile.TemporaryDirectory(dir=temp, prefix="pilot-build-") as directory:
+        stage = Path(directory)
+        output = stage / "artifacts"
+        output.mkdir()
+        package(stage, output, binary, corpus, build, commit)
+        # Expose an artifact directory only after all checks have succeeded.
+        output.rename(destination)
+    print(f"Pilot packages verified in {destination}")
+
+
+if __name__ == "__main__":
+    main()
