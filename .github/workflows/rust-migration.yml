@@ -95,6 +95,19 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           node verify.mjs ../../rust/target/x86_64-pc-windows-msvc/release/rdgen.exe | Tee-Object "$env:RUNNER_TEMP/evidence/code-mode.jsonl"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Measure four sizes inside Rune Runtime and capture real editor frames
+        working-directory: .
+        run: |
+          $artifacts = cargo test --locked --manifest-path rust/Cargo.toml -p rdgen-desktop --bin rdgen-desktop --no-run --message-format json
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $exe = $artifacts | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.executable -and $_.target.name -eq 'rdgen-desktop' } | Select-Object -Last 1 -ExpandProperty executable
+          if (!$exe) { throw "No Rune test executable" }
+          cargo build --locked --manifest-path rust/Cargo.toml -p rdgen-desktop --features tooling
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python Migration/rune_probe.py "$env:RUNNER_TEMP/evidence" --bench "$exe"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python rust/crates/rdgen-desktop/capture_editor.py rust/target/debug/rdgen-desktop.exe "$env:RUNNER_TEMP/evidence/screens" --workers 2
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Save cross-client comparisons and test reports
         if: always()
         uses: actions/upload-artifact@v4

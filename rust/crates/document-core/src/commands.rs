@@ -38,6 +38,18 @@ pub enum Command {
     RevisionAppend {
         value: RevisionInput,
     },
+    /// Register a new row with an explicit version, without touching history.
+    #[serde(rename = "revision.register")]
+    RevisionRegister {
+        revision: String,
+        value: RevisionInput,
+    },
+    /// A new, never-imported document can change its identifier before its first save.
+    #[serde(rename = "document.code")]
+    DocumentCode {
+        previous: String,
+        value: String,
+    },
     /// Only the last row is writable. Date and revision number stay locked.
     #[serde(rename = "revision.edit")]
     RevisionEdit {
@@ -304,6 +316,24 @@ impl Document {
                 });
                 (node.field().into(), Some(id))
             }
+            Command::DocumentCode { previous, value } => {
+                if self.imported_source().is_some() || previous != self.doc_id() {
+                    return Err(DomainError::ReadOnly("meta.doc_id".into()));
+                }
+                if value.is_empty()
+                    || value.trim() != value
+                    || value.chars().any(char::is_control)
+                    || value.contains(['/', '\\', ':', '*', '?', '"', '<', '>', '|'])
+                {
+                    return Err(DomainError::Invalid("meta.doc_id".into()));
+                }
+                self.data.metadata.insert("doc_id".into(), value.into());
+                ("meta.doc_id".into(), None)
+            }
+            Command::RevisionRegister { revision, value } => {
+                self.append_revision(value, Some(revision))?;
+                ("body.change_log".into(), None)
+            }
             Command::RevisionEdit { revision, value } => {
                 self.edit_revision(&revision, value)?;
                 ("body.change_log".into(), None)
@@ -313,7 +343,7 @@ impl Document {
                 ("body.change_log".into(), None)
             }
             Command::RevisionAppend { value } => {
-                self.append_revision(value)?;
+                self.append_revision(value, None)?;
                 ("body.change_log".into(), None)
             }
         };

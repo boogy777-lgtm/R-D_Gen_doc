@@ -213,3 +213,39 @@ fn only_last_revision_can_change_and_deleting_it_restores_header() {
     doc.apply(append("05.02.2026", "Автор")).unwrap();
     assert_eq!(doc.revision(), "1");
 }
+
+#[test]
+fn explicit_revision_and_draft_code_preserve_previous_versions() {
+    let mut doc = Document::new("ST", "ST-001").unwrap();
+    let code = json!({"op":"document.code","previous":"ST-001","value":"ST-123"});
+    doc.apply(op(code.clone())).unwrap();
+    assert!(doc.apply(op(code.clone())).is_err());
+    let register = |rev: &str, date: &str| {
+        op(
+            json!({"op":"revision.register","revision":rev,"value":{"date":date,"author":"Автор","reviewer":"Эксперт","description":"Дополнение"}}),
+        )
+    };
+    doc.apply(register("4", "16.12.2026")).unwrap();
+    let before = doc.clone();
+    for invalid in [
+        register("3", "17.12.2026"),
+        register("4", "18.12.2026"),
+        register("7", "31.02.2026"),
+    ] {
+        assert!(doc.apply(invalid).is_err());
+        assert_eq!(doc, before);
+    }
+    doc.apply(register("7", "19.12.2026")).unwrap();
+    assert_eq!(doc.change_log()[0], before.change_log()[0]);
+    assert_eq!(doc.meta("revision"), "7");
+    assert_eq!(doc.meta("effective_date"), "19.12.2026");
+    let mut saved = Document::restore(doc.snapshot().clone(), Some("original")).unwrap();
+    assert!(
+        saved
+            .apply(op(
+                json!({"op":"document.code","previous":"ST-123","value":"ST-345"})
+            ))
+            .is_err()
+    );
+    assert_eq!(saved, doc);
+}

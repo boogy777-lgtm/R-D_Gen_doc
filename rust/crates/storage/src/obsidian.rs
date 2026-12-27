@@ -319,3 +319,97 @@ impl Writer {
         Ok(after.report)
     }
 }
+
+/// Alternate read-only directory chosen by the desktop user. The built-in
+/// sync writer intentionally has no way to address it. No change of process CWD.
+fn external_cards(
+    root: &std::path::Path,
+) -> Result<BTreeMap<(&'static str, String), std::path::PathBuf>> {
+    crate::external_checked(root)?;
+    let mut files = BTreeMap::new();
+    for (group, folder) in GROUPS {
+        let path = root.join(folder);
+        if !path.try_exists()? {
+            continue;
+        }
+        crate::external_checked(&path)?;
+        for entry in fs::read_dir(path)? {
+            let item = entry?;
+            let name = item.file_name().into_string().map_err(|_| Error::Path)?;
+            if !crate::is_markdown(&name) || !crate::safe_name(&name) {
+                continue;
+            }
+            crate::external_checked(&item.path())?;
+            files.insert((group, name), item.path());
+            if files.len() > MAX_ENTRIES {
+                return Err(Error::Limit);
+            }
+        }
+    }
+    if files.is_empty() {
+        return Err(Error::Reference(
+            "Проверьте папку справочников и файлы Markdown.".into(),
+        ));
+    }
+    Ok(files)
+}
+
+pub fn stamp_read_only(root: &std::path::Path) -> Result<String> {
+    let mut stamp = Vec::new();
+    for (name, path) in external_cards(root)? {
+        let meta = fs::metadata(path)?;
+        stamp.push((name, meta.len(), meta.modified()?));
+    }
+    Ok(digest(&serde_json::to_vec(&stamp)?))
+}
+
+pub fn inspect_read_only(root: &std::path::Path) -> Result<Report> {
+    let mut catalogs = BTreeMap::from(GROUPS.map(|(group, _)| (group, Vec::<Row>::new())));
+    let mut codes = BTreeSet::new();
+    let mut hashes = Vec::new();
+    let mut total = 0;
+    for ((group, name), path) in external_cards(root)? {
+        let bytes = crate::external_read(&path, MAX_FILE)?;
+        total += bytes.len();
+        if total > 16 * 1024 * 1024 {
+            return Err(Error::Limit);
+        }
+        let item = row(group, &name, &bytes)?;
+        if !codes.insert((group, item.code.to_uppercase())) {
+            return Err(Error::Reference(name));
+        }
+        hashes.push((group, name, digest(&bytes)));
+        catalogs.get_mut(group).expect("known group").push(item);
+    }
+    for rows in catalogs.values_mut() {
+        rows.sort_by(|a, b| a.code.cmp(&b.code));
+    }
+    Ok(Report {
+        etag: digest(&serde_json::to_vec(&hashes)?),
+        pending: 0,
+        created: 0,
+        customized: vec![],
+        counts: catalogs.iter().map(|(&k, v)| (k, v.len())).collect(),
+        skipped_windows_device: RESERVED,
+        catalogs,
+    })
+}
+
+#[cfg(test)]
+mod external_tests {
+    use super::*;
+    #[test]
+    fn read_only_vault_is_bounded_and_never_provisioned() {
+        let dir = tempfile::tempdir().unwrap();
+        let statuses = dir.path().join("статусы");
+        fs::create_dir(&statuses).unwrap();
+        let file = statuses.join("Согласован.md");
+        fs::write(&file, "Первый").unwrap();
+        let before = inspect_read_only(dir.path()).unwrap();
+        assert_eq!(before.pending, 0);
+        assert_eq!(before.catalogs["statuses"][0].code, "Согласован");
+        fs::write(&file, "Второй").unwrap();
+        assert_ne!(before.etag, inspect_read_only(dir.path()).unwrap().etag);
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+}

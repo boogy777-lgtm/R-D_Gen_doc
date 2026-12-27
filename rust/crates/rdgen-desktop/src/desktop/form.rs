@@ -18,7 +18,11 @@ pub(super) fn input(s: &State, k: &Kit, key: &str, label: &str, rows: usize) -> 
             .build(k)
     } else {
         ui::text_field(buffer, label)
-            .placeholder(label)
+            .placeholder(if key == "author" && !s.config.current.author.is_empty() {
+                &s.config.current.author
+            } else {
+                label
+            })
             .on_edit(move |s: &mut State| s.inputs.get_mut(&bind).expect("bound field"))
             .on_change(move |s: &mut State, _| s.changed(&update))
             .build(k)
@@ -50,7 +54,10 @@ fn collection(s: &State, k: &Kit, log: bool) -> El {
     if log {
         fields = fields
             .child(pair(
-                input(s, k, "date", "Дата (ДД.ММ.ГГГГ)", 1),
+                pair(
+                    input(s, k, "number", "Номер (авто)", 1),
+                    input(s, k, "date", "ДД.ММ.ГГГГ", 1),
+                ),
                 input(s, k, "author", "Автор", 1),
             ))
             .child(pair(
@@ -74,7 +81,13 @@ fn collection(s: &State, k: &Kit, log: bool) -> El {
                 "Добавить термин"
             })
             .disabled(log && s.revision_invalid())
-            .on_press(move |s: &mut State| s.append(log))
+            .on_press(move |s: &mut State| {
+                if log && !s.inputs["number"].text.trim().is_empty() {
+                    s.dialog = Some(super::dialogs::Sheet::Revision);
+                } else {
+                    s.append(log);
+                }
+            })
             .build(k)
             .key("append"),
         ),
@@ -96,7 +109,7 @@ pub(super) fn document(s: &State, k: &Kit) -> El {
     .name("Разделы")
     .style(ui::outline_style(k))
     .on_select(|s: &mut State, id, _| {
-        s.active = id.into();
+        s.select_section(id);
         s.message = Ok(String::new());
     })
     .scroll_bar(true)
@@ -281,6 +294,9 @@ pub(super) fn settings(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
                         value: (!enabled).into(),
                     })
                     .map(|_| String::new());
+                if s.automatic_code && s.message.is_ok() {
+                    s.regenerate();
+                }
             })
             .build(k)
             .key(flag);
@@ -289,6 +305,21 @@ pub(super) fn settings(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         } else {
             check
         });
+    }
+    if s.may_recode() {
+        let mode = if s.automatic_code {
+            "Код формы · авто"
+        } else {
+            "Код формы · вручную"
+        };
+        fields = fields.child(pair(
+            input(s, k, super::CODE, mode, 1),
+            Button::new("Сформировать код")
+                .help("До первой записи. Ручной ввод отключает автоматическое обновление.")
+                .on_press(State::regenerate)
+                .build(k)
+                .key("regenerate"),
+        ));
     }
     let mut heading = row().w_full().center_y().gap(14.).child(
         text(format!("Реквизиты · {label}"))
@@ -311,6 +342,22 @@ pub(super) fn settings(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
             text("Справочники Obsidian")
                 .font(k.ty.text_small)
                 .color(k.c.text_muted),
+        );
+    }
+    heading = heading.child(
+        Button::new("Приложение…")
+            .disabled(s.job.is_some() || s.config.loading.is_busy())
+            .on_press(State::preferences)
+            .build(k)
+            .key("preferences"),
+    );
+    if let Some(error) = &s.config.issue {
+        fields = fields.child(
+            text(error)
+                .color(k.c.danger.fg)
+                .role("alert")
+                .wrap()
+                .w_full(),
         );
     }
     ui::form_panel(k)

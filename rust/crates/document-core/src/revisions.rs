@@ -58,7 +58,11 @@ impl Document {
             .is_some_and(|r| self.synced(r) && r.complete() && r.author == self.meta("author"))
     }
 
-    pub(crate) fn append_revision(&mut self, input: RevisionInput) -> Result<(), DomainError> {
+    pub(crate) fn append_revision(
+        &mut self,
+        input: RevisionInput,
+        requested: Option<String>,
+    ) -> Result<(), DomainError> {
         if self.change_log().last().is_some_and(|r| !self.synced(r)) {
             return Err(DomainError::RevisionDecision);
         }
@@ -69,10 +73,21 @@ impl Document {
             .chain([self.revision()])
             .try_fold(0, |max, r| number(r).map(|n| max.max(n)))
             .ok_or(DomainError::RevisionDecision)?;
-        let revision = max
-            .checked_add(1)
-            .ok_or(DomainError::RevisionDecision)?
-            .to_string();
+        let revision = match requested {
+            None => max
+                .checked_add(1)
+                .ok_or(DomainError::RevisionDecision)?
+                .to_string(),
+            Some(value) => {
+                let n = value
+                    .parse::<u32>()
+                    .map_err(|_| DomainError::Invalid("meta.revision".into()))?;
+                if n <= max || n.to_string() != value {
+                    return Err(DomainError::RevisionDecision);
+                }
+                value
+            }
+        };
         let author = if input.author.is_empty() {
             self.meta("author").to_owned()
         } else {

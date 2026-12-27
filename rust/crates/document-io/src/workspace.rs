@@ -202,7 +202,17 @@ impl Workspace {
         Ok(Some(&origin.file))
     }
 
+    fn ensure_images_bound(&self) -> Result<()> {
+        if self.origin.is_none() && self.doc.imported_source().is_some() {
+            word::visit_images(&self.preview()?, |_| {
+                Err("У копии есть ссылки на изображения. Чтобы не подставить одноимённый файл, перенесите Markdown вместе с изображениями в docs и откройте из списка. Текущие правки можно экспортировать в Markdown.".into())
+            })?;
+        }
+        Ok(())
+    }
+
     pub fn save(&mut self) -> Result<String> {
+        self.ensure_images_bound()?;
         let writer = Writer::acquire().map_err(message)?;
         let profile = template().map_err(message)?;
         let file = if let Some(input) = self.check_origin(&profile)? {
@@ -259,6 +269,7 @@ impl Workspace {
     }
 
     pub fn export_form(&self) -> Result<(String, bool)> {
+        self.ensure_images_bound()?;
         let profile = template().map_err(message)?;
         let input = self.check_origin(&profile)?;
         let id = next_id();
@@ -317,6 +328,7 @@ impl Workspace {
                 storage::checked(&source.file.path).map_err(message)?;
                 Some(markdown::decode(&raw).map_err(message)?)
             }
+            (None, Some(raw)) => Some(markdown::decode(&raw).map_err(message)?),
             (None, None) => None,
             _ => return Err("Проверьте исходный файл черновика.".into()),
         };
@@ -397,5 +409,75 @@ impl Workspace {
             "Для восстановления верните в docs файл {}",
             dest.display()
         ))
+    }
+}
+
+impl Workspace {
+    /// An arbitrary picker path grants read access only. Keep the original
+    /// Markdown for lossless YAML patches, without persisting an external write target.
+    pub fn from_picker(path: &std::path::Path) -> Result<Self> {
+        if !path.is_absolute()
+            || !path
+                .extension()
+                .is_some_and(|x| x.eq_ignore_ascii_case("md"))
+        {
+            return Err("Выберите файл Markdown с расширением .md.".into());
+        }
+        let bytes = storage::external_read(path, 8 * 1024 * 1024)
+            .map_err(|e| format!("Проверьте доступ к файлу и его размер до 8 МиБ. {e}"))?;
+        let source =
+            std::str::from_utf8(&bytes).map_err(|_| "Откройте копию в кодировке UTF-8.")?;
+        let doc = markdown::decode(source)
+            .map_err(|e| format!("Проверьте заголовок YAML и разделы документа. {e}"))?;
+        Ok(Self::imported(doc))
+    }
+
+    /// The OS Save dialog returns a single destination. Markdown keeps its
+    /// links verbatim. Word goes through the same validated release as the CLI.
+    pub fn export_copy(&self, path: &std::path::Path, word: bool) -> Result<()> {
+        let expected = if word { "docx" } else { "md" };
+        if !path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case(expected))
+        {
+            return Err(format!("Выберите новое имя с расширением .{expected}."));
+        }
+        if path.try_exists().map_err(message)? {
+            return Err("Файл уже существует. Выберите другое имя или папку.".into());
+        }
+        let bytes = if word {
+            self.ensure_images_bound()?;
+            let profile = template().map_err(message)?;
+            let input = self.check_origin(&profile)?;
+            let id = next_id();
+            let dir = format!("out/{id}");
+            let job = prepare(
+                &id,
+                digest(id.as_bytes()),
+                &self.doc,
+                input,
+                &profile,
+                Target::Release(&dir),
+            )
+            .map_err(message)?;
+            let _guard = Writer::acquire().map_err(message)?;
+            let current = template().map_err(message)?;
+            if current != profile {
+                return Err("Шаблон изменился. Повторите выпуск.".into());
+            }
+            self.check_origin(&current)?;
+            for image in job.images.values() {
+                if digest(&storage::read(&image.path, storage::MAX_IMAGE).map_err(message)?)
+                    != image.sha256
+                {
+                    return Err("Изображение изменилось. Повторите выпуск.".into());
+                }
+            }
+            job.binary.ok_or("Проверьте настройки Word.")?
+        } else {
+            self.preview()?.into_bytes()
+        };
+        storage::export_copy(path, &bytes)
+            .map_err(|e| format!("Выберите свободное имя в доступной для записи папке. {e}"))
     }
 }

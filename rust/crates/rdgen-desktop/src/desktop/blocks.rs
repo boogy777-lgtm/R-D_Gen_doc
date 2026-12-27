@@ -99,7 +99,7 @@ impl State {
 
     pub(super) fn focus_block(&mut self, id: String, tx: &mut Tx) {
         self.fill_tree();
-        self.active = id;
+        self.select_section(&id);
         self.tree.select(&self.active);
         self.tree.reveal(&self.active, tx);
         self.schedule_draft();

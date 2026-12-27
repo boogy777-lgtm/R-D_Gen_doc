@@ -6,6 +6,9 @@ mod files;
 mod form;
 mod history;
 mod jobs;
+mod picker;
+mod preferences;
+mod preview;
 mod references;
 mod structure;
 mod view;
@@ -18,7 +21,8 @@ use serde_json::json;
 use std::collections::BTreeMap;
 
 const TERM: [&str; 2] = ["term", "definition"];
-const REVISION: [&str; 4] = ["date", "author", "reviewer", "description"];
+const REVISION: [&str; 5] = ["date", "author", "reviewer", "description", "number"];
+const CODE: &str = "meta.doc_id";
 const PURPOSE: &str = "body.purpose";
 const SCOPE: &str = "body.scope";
 const TITLE: &str = "meta.title";
@@ -28,6 +32,7 @@ const LOG: &str = "body.change_log";
 enum Action {
     Recover(Box<drafts::Resumed>),
     Open(crate::workspace::Saved),
+    Import(std::path::PathBuf),
     Trash(crate::workspace::Saved),
     New(String, String),
     Remove(NodeId),
@@ -40,6 +45,7 @@ struct State {
     drafts: drafts::Drafts,
     workspace: Workspace,
     references: references::References,
+    config: preferences::Preferences,
     light: Kit,
     dark: Kit,
     override_dark: Option<bool>,
@@ -47,13 +53,18 @@ struct State {
     tab: usize,
     tree: TreeModel<String>,
     active: String,
+    section_moves: [bool; 4],
+    automatic_code: bool,
     last_field: Option<String>,
     inputs: BTreeMap<String, TextEdit>,
     rejected: BTreeMap<String, String>,
     files: files::Files,
     preview: TextEdit,
+    pages: preview::Pages,
+    preview_revision: Option<u64>,
     message: Result<String, String>,
     pending: Option<Action>,
+    after_save: Option<Action>,
     wake: Waker,
     job: Option<jobs::Job>,
     read: rune::Latest<Result<jobs::Read, String>>,
@@ -67,6 +78,7 @@ impl Default for State {
             drafts: drafts::Drafts::default(),
             workspace: Workspace::default(),
             references: references::References::default(),
+            config: Default::default(),
             light: ui::theme(false),
             dark: ui::theme(true),
             override_dark: None,
@@ -74,13 +86,18 @@ impl Default for State {
             tab: 0,
             tree: TreeModel::new(),
             active: PURPOSE.into(),
+            section_moves: [false; 4],
+            automatic_code: false,
             last_field: None,
             inputs: BTreeMap::new(),
             rejected: BTreeMap::new(),
             files: files::Files::default(),
             preview: TextEdit::default(),
+            pages: preview::Pages::default(),
+            preview_revision: None,
             message: Ok(String::new()),
             pending: None,
+            after_save: None,
             wake: std::sync::Arc::new(|| {}),
             job: None,
             read: rune::Latest::default(),
@@ -112,16 +129,10 @@ impl State {
                 self.inputs.insert(field.key.into(), TextEdit::new(value));
             }
         }
+        self.automatic_code = false;
+        self.inputs.insert(CODE.into(), TextEdit::new(doc.doc_id()));
         for key in TERM.into_iter().chain(REVISION) {
             self.inputs.insert(key.into(), TextEdit::default());
-        }
-        for section in doc.sections() {
-            self.inputs.insert(
-                format!("{}.title", section.id),
-                TextEdit::new(&section.title),
-            );
-            self.inputs
-                .insert(format!("{}.body", section.id), TextEdit::new(&section.body));
         }
         self.bind_blocks();
         self.bind_revision();
@@ -129,6 +140,33 @@ impl State {
         self.tree.select(&self.active);
         self.tab = 0;
         self.preview = TextEdit::default();
+        self.preview_revision = None;
+        self.pages = preview::Pages::default();
+    }
+
+    // The tree is already virtualized. Allocate editable buffers only for
+    // visited sections and keep those buffers until this document is closed.
+    fn select_section(&mut self, id: &str) {
+        self.active = id.into();
+        if !id.starts_with('s') {
+            return;
+        }
+        use document_core::Direction::*;
+        self.section_moves =
+            [Up, Down, Outdent, Indent].map(|d| self.workspace.document().can_move(id, d));
+        let title = format!("{id}.title");
+        if !self.inputs.contains_key(&title)
+            && let Some(section) = self
+                .workspace
+                .document()
+                .sections()
+                .iter()
+                .find(|s| s.id == id)
+        {
+            self.inputs.insert(title, TextEdit::new(&section.title));
+            self.inputs
+                .insert(format!("{id}.body"), TextEdit::new(&section.body));
+        }
     }
 
     fn fill_tree(&mut self) {
@@ -189,7 +227,16 @@ impl State {
         }
         self.schedule_draft();
         self.message = Ok(String::new());
+        if key == CODE {
+            self.automatic_code = false;
+            self.apply_code();
+            return;
+        }
         if TERM.contains(&key) || REVISION.contains(&key) || key == blocks::LINK {
+            if REVISION.contains(&key) && self.dirty() {
+                self.message =
+                    Ok("Номер, дата и автор изменятся вместе после добавления строки ЛРИ.".into());
+            }
             if !self.dirty() {
                 self.reset_draft(None, false);
             }
@@ -223,6 +270,18 @@ impl State {
         match self.workspace.apply(cmd) {
             Ok(_) => {
                 self.rejected.remove(key);
+                if self.automatic_code
+                    && matches!(
+                        key,
+                        "meta.department"
+                            | "meta.division_code"
+                            | "meta.discipline_code"
+                            | "meta.index_code"
+                            | "meta.language_code"
+                    )
+                {
+                    self.regenerate();
+                }
                 if let Some((node, "title")) = blocks::address(key) {
                     self.update_label(node);
                 }
@@ -265,7 +324,7 @@ impl State {
                 self.fill_tree();
                 self.tree.select(&id);
                 self.tree.reveal(&id, tx);
-                self.active = id;
+                self.select_section(&id);
                 self.message = Ok(String::new());
                 let heading = format!("field-{heading}");
                 tx.focus(heading.clone(), true);
@@ -282,13 +341,24 @@ impl State {
             return;
         }
         let cmd = if log {
-            Command::RevisionAppend {
-                value: RevisionInput {
-                    date: value("date"),
-                    author: value("author"),
-                    reviewer: value("reviewer"),
-                    description: value("description"),
-                },
+            let mut author = value("author");
+            if author.trim().is_empty() {
+                author = self.config.current.author.clone();
+            }
+            let input = RevisionInput {
+                date: value("date"),
+                author,
+                reviewer: value("reviewer"),
+                description: value("description"),
+            };
+            let revision = value("number");
+            if revision.trim().is_empty() {
+                Command::RevisionAppend { value: input }
+            } else {
+                Command::RevisionRegister {
+                    revision,
+                    value: input,
+                }
             }
         } else {
             Command::Add {
@@ -335,6 +405,7 @@ impl State {
     fn confirm(&mut self, tx: &mut Tx) {
         match self.pending.take() {
             Some(Action::Open(row)) => self.open_file(row),
+            Some(Action::Import(path)) => self.import_copy(path),
             Some(Action::Trash(row)) => self.trash(row),
             Some(Action::New(kind, id)) => self.new_file(kind, id),
             Some(Action::RemoveRevision(revision)) => self.delete_revision(revision, tx),
@@ -419,12 +490,11 @@ fn scene(state: &mut State, tab: usize) {
             .expect("appendix fixture");
     }
     state.bind();
-    state.active = match tab {
+    state.select_section(match tab {
         4 => "a1.t1",
         5 => LOG,
         _ => "s4.1",
-    }
-    .into();
+    });
     state.tree.select(&state.active);
     if tab == 2 {
         let doc = state.workspace.document();
@@ -444,6 +514,9 @@ fn scene(state: &mut State, tab: usize) {
         state.set_tab(if tab >= 4 { 0 } else { tab });
         match tab {
             6 => state.dialog = Some(dialogs::Sheet::About),
+            8 => state.dialog = Some(dialogs::Sheet::File),
+            9 => state.preferences(),
+            10 => state.dialog = Some(dialogs::Sheet::Templates),
             7 => {
                 state.release = Some("out/ST-001-r1/ST-001.docx".into());
                 state.dialog = Some(dialogs::Sheet::Release);
@@ -467,15 +540,19 @@ fn app() -> App<State> {
             ("editor-log", |s| scene(s, 5)),
             ("editor-about", |s| scene(s, 6)),
             ("editor-release", |s| scene(s, 7)),
+            ("editor-file", |s| scene(s, 8)),
+            ("editor-preferences", |s| scene(s, 9)),
+            ("editor-templates", |s| scene(s, 10)),
         ],
         setup: Some(|s: &mut State, wake| {
             if s.references.rows.is_empty() {
-                s.references.start(wake.clone());
+                s.config.loading.set_waker(wake.clone());
+                s.reload_config();
             }
             s.read.set_waker(wake.clone());
             s.wake = wake;
         }),
-        poll: Some(|s, _, tx| s.references.poll() | s.poll(tx)),
+        poll: Some(|s, _, tx| s.poll_config() | s.references.poll() | s.poll(tx)),
         ..AppSpec::new(
             "Генератор документации",
             (1100., 720.),

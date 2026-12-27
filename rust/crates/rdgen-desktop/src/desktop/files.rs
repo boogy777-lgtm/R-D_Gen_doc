@@ -66,9 +66,8 @@ impl Files {
 }
 
 impl State {
-    fn propose(&mut self, tx: &mut Tx) {
+    fn suggestion(&self, kind: &str, reserve_current: bool) -> String {
         let doc = self.workspace.document();
-        let kind = self.files.kind.as_deref().unwrap_or("ST");
         let name = doc.meta("department");
         let department = self.references.rows.get("departments").and_then(|rows| {
             rows.iter()
@@ -76,17 +75,69 @@ impl State {
                 .map(|r| r.parent.as_deref().unwrap_or(&r.code))
         });
         let mut taken = std::collections::BTreeSet::new();
-        taken.insert(doc.doc_id().to_uppercase());
+        if reserve_current {
+            taken.insert(doc.doc_id().to_uppercase());
+        }
         for row in &self.files.list {
             taken.insert(row.id.to_uppercase());
             if let Some(stem) = std::path::Path::new(&row.path).file_stem() {
                 taken.insert(stem.to_string_lossy().to_uppercase());
             }
         }
-        let suggestion = (1..)
+        (1..)
             .map(|seq| doc.proposed_id(kind, department, seq))
             .find(|id| !taken.contains(&id.to_uppercase()))
-            .expect("one free code");
+            .expect("one free code")
+    }
+
+    pub(super) fn may_recode(&self) -> bool {
+        self.workspace.path().is_none()
+            && self.drafts.source.is_none()
+            && self.workspace.document().imported_source().is_none()
+            && self.job.is_none()
+    }
+
+    pub(super) fn regenerate(&mut self) {
+        if !self.may_recode() {
+            return;
+        }
+        let value = self.suggestion(self.workspace.document().doc_type(), false);
+        if self.inputs[super::CODE].text != value {
+            self.inputs.insert(super::CODE.into(), TextEdit::new(value));
+            self.schedule_draft();
+            self.apply_code();
+        }
+        self.automatic_code = true;
+    }
+
+    pub(super) fn apply_code(&mut self) {
+        let id = self.inputs[super::CODE].text.clone();
+        let change = if self.may_recode()
+            && storage::safe_name(&id)
+            && storage::safe_name(&format!("{id}.docx"))
+        {
+            self.workspace
+                .apply(document_core::Command::DocumentCode {
+                    previous: self.workspace.document().doc_id().into(),
+                    value: id,
+                })
+                .map(|_| ())
+        } else {
+            Err("Проверьте код документа и длину имени файла.".to_owned())
+        };
+        match change {
+            Ok(()) => {
+                self.rejected.remove(super::CODE);
+            }
+            Err(error) => {
+                self.rejected.insert(super::CODE.into(), error.clone());
+                self.message = Err(error);
+            }
+        }
+    }
+
+    fn propose(&mut self, tx: &mut Tx) {
+        let suggestion = self.suggestion(self.files.kind.as_deref().unwrap_or("ST"), true);
         self.files.code = TextEdit::new(suggestion);
         tx.focus("new-id", true);
         tx.select_all_text("new-id");
@@ -142,11 +193,8 @@ pub(super) fn render(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
                 .get("types")
                 .and_then(|rows| rows.iter().find(|r| r.code == code));
             let opt = ui::SelectOption::new(code, code);
-            if let Some(row) = name {
-                opt.detail(&row.label)
-            } else {
-                opt
-            }
+            let label = name.map(|r| r.label.as_str()).unwrap_or(code);
+            opt.detail(format!("{} · {label}", level(code)))
         }),
     )
     .label("Тип документа")
@@ -323,4 +371,61 @@ pub(super) fn render(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         )
         .on_close(|s: &mut State| s.files.menu = None)
         .build(k, layer)
+}
+
+fn level(kind: &str) -> String {
+    let n = document_io::templates::hms_level(kind);
+    if n < 0 {
+        "Вне HMS".into()
+    } else {
+        format!("HMS {n}")
+    }
+}
+
+pub(super) fn templates_page(s: &State, k: &Kit) -> El {
+    let mut fields = rune::col().w_full().gap(6.);
+    for &kind in document_core::TYPES {
+        let profile = s.config.profiles.iter().find(|p| p.doc_type == kind);
+        let source = match profile.map(|p| p.name.as_str()) {
+            Some("synthetic") => "Тестовый шаблон",
+            Some(name) => name,
+            None => "Встроенная форма",
+        };
+        fields = fields.child(
+            row()
+                .w_full()
+                .gap(10.)
+                .center_y()
+                .child(
+                    Button::new(format!("{kind} · {}", level(kind)))
+                        .disabled(s.config.loading.is_busy() || s.read.is_busy())
+                        .on_press(move |s: &mut State, tx: &mut Tx| {
+                            s.files.kind = Some(kind.into());
+                            s.dialog = None;
+                            s.propose(tx);
+                        })
+                        .build(k)
+                        .key(format!("template-{kind}"))
+                        .w(146.),
+                )
+                .child(
+                    text(source)
+                        .font(k.ty.text_small)
+                        .color(k.c.text_muted)
+                        .min_w(0.)
+                        .grow(1.)
+                        .truncate_fade(),
+                ),
+        );
+    }
+    if let Some(e) = &s.config.issue {
+        fields = fields.child(
+            text(e)
+                .color(k.c.danger.fg)
+                .role("alert")
+                .truncate_fade()
+                .w_full(),
+        );
+    }
+    fields
 }

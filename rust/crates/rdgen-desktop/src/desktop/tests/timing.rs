@@ -1,12 +1,15 @@
-//! Optional Release probe. Run a fresh test process per size in a disposable directory.
+//! Optional allocation and latency probe. Run a fresh test process per size in a disposable directory.
 //! Includes real Rune layout and events. Excludes GPU present and OS startup.
 use super::*;
+use stats_alloc::{INSTRUMENTED_SYSTEM, Region, StatsAlloc};
+#[global_allocator]
+static ALLOC: &StatsAlloc<std::alloc::System> = &INSTRUMENTED_SYSTEM;
 
-fn rss_kib() -> Option<usize> {
+fn memory_kib(key: &str) -> Option<usize> {
     let status = fs::read_to_string("/proc/self/status").ok()?;
     status
         .lines()
-        .find(|line| line.starts_with("VmRSS:"))?
+        .find(|line| line.starts_with(key))?
         .split_whitespace()
         .nth(1)?
         .parse()
@@ -37,13 +40,32 @@ fn rune_session() {
     for cmd in serde_json::from_value::<Vec<Command>>(job["ops"].clone()).unwrap() {
         ws.apply(cmd).unwrap();
     }
+    // Build the fixture outside the measured path. Avoid O(n²) setup at 5000 rows.
+    use std::fmt::Write;
+    let mut extra = String::new();
     for i in 0..count {
-        ws.apply(Command::Add {field:"body.sections".into(),parent_id:Some("s4".into()),reference:None,value:json!({"title":format!("Канал {i}"),"body":"Проверка сигнала с датчика давления."})}).unwrap();
+        writeln!(
+            &mut extra,
+            "## 4.{} Канал {i}\n\nПроверка сигнала с датчика давления.\n",
+            i + 2
+        )
+        .unwrap();
     }
     let file = ws.save().unwrap();
+    let source = fs::read_to_string(&file).unwrap();
+    let offset = source.find("## 5 ").unwrap();
+    let mut seeded = source;
+    seeded.insert_str(offset, &extra);
+    fs::write(&file, seeded).unwrap();
+    let sections = ws.document().sections().len() + count;
     drop(ws);
     let mut samples = Vec::new();
-    for i in 0..10 {
+    let iterations: usize = std::env::var("RDGEN_SAMPLES")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(20);
+    for i in 0..=iterations {
+        let reg = Region::new(ALLOC);
         let start = Instant::now();
         rt.update(|s, _| {
             s.workspace.open(&file).unwrap();
@@ -51,28 +73,44 @@ fn rune_session() {
         });
         settle(&mut rt);
         let open = us(start);
+        let open_alloc = reg.change().allocations;
+        assert_eq!(rt.state.workspace.document().sections().len(), sections);
         click(&mut rt, "field-meta.title");
         let start = Instant::now();
-        key(&mut rt, Key::Text("Я".into()));
+        let reg = Region::new(ALLOC);
+        rt.key(KeyEvent {
+            mods: Mods::default(),
+            key: Key::Text("Я".into()),
+        });
+        let event = us(start);
+        let event_alloc = reg.change().allocations;
+        settle(&mut rt);
         let input = us(start);
+        let input_stats = reg.change();
         assert!(rt.state.workspace.document().title().contains('Я'));
         let start = Instant::now();
+        let reg = Region::new(ALLOC);
         tab(&mut rt, 3);
         until(&mut rt, |s| !s.preview.text.is_empty());
         let preview = us(start);
+        let preview_alloc = reg.change().allocations;
         assert!(rt.state.preview.text.contains('Я'));
         let start = Instant::now();
+        let reg = Region::new(ALLOC);
         let md = rt.state.workspace.preview().unwrap();
         let markdown = us(start);
+        let markdown_alloc = reg.change().allocations;
         let start = Instant::now();
+        let reg = Region::new(ALLOC);
         let (docx, _) = rt.state.workspace.export_form().unwrap();
         let release = us(start);
+        let release_alloc = reg.change().allocations;
         assert_eq!(
             fs::read_to_string(Path::new(&docx).with_extension("md")).unwrap(),
             md
         );
         if i > 0 {
-            samples.push(json!({"open":open,"input":input,"preview":preview,"markdown":markdown,"release":release,"rss":rss_kib()}));
+            samples.push(json!({"open":open,"input":input,"preview":preview,"markdown":markdown,"release":release,"rss":memory_kib("VmRSS:"),"peak_kib":memory_kib("VmHWM:"),"event":event,"event_alloc":event_alloc,"input_alloc":input_stats.allocations,"input_realloc":input_stats.reallocations,"input_bytes":input_stats.bytes_allocated,"open_alloc":open_alloc,"preview_alloc":preview_alloc,"markdown_alloc":markdown_alloc,"release_alloc":release_alloc}));
         }
     }
     println!(
