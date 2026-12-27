@@ -14,9 +14,9 @@ if (args[0] == "seed")
 }
 
 var (reopened, content) = await DocumentRepository.LoadByDocIdAsync(metadata.DocId)
-    ?? throw new InvalidOperationException("Missing ST draft.");
+    ?? throw new InvalidOperationException("Missing draft.");
 
-if (metadata.DocId is not ("ST-001" or "ST-002" or "ST-003")
+if ((metadata.DocId is not ("ST-001" or "ST-002" or "ST-003") && metadata.DocId != $"{metadata.DocType}-010")
     || reopened.DocId != metadata.DocId || reopened.DocType != metadata.DocType
     || reopened.Title != metadata.Title || reopened.DepartmentName != metadata.DepartmentName
     || reopened.Status != metadata.Status || reopened.Revision != metadata.Revision

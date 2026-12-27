@@ -93,32 +93,29 @@ pub fn batch(
                 }
                 (field.clone(), reference.take())
             }
-            Command::Edit { id, .. } | Command::Remove { id } => {
+            Command::Edit { id, .. } | Command::Move { id, .. } | Command::Remove { id } => {
                 if let Some(resolved) = names.get(id) {
                     id.clone_from(resolved);
                 }
                 (id.clone(), None)
             }
-            Command::RevisionAppend { .. } => ("body.change_log".into(), None),
+            Command::RevisionAppend { .. }
+            | Command::RevisionEdit { .. }
+            | Command::RevisionRemove { .. } => ("body.change_log".into(), None),
             Command::Set { field, .. } | Command::ExtraSet { field, .. } => (field.clone(), None),
         };
-        let deleting = matches!(operation, Command::Remove { .. });
+        let renumber = matches!(operation, Command::Remove { .. } | Command::Move { .. });
         let change = document.apply(operation).map_err(|error| Rejected {
             index,
             field,
             error,
         })?;
-        if deleting
-            && let Some(deleted) = change.id.as_ref().and_then(|id| id.parse::<NodeId>().ok())
-        {
+        if renumber {
             names.retain(|_, id| {
-                let Ok(current) = id.parse::<NodeId>() else {
-                    return true;
-                };
-                let Some(next) = current.after_remove(deleted) else {
+                let Some(next) = change.after(id) else {
                     return false;
                 };
-                *id = next.to_string();
+                *id = next;
                 true
             });
         }

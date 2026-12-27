@@ -42,7 +42,7 @@ const fn field(
 }
 
 const SET: &[&str] = &["set"];
-const ROW: &[&str] = &["add", "edit", "remove"];
+const ROW: &[&str] = &["add", "edit", "move", "remove"];
 const APPEND: &[&str] = &["revision.append"];
 const EXTRA: &[&str] = &["extra.set"];
 // Required means required for a release. Identity comes from source.new, revisions from the log.
@@ -93,7 +93,7 @@ const FIELDS: &[FieldSpec] = &[
         "body.sections",
         Sections,
         true,
-        &["add", "edit"],
+        ROW,
         "Опишите содержание раздела",
     ),
     field(
@@ -128,7 +128,7 @@ const FIELDS: &[FieldSpec] = &[
         "body.change_log",
         Revisions,
         true,
-        APPEND,
+        &["revision.append", "revision.edit", "revision.remove"],
         "Добавьте строку ЛРИ через вкладку «Настройки»",
     ),
     field(

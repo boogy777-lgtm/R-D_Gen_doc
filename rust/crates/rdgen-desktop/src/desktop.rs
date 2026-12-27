@@ -3,7 +3,9 @@ mod blocks;
 mod drafts;
 mod files;
 mod form;
+mod history;
 mod references;
+mod structure;
 mod view;
 
 use crate::{brand::Brand, workspace::Workspace};
@@ -31,6 +33,8 @@ enum Action {
     Open(String),
     New(String, String),
     Remove(NodeId),
+    RemoveSection(String),
+    RemoveRevision(String),
     Quit,
 }
 
@@ -45,6 +49,7 @@ struct State {
     tab: usize,
     tree: TreeModel<String>,
     active: String,
+    last_field: Option<String>,
     inputs: BTreeMap<String, TextEdit>,
     rejected: BTreeMap<String, String>,
     files: files::Files,
@@ -68,6 +73,7 @@ impl Default for State {
             tab: 0,
             tree: TreeModel::new(),
             active: PURPOSE.into(),
+            last_field: None,
             inputs: BTreeMap::new(),
             rejected: BTreeMap::new(),
             files: files::Files::default(),
@@ -85,6 +91,7 @@ impl Default for State {
 impl State {
     fn bind(&mut self) {
         self.inputs.clear();
+        self.last_field = None;
         self.rejected.clear();
         self.active = PURPOSE.into();
         let doc = self.workspace.document();
@@ -108,6 +115,7 @@ impl State {
                 .insert(format!("{}.body", section.id), TextEdit::new(&section.body));
         }
         self.bind_blocks();
+        self.bind_revision();
         self.fill_tree();
         self.tree.select(&self.active);
         self.tab = 0;
@@ -182,6 +190,9 @@ impl State {
     }
 
     fn changed(&mut self, key: &str) {
+        if self.last_field.as_deref() != Some(key) {
+            self.last_field = Some(key.into());
+        }
         self.schedule_draft();
         self.message = Ok(String::new());
         if TERM.contains(&key) || REVISION.contains(&key) || key == blocks::LINK {
@@ -189,6 +200,9 @@ impl State {
                 self.reset_draft(None, false);
             }
             return;
+        }
+        if key.starts_with("last.") {
+            return self.edit_revision(key);
         }
         let value = self.inputs[key].text.clone();
         let cmd = if let Some((node, part)) = blocks::address(key) {
@@ -269,6 +283,10 @@ impl State {
 
     fn append(&mut self, log: bool) {
         let value = |k: &str| self.inputs[k].text.clone();
+        if log && self.revision_invalid() {
+            self.message = Err("Сначала исправьте поля последней редакции.".into());
+            return;
+        }
         let cmd = if log {
             Command::RevisionAppend {
                 value: RevisionInput {
@@ -289,7 +307,9 @@ impl State {
         match self.workspace.apply(cmd) {
             Ok(_) => {
                 self.schedule_draft();
-                if !log {
+                if log {
+                    self.bind_revision();
+                } else {
                     self.bind_blocks();
                 }
                 for key in if log { &REVISION[..] } else { &TERM[..] } {
@@ -321,9 +341,11 @@ impl State {
         let result = match self.pending.take() {
             Some(Action::Open(path)) => self.workspace.open(&path),
             Some(Action::New(kind, id)) => self.workspace.create_typed(&kind, &id),
+            Some(Action::RemoveRevision(revision)) => return self.delete_revision(revision, tx),
+            Some(Action::RemoveSection(id)) => return self.delete_section(id, tx),
             Some(Action::Remove(node)) => return self.remove_block(node, tx),
             Some(Action::Quit) => return self.discard_and_quit(tx),
-            Some(Action::Recover(draft)) => return self.recover_draft(*draft),
+            Some(Action::Recover(draft)) => return self.recover_draft(*draft, tx),
             None => return,
         };
         match result {

@@ -99,3 +99,78 @@ impl Document {
         Ok(())
     }
 }
+
+/// Only the three writable columns from the Avalonia change log template.
+#[derive(Debug, Default, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RevisionEdit {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub author: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reviewer: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+}
+
+impl Document {
+    fn writable_revision(&self, revision: &str) -> Result<&Revision, DomainError> {
+        let row = self.change_log().last().ok_or(DomainError::NotFound)?;
+        if row.revision != revision {
+            return Err(DomainError::ReadOnly("body.change_log".into()));
+        }
+        if !self.synced(row) {
+            return Err(DomainError::RevisionDecision);
+        }
+        Ok(row)
+    }
+
+    pub(crate) fn edit_revision(
+        &mut self,
+        revision: &str,
+        value: RevisionEdit,
+    ) -> Result<(), DomainError> {
+        self.writable_revision(revision)?;
+        let fields = [&value.author, &value.reviewer, &value.description];
+        if fields.iter().all(|v| v.is_none())
+            || fields
+                .into_iter()
+                .flatten()
+                .any(|v| v.trim().is_empty() || v.contains(['|', '\r', '\n']))
+        {
+            return Err(DomainError::Invalid("body.change_log".into()));
+        }
+        let row = self.data.change_log.last_mut().expect("checked above");
+        if let Some(author) = value.author {
+            self.data
+                .metadata
+                .insert("author".into(), author.as_str().into());
+            row.author = author;
+        }
+        if let Some(reviewer) = value.reviewer {
+            row.reviewer = reviewer;
+        }
+        if let Some(description) = value.description {
+            row.description = description;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn remove_revision(&mut self, revision: &str) -> Result<(), DomainError> {
+        self.writable_revision(revision)?;
+        self.data.change_log.pop();
+        // Keep the header consistent so a subsequent append is still possible.
+        // Avalonia removes just the row, leaving the old date/number behind.
+        let last = self.data.change_log.last();
+        for (key, value) in [
+            ("revision", last.map(|row| &row.revision)),
+            ("effective_date", last.map(|row| &row.date)),
+            ("author", last.map(|row| &row.author)),
+        ] {
+            let text = value
+                .map(String::as_str)
+                .unwrap_or_else(|| crate::catalog::default_text(key));
+            self.data.metadata.insert(key.into(), text.into());
+        }
+        Ok(())
+    }
+}

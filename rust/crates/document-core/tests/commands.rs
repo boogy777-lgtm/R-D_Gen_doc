@@ -161,3 +161,55 @@ fn malformed_collection_operations_are_atomic() {
         assert_eq!(doc, before);
     }
 }
+
+#[test]
+fn only_last_revision_can_change_and_deleting_it_restores_header() {
+    let mut doc = Document::new("ST", "A").unwrap();
+    let append = |date: &str, author: &str| {
+        op(
+            json!({"op":"revision.append","value":{"date":date,"author":author,"description":"Описание","reviewer":"Р"}}),
+        )
+    };
+    doc.apply(append("01.01.2026", "Первый")).unwrap();
+    let first = doc.clone();
+    doc.apply(append("03.02.2026", "Второй")).unwrap();
+    let before = doc.clone();
+    for bad in [
+        json!({"op":"revision.edit","revision":"1","value":{"description":"Другое"}}),
+        json!({"op":"revision.remove","revision":"1"}),
+        json!({"op":"revision.edit","revision":"2","value":{}}),
+        json!({"op":"revision.edit","revision":"2","value":{"author":"Третий","reviewer":" "}}),
+        json!({"op":"revision.edit","revision":"2","value":{"description":"A|B"}}),
+    ] {
+        assert!(doc.apply(op(bad)).is_err());
+        assert_eq!(doc, before);
+    }
+    for value in [
+        json!({"date":"новая"}),
+        json!({"revision":"9"}),
+        json!({"author":null}),
+        json!(["X", "Y", "Z"]),
+    ] {
+        assert!(
+            serde_json::from_value::<Command>(
+                json!({"op":"revision.edit","revision":"2","value":value})
+            )
+            .is_err()
+        );
+    }
+    doc.apply(op(json!({"op":"revision.edit","revision":"2","value":{"author":"Третий","description":"Другое"}}))).unwrap();
+    assert_eq!(doc.meta("author"), "Третий");
+    assert_eq!(doc.change_log()[1].description, "Другое");
+    assert_eq!(doc.change_log()[1].reviewer, "Р");
+    assert_eq!(doc.change_log()[0], first.change_log()[0]);
+    assert!(!doc.missing().contains(&"body.change_log"));
+    doc.apply(op(json!({"op":"revision.remove","revision":"2"})))
+        .unwrap();
+    assert_eq!(doc, first);
+    doc.apply(op(json!({"op":"revision.remove","revision":"1"})))
+        .unwrap();
+    assert_eq!(doc, Document::new("ST", "A").unwrap());
+    assert!(doc.missing().contains(&"body.change_log"));
+    doc.apply(append("05.02.2026", "Автор")).unwrap();
+    assert_eq!(doc.revision(), "1");
+}

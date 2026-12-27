@@ -1,14 +1,16 @@
 //! Shared document state. Clients edit exclusively through Document::apply.
 mod catalog;
 mod commands;
+mod movement;
 mod nodes;
 mod revisions;
 mod starter;
 
 pub use catalog::{FieldKind, FieldSpec, catalog};
 pub use commands::{ChangeSet, Command, DomainError};
+pub use movement::Direction;
 pub use nodes::NodeId;
-pub use revisions::{Revision, RevisionInput};
+pub use revisions::{Revision, RevisionEdit, RevisionInput};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 pub use starter::TYPES;

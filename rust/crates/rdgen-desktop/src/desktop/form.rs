@@ -5,6 +5,7 @@ use rune::{El, Tx, col, el, row, text};
 
 pub(super) fn input(s: &State, k: &Kit, key: &str, label: &str, rows: usize) -> El {
     let buffer = &s.inputs[key];
+    let focus_key = key.to_owned();
     let bind = key.to_owned();
     let update = key.to_owned();
     let field = if rows > 1 {
@@ -26,7 +27,13 @@ pub(super) fn input(s: &State, k: &Kit, key: &str, label: &str, rows: usize) -> 
         k,
         label,
         s.rejected.get(key).map(String::as_str),
-        field.key(format!("field-{key}")),
+        field
+            .key(format!("field-{key}"))
+            .chain_on_focus_within_change(move |s: &mut State, focused, _| {
+                if focused {
+                    s.last_field = Some(focus_key.clone());
+                }
+            }),
     )
 }
 
@@ -39,7 +46,6 @@ pub(super) fn pair(left: El, right: El) -> El {
 }
 
 fn collection(s: &State, k: &Kit, log: bool) -> El {
-    let doc = s.workspace.document();
     let mut fields = col().w_full().gap(12.);
     if log {
         fields = fields
@@ -67,24 +73,14 @@ fn collection(s: &State, k: &Kit, log: bool) -> El {
             } else {
                 "Добавить термин"
             })
+            .disabled(log && s.revision_invalid())
             .on_press(move |s: &mut State| s.append(log))
             .build(k)
             .key("append"),
         ),
     );
     if log {
-        for entry in doc.change_log().iter().rev() {
-            fields = fields.child(
-                text(format!(
-                    "Ред. {}   ·   {}   ·   {}   ·   {}\n{}",
-                    entry.revision, entry.date, entry.author, entry.reviewer, entry.description
-                ))
-                .font(k.ty.text_small)
-                .color(k.c.text_muted)
-                .wrap()
-                .w_full(),
-            );
-        }
+        fields = fields.child(super::history::revisions(s, k));
     } else {
         fields = fields.child(super::blocks::terms(s, k));
     }
@@ -141,29 +137,26 @@ pub(super) fn document(s: &State, k: &Kit) -> El {
         .min_w(0.)
         .child(input(s, k, TITLE, "Название документа", 1))
         .child(ui::scroll_view(k, fields.padding(2.)).key(format!("input-{}", s.active)));
-    if let Some(section) = s
-        .workspace
-        .document()
-        .sections()
-        .iter()
-        .find(|v| v.id == s.active)
-    {
-        let at_limit = section.number.split('.').count() >= 5;
+    if let Some(number) = s.active.strip_prefix('s') {
+        let at_limit = number.split('.').count() >= 5;
         panel = panel.child(
             row()
                 .w_full()
                 .center_y()
                 .child(
-                    text(format!("Раздел {}", section.number))
+                    text(format!("§ {number}"))
                         .font(k.ty.ui_medium)
                         .color(k.c.text_muted),
                 )
+                .gap(6.)
                 .child(el().grow(1.))
+                .child(super::structure::moves(s, k, &s.active, true))
+                .child(super::structure::remove_section(k))
                 .child(
                     Button::new(if at_limit {
-                        "Достигнут 5-й уровень"
+                        "5-й уровень"
                     } else {
-                        "Добавить подраздел"
+                        "+ Подраздел"
                     })
                     .disabled(at_limit)
                     .on_press(|s: &mut State, tx: &mut Tx| s.add_section(true, tx))

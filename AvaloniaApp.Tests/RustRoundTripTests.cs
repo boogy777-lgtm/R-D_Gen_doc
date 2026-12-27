@@ -164,6 +164,27 @@ public sealed class RustRoundTripTests
 
             CompareParagraphs(kind, rust, original);
             var saved = MarkdownService.Compose(metadata, DocumentBodyToMarkdown.Convert(metadata, body));
+            // Opt-in captures contain only this synthetic fixture. Never overwrite an earlier run.
+            if (Environment.GetEnvironmentVariable("RDGEN_PAIRS") is { Length: > 0 } destination)
+            {
+                Assert.True(Path.IsPathFullyQualified(destination));
+                foreach (var language in new[] { "rust", "csharp" })
+                {
+                    var folder = Directory.CreateDirectory(Path.Combine(destination, language)).FullName;
+                    File.Copy(language == "rust" ? release + ".docx" : output, Path.Combine(folder, id + ".docx"));
+                    var path = Path.Combine(folder, id + ".md");
+                    if (language == "rust")
+                    {
+                        File.Copy(release + ".md", path);
+                    }
+                    else
+                    {
+                        await using var target = new FileStream(path, FileMode.CreateNew);
+                        await target.WriteAsync(System.Text.Encoding.UTF8.GetBytes(saved));
+                    }
+                }
+            }
+
             var docs = work.CreateSubdirectory("docs");
             await File.WriteAllTextAsync(Path.Combine(docs.FullName, "saved.md"), saved);
             var read = await RunCliAsync(work.FullName, "inspect", "--input", "docs/saved.md", "--select", "body.primary_training,body.related_documents", "--node", "a1.t1");

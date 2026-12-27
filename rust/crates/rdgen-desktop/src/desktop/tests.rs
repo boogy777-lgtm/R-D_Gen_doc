@@ -1,3 +1,5 @@
+mod sessions;
+mod timing;
 use super::*;
 use rune::{Env, Key, KeyEvent, Mods, Runtime};
 use std::{
@@ -502,4 +504,140 @@ fn rune_selects_a_type_and_preserves_a_pending_link() {
         ["PM-003"]
     );
     assert!(rt.state.ready().is_ok());
+}
+
+#[test]
+fn moving_subtrees_keeps_the_caret_rejected_edits_and_pending_rows() {
+    let mut rt = runtime();
+    navigate(&mut rt, Key::Down, SCOPE);
+    navigate(&mut rt, Key::Down, TERMS);
+    fill(&mut rt, "term", "ГОСТ");
+    navigate(&mut rt, Key::Down, "s4");
+    click(&mut rt, "add-child");
+    fill(&mut rt, "s4.1.title", " ");
+    fill(&mut rt, "s4.1.body", "Сверка");
+    key(&mut rt, Key::Command('a'));
+    click(&mut rt, "outdent-s4.1");
+    assert_eq!(rt.state.active, "s5");
+    assert_eq!(rt.state.inputs["s5.body"].selected(), "Сверка");
+    assert!(rt.state.rejected.contains_key("s5.title"));
+    key(&mut rt, Key::Text("Контроль".into()));
+    assert_eq!(rt.state.workspace.document().sections()[1].body, "Контроль");
+    click(&mut rt, "indent-s5");
+    assert_eq!(rt.state.active, "s4.1");
+    navigate(&mut rt, Key::Up, "s4");
+    click(&mut rt, "down-s4");
+    assert_eq!(rt.state.active, "s5");
+    assert_eq!(rt.state.inputs["s5.1.body"].text, "Контроль");
+    assert!(rt.state.rejected.contains_key("s5.1.title"));
+    click(&mut rt, "remove-section");
+    key(&mut rt, Key::Escape);
+    assert_eq!(rt.state.active, "s5");
+    click(&mut rt, "remove-section");
+    click(&mut rt, "discard-confirm");
+    assert_eq!(rt.state.active, "s4");
+    assert!(rt.state.rejected.is_empty());
+    assert_eq!(rt.state.inputs["term"].text, "ГОСТ");
+    assert!(!rt.state.inputs.contains_key("s5.1.body"));
+    assert_eq!(rt.state.workspace.document().sections().len(), 4);
+}
+
+#[test]
+fn only_latest_log_entry_is_editable_with_a_separate_pending_row() {
+    let mut rt = runtime();
+    navigate(&mut rt, Key::End, LOG);
+    for date in ["26.12.2026", "27.12.2026"] {
+        fill(&mut rt, "date", date);
+        fill(&mut rt, "author", "Иван");
+        fill(&mut rt, "reviewer", "Пётр");
+        fill(&mut rt, "description", "Выпуск");
+        click(&mut rt, "append");
+    }
+    fill(&mut rt, "author", "Автор следующей редакции");
+    rt.update(|_, tx| tx.focus("field-last.author", true));
+    settle(&mut rt);
+    key(&mut rt, Key::Command('a'));
+    key(&mut rt, Key::Text("Елена".into()));
+    let doc = rt.state.workspace.document();
+    assert_eq!(doc.meta("author"), "Елена");
+    assert_eq!(doc.change_log()[0].author, "Иван");
+    assert_eq!(doc.change_log()[1].author, "Елена");
+    click(&mut rt, "delete-revision");
+    click(&mut rt, "discard-confirm");
+    let doc = rt.state.workspace.document();
+    assert_eq!(doc.change_log().len(), 1);
+    assert_eq!(doc.meta("author"), "Иван");
+    assert_eq!(rt.state.inputs["last.author"].text, "Иван");
+    assert_eq!(rt.state.inputs["author"].text, "Автор следующей редакции");
+}
+
+#[test]
+fn reordered_appendix_retains_table_input() {
+    let mut rt = runtime();
+    navigate(&mut rt, Key::End, LOG);
+    navigate(&mut rt, Key::Up, blocks::APPS);
+    click(&mut rt, "add-appendix");
+    fill(&mut rt, "a1.title", "Первое");
+    navigate(&mut rt, Key::Up, blocks::APPS);
+    click(&mut rt, "add-appendix");
+    fill(&mut rt, "a2.title", "Второе");
+    click(&mut rt, "add-table");
+    fill(&mut rt, "a2.t2.title", "Каналы");
+    click(&mut rt, "up-a2.t2");
+    assert_eq!(rt.state.active, "a2.t1");
+    navigate(&mut rt, Key::Up, "a2");
+    click(&mut rt, "up-a2");
+    assert_eq!(rt.state.active, "a1");
+    assert_eq!(rt.state.inputs["a1.t1.title"].text, "Каналы");
+    assert_eq!(rt.state.inputs["a2.title"].text, "Первое");
+}
+
+#[test]
+fn autosave_restores_moved_tables_selection_and_incomplete_revision() {
+    let marker = "RDGEN_TABLE_RECOVERY";
+    if std::env::var_os(marker).is_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let process = std::process::Command::new(std::env::current_exe().unwrap())
+            .current_dir(&dir)
+            .env(marker, "1")
+            .args([
+                "--exact",
+                "desktop::tests::autosave_restores_moved_tables_selection_and_incomplete_revision",
+                "--nocapture",
+            ])
+            .status()
+            .unwrap();
+        assert!(process.success());
+        return;
+    }
+    let mut rt = with_drafts();
+    navigate(&mut rt, Key::End, LOG);
+    fill(&mut rt, "description", "Незаконченная запись");
+    navigate(&mut rt, Key::Up, blocks::APPS);
+    click(&mut rt, "add-appendix");
+    fill(&mut rt, "a1.title", "Технические данные");
+    click(&mut rt, "add-table");
+    fill(&mut rt, "a1.t2.title", "Сигналы");
+    fill(
+        &mut rt,
+        "a1.t2.body",
+        "| Обозначение | Показание |\n|---|---|\n| AI-07 | 16 |",
+    );
+    key(&mut rt, Key::Command('a'));
+    click(&mut rt, "up-a1.t2");
+    until(&mut rt, |s| s.drafts.status == "Черновик сохранён");
+    drop(rt);
+    let mut rt = with_drafts();
+    until(&mut rt, |s| !s.drafts.entries.is_empty());
+    tab(&mut rt, 2);
+    click(&mut rt, "draft-restore");
+    until(&mut rt, |s| s.active == "a1.t1");
+    assert_eq!(rt.state.inputs["description"].text, "Незаконченная запись");
+    assert_eq!(
+        rt.state.workspace.document().snapshot().appendices[0].tables[0].title,
+        "Сигналы"
+    );
+    assert!(rt.state.inputs["a1.t1.body"].selected().contains("AI-07"));
+    key(&mut rt, Key::Text("Новый текст".into()));
+    assert_eq!(rt.state.inputs["a1.t1.body"].text, "Новый текст");
 }

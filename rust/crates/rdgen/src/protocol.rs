@@ -108,6 +108,12 @@ impl Failure {
             document_core::DomainError::RevisionDecision => {
                 "Сверьте номер и дату с ЛРИ в копии файла, затем повторите inspect"
             }
+            document_core::DomainError::MoveBoundary => {
+                "Сверьте соседей через inspect. Для вложения нужен предыдущий раздел, для повышения уровня нужен родитель"
+            }
+            document_core::DomainError::ReadOnly(ref field) if field == "body.change_log" => {
+                "Получите последнюю запись через inspect --select last_revision и проверьте её номер"
+            }
             document_core::DomainError::Depth => "Выберите родителя выше пятого уровня",
             document_core::DomainError::NotFound => {
                 "Перечитайте список узлов и используйте id из текущего снимка"

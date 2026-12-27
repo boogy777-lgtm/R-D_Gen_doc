@@ -26,7 +26,13 @@ fn preview(s: &State, k: &Kit, height: f32) -> El {
 
 fn cancel(s: &mut State, tx: &mut Tx) {
     s.pending = None;
-    tx.focus(if s.tab == 2 { "saved" } else { "tabs" }, true);
+    if s.tab == 0
+        && let Some(key) = &s.last_field
+    {
+        tx.focus(format!("field-{key}"), true);
+    } else {
+        tx.focus(if s.tab == 2 { "saved" } else { "tabs" }, true);
+    }
 }
 
 fn discard(s: &State, k: &Kit, layer: &mut Vec<El>) {
@@ -36,10 +42,21 @@ fn discard(s: &State, k: &Kit, layer: &mut Vec<El>) {
         Some(Action::Open(_)) => "Открыть файл без сохранения?",
         Some(Action::New(..)) => "Создать документ без сохранения?",
         Some(Action::Remove(_)) => "Удалить выбранную запись?",
+        Some(Action::RemoveSection(_)) => "Удалить раздел?",
+        Some(Action::RemoveRevision(_)) => "Удалить последнюю редакцию?",
         Some(Action::Quit) => "Выйти без сохранения?",
     };
-    let deleting = matches!(s.pending, Some(Action::Remove(_)));
+    let deleting = matches!(
+        s.pending,
+        Some(Action::Remove(_) | Action::RemoveSection(_) | Action::RemoveRevision(_))
+    );
     let description = match s.pending {
+        Some(Action::RemoveSection(_)) => {
+            "Раздел будет удалён со всеми подразделами. Остальные разделы получат новые номера."
+        }
+        Some(Action::RemoveRevision(_)) => {
+            "Номер, автор и дата в реквизитах вернутся к значениям предыдущей редакции. Если это единственная запись, реквизиты будут сброшены."
+        }
         Some(Action::Remove(document_core::NodeId::Appendix(_))) => {
             "Приложение и его таблицы будут удалены из формы. Номера остальных приложений и таблиц обновятся."
         }

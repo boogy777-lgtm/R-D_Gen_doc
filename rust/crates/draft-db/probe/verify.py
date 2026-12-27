@@ -103,6 +103,16 @@ def main():
         for document in (fixture, revised, new):
             subprocess.run(["dotnet", executable, "read", document], cwd=work, check=True)
 
+        # Exercise the same flat schema through both writers for every form.
+        for kind in ("Code", "Policy", "BP", "ST", "PM", "WM", "Basis"):
+            example = work / f"{kind}-010.md"
+            example.write_text(text.replace("ST-002", example.stem)
+                               .replace("doc_type: ST", f"doc_type: {kind}"), encoding="utf-8")
+            publish(kind + "-insert", example)
+            subprocess.run(["dotnet", executable, "resave", example], cwd=work, check=True)
+            publish(kind + "-reopen", example, example)
+            subprocess.run(["dotnet", executable, "read", example], cwd=work, check=True)
+
     if digest(database) != before:
         raise RuntimeError("Smoke database changed during verification")
     print("Snapshot, C# -> Rust update -> C# resave -> Rust, Rust insert -> C# passed. Original smoke database unchanged.")
