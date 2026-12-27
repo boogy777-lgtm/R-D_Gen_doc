@@ -13,7 +13,7 @@ def capture(exe, path, scene, theme, size, scale):
     subprocess.run(
         [exe, "--snap", path, "--scene", scene, "--theme", theme,
          "--size", size, "--scale", scale],
-        check=True, env={**os.environ, "RUNE_CPU_FIRST": "only"},
+        check=True, env={**os.environ, "RUNE_CPU_FIRST": "only", "RDGEN_GALLERY": "1"},
     )
     png = path.read_bytes()
     expected = tuple(round(int(x) * float(scale)) for x in size.split("x"))

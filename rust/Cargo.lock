@@ -247,6 +247,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "document-io"
+version = "0.1.0"
+dependencies = [
+ "document-core",
+ "editor",
+ "markdown",
+ "serde_json",
+ "storage",
+ "thiserror",
+ "word",
+]
+
+[[package]]
 name = "docx-rs"
 version = "0.4.22"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -644,14 +657,13 @@ version = "0.1.0"
 dependencies = [
  "clap",
  "document-core",
+ "document-io",
  "editor",
- "markdown",
  "schemars",
  "serde",
  "serde_json",
  "storage",
  "tempfile",
- "word",
 ]
 
 [[package]]
@@ -659,8 +671,12 @@ name = "rdgen-desktop"
 version = "0.1.0"
 dependencies = [
  "apple-kit",
+ "document-core",
+ "document-io",
  "rune",
+ "serde_json",
  "sha2",
+ "tempfile",
  "winresource",
 ]
 

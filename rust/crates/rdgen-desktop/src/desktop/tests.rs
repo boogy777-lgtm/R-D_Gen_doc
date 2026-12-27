@@ -1,0 +1,232 @@
+use super::*;
+use rune::{Env, Key, KeyEvent, Mods, Runtime};
+use std::{
+    fs,
+    path::Path,
+    time::{Duration, Instant},
+};
+
+fn runtime() -> Runtime<State> {
+    let mut rt = app().headless_runtime((900., 600.), Env::new(false, 1.));
+    settle(&mut rt);
+    rt
+}
+
+fn settle(rt: &mut Runtime<State>) {
+    rt.frame(0.);
+    rt.settle_all();
+    rt.frame(1. / 60.);
+}
+
+fn key(rt: &mut Runtime<State>, key: Key) {
+    rt.key(KeyEvent {
+        mods: Mods {
+            cmd: matches!(key, Key::Command(_)),
+            ..Mods::default()
+        },
+        key,
+    });
+    settle(rt);
+}
+
+fn click(rt: &mut Runtime<State>, id: &str) {
+    let (x, y) = rt.find(id).unwrap_or_else(|| panic!("missing {id}"));
+    assert!(
+        (0.0..900.).contains(&x) && (0.0..600.).contains(&y),
+        "{id} at {x},{y}"
+    );
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    settle(rt);
+}
+
+fn fill(rt: &mut Runtime<State>, id: &str, value: &str) {
+    click(rt, &format!("field-{id}"));
+    if !rt.state.inputs[id].text.is_empty() {
+        key(rt, Key::Command('a'));
+    }
+    key(rt, Key::Text(value.into()));
+    assert_eq!(rt.state.inputs[id].text, value, "{id}");
+}
+
+fn navigate(rt: &mut Runtime<State>, arrow: Key, id: &str) {
+    rt.focus_by_role("tree", "Разделы");
+    settle(rt);
+    key(rt, arrow);
+    assert_eq!(rt.state.active, id);
+}
+
+fn tab(rt: &mut Runtime<State>, index: usize) {
+    rt.update(|s, _| s.set_tab(index));
+    settle(rt);
+}
+
+#[test]
+fn pending_term_and_invalid_heading_block_publishing_and_closing() {
+    let mut rt = runtime();
+    navigate(&mut rt, Key::Down, SCOPE);
+    navigate(&mut rt, Key::Down, TERMS);
+    fill(&mut rt, "term", "АСУ ТП");
+    click(&mut rt, "export-form");
+    assert!(rt.state.job.is_none());
+    assert!(rt.state.message.is_err());
+    assert_eq!(rt.request_close(), CloseResponse::Defer);
+    settle(&mut rt);
+    key(&mut rt, Key::Escape);
+    assert!(rt.state.pending.is_none());
+    assert_eq!(rt.state.inputs["term"].text, "АСУ ТП");
+    fill(&mut rt, "definition", "Система управления");
+    click(&mut rt, "append");
+    assert_eq!(rt.state.workspace.document().terms().len(), 1);
+    navigate(&mut rt, Key::Down, "s4");
+    fill(&mut rt, "s4.title", " ");
+    assert!(rt.state.ready().is_err());
+    tab(&mut rt, 3);
+    assert!(rt.state.preview.text.is_empty());
+    assert!(rt.state.message.is_err());
+    tab(&mut rt, 0);
+    fill(&mut rt, "s4.title", "Проверка");
+    assert!(rt.state.ready().is_ok());
+    tab(&mut rt, 3);
+    assert!(rt.state.preview.text.contains("Проверка"));
+    assert!(rt.state.preview.text.contains("АСУ ТП"));
+    let preview = rt.state.preview.text.clone();
+    click(&mut rt, "preview");
+    key(&mut rt, Key::Text("Правка".into()));
+    assert_eq!(preview, rt.state.preview.text);
+}
+
+#[test]
+fn fifth_level_disables_add_child() {
+    let mut rt = runtime();
+    navigate(&mut rt, Key::Down, SCOPE);
+    navigate(&mut rt, Key::Down, TERMS);
+    navigate(&mut rt, Key::Down, "s4");
+    for id in ["s4.1", "s4.1.1", "s4.1.1.1", "s4.1.1.1.1", "s4.1.1.1.1"] {
+        click(&mut rt, "add-child");
+        assert_eq!(rt.state.active, id);
+    }
+    assert_eq!(rt.state.workspace.document().sections().len(), 9);
+}
+
+fn finish(rt: &mut Runtime<State>, compare_saved: bool) -> String {
+    let until = Instant::now() + Duration::from_secs(30);
+    while rt.state.job.is_some() {
+        assert!(Instant::now() < until, "worker did not return");
+        std::thread::sleep(Duration::from_millis(5));
+        settle(rt);
+    }
+    let status = rt.state.message.as_ref().unwrap();
+    let path = Path::new(
+        status
+            .strip_prefix("Встроенный тестовый шаблон · ")
+            .unwrap(),
+    );
+    assert!(fs::read(path).unwrap().starts_with(b"PK"));
+    if compare_saved && let Some(reference) = std::env::var_os("RDGEN_RELEASE") {
+        use sha2::{Digest, Sha256};
+        for ext in ["md", "docx"] {
+            let from_gui = fs::read(path.with_extension(ext)).unwrap();
+            let from_cli = fs::read(Path::new(&reference).join(format!("ST-001.{ext}"))).unwrap();
+            assert_eq!(
+                Sha256::digest(from_gui),
+                Sha256::digest(from_cli),
+                "{ext} differs from CLI"
+            );
+        }
+    }
+    fs::read_to_string(path.with_extension("md")).unwrap()
+}
+
+#[test]
+fn rune_releases_form_and_saved_file_separately() {
+    // Process isolation keeps the global CWD of parallel tests unchanged.
+    let marker = "RDGEN_RUNE_TEST_DIR";
+    if let Some(dir) = std::env::var_os(marker) {
+        assert_eq!(
+            std::env::current_dir().unwrap().canonicalize().unwrap(),
+            Path::new(&dir).canonicalize().unwrap()
+        );
+        assert!(!Path::new("docs").exists());
+    } else {
+        let temp = tempfile::tempdir().unwrap();
+        let result = std::process::Command::new(std::env::current_exe().unwrap())
+            .current_dir(temp.path())
+            .env(marker, temp.path())
+            .args([
+                "--exact",
+                "desktop::tests::rune_releases_form_and_saved_file_separately",
+                "--nocapture",
+            ])
+            .status()
+            .unwrap();
+        assert!(result.success());
+        assert!(temp.path().join("docs/ST-001.md").is_file());
+        return;
+    }
+    let mut rt = runtime();
+    fill(&mut rt, TITLE, "Проверка комплекта документации");
+    fill(
+        &mut rt,
+        PURPOSE,
+        "Проверить комплектность перед передачей документации.",
+    );
+    navigate(&mut rt, Key::Down, SCOPE);
+    fill(&mut rt, SCOPE, "Комплекты проектной документации.");
+    navigate(&mut rt, Key::Down, TERMS);
+    fill(&mut rt, "term", "ЛРИ");
+    fill(&mut rt, "definition", "Лист регистрации изменений");
+    click(&mut rt, "append");
+    navigate(&mut rt, Key::Down, "s4");
+    click(&mut rt, "add-child");
+    fill(&mut rt, "s4.1.title", "Сверка");
+    fill(
+        &mut rt,
+        "s4.1.body",
+        "Сверить состав комплекта с ведомостью.",
+    );
+    navigate(&mut rt, Key::End, LOG);
+    fill(&mut rt, "date", "27.12.2026");
+    fill(&mut rt, "author", "Автор стенда");
+    fill(&mut rt, "reviewer", "Проверяющий стенда");
+    fill(&mut rt, "description", "Первый выпуск");
+    click(&mut rt, "append");
+    tab(&mut rt, 1);
+    fill(&mut rt, "meta.approver", "Утверждающий стенда");
+    fill(&mut rt, "meta.protocol", "TEST-001");
+    click(&mut rt, "validate");
+    assert!(rt.state.message.is_ok(), "{:?}", rt.state.message);
+    click(&mut rt, "save");
+    assert!(!rt.state.dirty(), "{:?}", rt.state.message);
+    let original = fs::read_to_string("docs/ST-001.md").unwrap();
+    assert!(original.contains("4.1 Сверка"));
+    tab(&mut rt, 0);
+    fill(&mut rt, TITLE, "Несохранённая версия");
+    click(&mut rt, "export-form");
+    let exported = finish(&mut rt, false);
+    assert!(exported.contains("Несохранённая версия"));
+    assert!(rt.state.dirty());
+    tab(&mut rt, 2);
+    rt.update(|_, tx| tx.focus("saved", true));
+    settle(&mut rt);
+    key(&mut rt, Key::Home);
+    click(&mut rt, "export-saved");
+    assert_eq!(finish(&mut rt, true), original);
+    assert_eq!(fs::read_to_string("docs/ST-001.md").unwrap(), original);
+    click(&mut rt, "open");
+    assert!(rt.state.pending.is_some());
+    key(&mut rt, Key::Escape);
+    assert_eq!(
+        rt.state.workspace.document().title(),
+        "Несохранённая версия"
+    );
+    click(&mut rt, "open");
+    click(&mut rt, "discard-confirm");
+    assert_eq!(rt.state.tab, 0);
+    assert_eq!(
+        rt.state.workspace.document().title(),
+        "Проверка комплекта документации"
+    );
+    assert!(!rt.state.dirty());
+}

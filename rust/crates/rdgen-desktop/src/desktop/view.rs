@@ -1,0 +1,187 @@
+use super::{Action, State, files, form};
+use apple_kit::{self as ui, Button, ButtonVariant, Dialog, Kit, Switch};
+use rune::{Cx, El, Tx, col, row, text};
+
+const TABS: [&str; 4] = ["Документ", "Настройки", "Документы", "Markdown"];
+
+fn preview(s: &State, k: &Kit, height: f32) -> El {
+    ui::panel(k)
+        .child(
+            text("Markdown текущей формы")
+                .color(k.c.text_base)
+                .font(k.ty.ui_medium),
+        )
+        .child(
+            ui::text_editor(&s.preview, "Markdown текущей формы")
+                .rows(14)
+                .max_height((height - 232.).max(200.))
+                .read_only(true)
+                .on_edit(|s: &mut State| &mut s.preview)
+                .build(k)
+                .key("preview")
+                .min_h(0.)
+                .grow(1.),
+        )
+}
+
+fn cancel(s: &mut State, tx: &mut Tx) {
+    s.pending = None;
+    tx.focus(if s.tab == 2 { "saved" } else { "tabs" }, true);
+}
+
+fn discard(s: &State, k: &Kit, layer: &mut Vec<El>) {
+    let title = match &s.pending {
+        None => return,
+        Some(Action::Open(_)) => "Открыть файл без сохранения?",
+        Some(Action::New(_)) => "Создать документ без сохранения?",
+        Some(Action::Quit) => "Выйти без сохранения?",
+    };
+    Dialog::new("discard",title)
+        .description("Вы потеряете несохранённые изменения формы. Чтобы оставить их, нажмите «Отмена» и сохраните документ.")
+        .fit().width(440.).close_label("Закрыть")
+        .open(true)
+        .on_close_tx(cancel)
+        .child(row().gap(10.).padding(14.).w_full().justify_end()
+            .child(Button::new("Отмена").on_press(cancel).build(k).key("cancel"))
+            .child(Button::new("Не сохранять").variant(ButtonVariant::Danger)
+                .on_press(State::confirm).build(k).key("discard-confirm")))
+        .build(k,layer);
+}
+
+pub(super) fn render(s: &State, cx: &mut Cx<State>) -> El {
+    let dark = s.override_dark.unwrap_or_else(|| cx.system_dark());
+    let k = if dark { &s.dark } else { &s.light };
+    let doc = s.workspace.document();
+    let mut layer = Vec::new();
+    discard(s, k, &mut layer);
+    let status = if s.dirty() {
+        "изменён"
+    } else if s.workspace.path().is_none() {
+        "новый"
+    } else {
+        "сохранён"
+    };
+    let title = format!(
+        "{}   ·   Ред. {}   ·   {}",
+        doc.doc_id(),
+        doc.revision(),
+        status
+    );
+    let mut toolbar = ui::toolbar("Документ")
+        .h(34.)
+        .child(s.brand.logo(160.))
+        .child(
+            text(title)
+                .font(k.ty.ui_medium)
+                .color(k.c.text_base)
+                .truncate_fade()
+                .min_w(0.)
+                .grow(1.),
+        );
+    if s.tab != 2 {
+        toolbar = toolbar
+            .child(
+                Button::new("Сохранить")
+                    .disabled(s.job.is_some())
+                    .on_press(State::save)
+                    .build(k)
+                    .key("save"),
+            )
+            .child(
+                Button::new("Word из формы")
+                    .variant(ButtonVariant::Submit)
+                    .disabled(s.job.is_some())
+                    .on_press(|s: &mut State| s.export(None))
+                    .build(k)
+                    .key("export-form"),
+            );
+    }
+    let check = if s.tab == 2 {
+        text("Список файлов")
+            .font(k.ty.text_small)
+            .color(k.c.text_muted)
+            .w(133.)
+    } else {
+        Button::new("Проверить поля")
+            .on_press(State::validate)
+            .build(k)
+            .key("validate")
+    };
+    let tabs = row()
+        .gap(12.)
+        .w_full()
+        .center_y()
+        .child(
+            ui::tabs(k, &TABS, s.tab, "content", |s: &mut State, i, _| {
+                s.set_tab(i)
+            })
+            .key("tabs")
+            .grow(1.)
+            .min_w(0.)
+            .flex_basis(0.),
+        )
+        .child(check)
+        .child(
+            Switch::new(dark)
+                .label("Тёмная тема")
+                .on_toggle(move |s: &mut State| s.override_dark = Some(!dark))
+                .build(k)
+                .key("dark"),
+        );
+    let page = match s.tab {
+        0 => form::document(s, k),
+        1 => form::settings(s, k),
+        2 => files::render(s, k),
+        _ => preview(s, k, cx.window_size().1),
+    };
+    let (message, error) = match &s.message {
+        Err(err) => (err.as_str(), true),
+        Ok(_) if s.job.is_some() => ("Создаётся выпуск из выбранной версии…", false),
+        Ok(msg) if !msg.is_empty() => (msg.as_str(), false),
+        _ if s.tab == 2 => (
+            "Enter открывает выбранный файл. Для экспорта с диска выберите строку и нажмите «Word с диска».",
+            false,
+        ),
+        _ => (
+            s.workspace
+                .path()
+                .unwrap_or("Новый стандарт. Для другого кода откройте вкладку «Документы»."),
+            false,
+        ),
+    };
+    let body = col()
+        .w_full()
+        .h_full()
+        .gap(14.)
+        .padding(18.)
+        .fill(k.c.page)
+        .child(toolbar)
+        .child(tabs)
+        .child(
+            col()
+                .w_full()
+                .grow(1.)
+                .min_h(0.)
+                .child(
+                    page.key(format!("page-{}", s.tab))
+                        .w_full()
+                        .grow(1.)
+                        .min_h(0.),
+                )
+                .key("content")
+                .w_full()
+                .role("tabpanel")
+                .label(TABS[s.tab])
+                .grow(1.)
+                .min_h(0.),
+        )
+        .child(
+            text(message)
+                .wrap()
+                .w_full()
+                .font(k.ty.text_small)
+                .role(if error { "alert" } else { "status" })
+                .color(if error { k.c.danger.fg } else { k.c.text_muted }),
+        );
+    ui::root(body, layer)
+}

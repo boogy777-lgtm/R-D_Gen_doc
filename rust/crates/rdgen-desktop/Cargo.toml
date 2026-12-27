@@ -5,6 +5,9 @@ edition = "2024"
 publish = false
 
 [dependencies]
+document-core = { path = "../document-core" }
+document-io = { path = "../document-io" }
+serde_json = "1"
 apple-kit = { path = "../apple-kit" }
 rune.workspace = true
 
@@ -12,6 +15,7 @@ rune.workspace = true
 tooling = ["rune/tooling"]
 
 [dev-dependencies]
+tempfile = "3"
 rune = { workspace = true, features = ["tooling"] }
 sha2 = "0.11"
 

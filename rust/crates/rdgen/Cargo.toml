@@ -6,9 +6,8 @@ edition = "2024"
 [dependencies]
 document-core = { path = "../document-core" }
 editor = { path = "../editor" }
-markdown = { path = "../markdown" }
+document-io = { path = "../document-io" }
 storage = { path = "../storage" }
-word = { path = "../word" }
 clap = { version = "4", features = ["derive"] }
 schemars = "1"
 serde = {version = "1", features = ["derive"]}

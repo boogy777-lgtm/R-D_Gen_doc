@@ -3,15 +3,13 @@ mod run;
 
 use clap::{Parser, Subcommand};
 use document_core::{Document, TYPES, catalog};
-use editor::{Editor, MarkdownCodec};
+use document_io::{open, template};
 use protocol::{Failure, Request, Result};
 use serde_json::{Value, json};
 use std::process::ExitCode;
 
 const MAX_REQUEST: u64 = 1024 * 1024;
 const MAX_RESPONSE: usize = 256 * 1024;
-const TEMPLATE: &str = "docs/_шаблоны/T_Стандарт.md";
-const TEST_TEMPLATE: &str = include_str!("../../../../Migration/fixtures/T_Стандарт.md");
 
 #[derive(Parser)]
 #[command(
@@ -58,50 +56,6 @@ enum Action {
         #[arg(long)]
         request: String,
     },
-}
-
-struct Codec;
-impl MarkdownCodec for Codec {
-    fn decode(&self, source: &str) -> std::result::Result<Document, String> {
-        markdown::decode(source).map_err(|e| e.to_string())
-    }
-    fn encode(&self, doc: &Document) -> std::result::Result<String, String> {
-        markdown::encode(doc).map_err(|e| e.to_string())
-    }
-}
-
-fn template() -> Result<String> {
-    if storage::checked(TEMPLATE)?
-        .try_exists()
-        .map_err(storage::Error::from)?
-    {
-        String::from_utf8(storage::read(TEMPLATE, MAX_REQUEST)?)
-            .map_err(|_| Failure::codec("Требуется шаблон UTF-8"))
-    } else {
-        Ok(TEST_TEMPLATE.into())
-    }
-}
-
-fn etag(data: &[u8], template: &str) -> String {
-    let fields = serde_json::to_vec(catalog()).expect("field catalogue");
-    let key = format!(
-        "rdgen-md-v1:{}:{}:{}",
-        storage::digest(&fields),
-        storage::digest(template.as_bytes()),
-        storage::digest(data)
-    );
-    storage::digest(key.as_bytes())
-}
-
-fn open(input: &str, template: &str) -> Result<(Document, String, storage::Artifact)> {
-    let bytes = storage::source(input)?;
-    let source = std::str::from_utf8(&bytes).map_err(|_| Failure::codec("Ожидается UTF-8"))?;
-    let doc = Editor::new(Codec).open(source).map_err(Failure::codec)?;
-    Ok((
-        doc,
-        etag(&bytes, template),
-        storage::Artifact::new(input.into(), &bytes),
-    ))
 }
 
 fn inspect(
