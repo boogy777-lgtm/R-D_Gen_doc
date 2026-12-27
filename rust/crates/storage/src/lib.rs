@@ -10,9 +10,10 @@ pub use paths::{
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
-use std::fs::{self, File};
+use std::fs::{self, File, TryLockError};
 use std::io::{self, Write};
 use std::path::Path;
+use std::time::{Duration, Instant};
 use tempfile::NamedTempFile;
 
 #[derive(Debug, thiserror::Error)]
@@ -23,6 +24,8 @@ pub enum Error {
     Limit,
     #[error("Документ или каталог выпуска изменился")]
     Conflict,
+    #[error("Папка занята другим экземпляром. Дождитесь окончания записи и повторите операцию")]
+    Busy,
     #[error("request_id уже связан с другим заданием")]
     Reused,
     #[error("Контрольная сумма или манифест не совпадает")]
@@ -135,18 +138,18 @@ pub fn status(id: &str, fingerprint: &str) -> Result<Status> {
     if m.request_id != id || m.fingerprint != fingerprint {
         return Err(Error::Reused);
     }
-    if rec.state == "failed" {
-        return Ok(Status::Failed);
+    match rec.state.as_str() {
+        "failed" => return Ok(Status::Failed),
+        "pending" | "completed" => {}
+        _ => return Err(Error::Damaged),
     }
     let md = m.files.get("md").ok_or(Error::Damaged)?;
     if let Some(old) = &m.backup {
+        // A missing backup is only recoverable if the original bytes still exist.
         if rec.state == "pending"
             && digest(&source(&md.path)?) == old.sha256
-            && old.sha256 != md.sha256
+            && (old.sha256 != md.sha256 || !checked(&old.path)?.try_exists()?)
         {
-            return Ok(Status::Pending);
-        }
-        if rec.state == "pending" && !checked(&old.path)?.try_exists()? {
             return Ok(Status::Pending);
         }
         old.verify()?;
@@ -191,8 +194,19 @@ impl Writer {
             .read(true)
             .write(true)
             .open(checked(&format!("{ROOT}/writer.lock"))?)?;
-        lock.lock()?;
-        Ok(Self { _lock: lock })
+        // Never block a GUI worker indefinitely behind another editor.
+        // This bounds advisory contention, not the OS network driver's I/O.
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            match lock.try_lock() {
+                Ok(()) => return Ok(Self { _lock: lock }),
+                Err(TryLockError::Error(e)) => return Err(e.into()),
+                Err(TryLockError::WouldBlock) if Instant::now() >= deadline => {
+                    return Err(Error::Busy);
+                }
+                Err(TryLockError::WouldBlock) => std::thread::sleep(Duration::from_millis(20)),
+            }
+        }
     }
 
     pub fn publish(
@@ -281,6 +295,13 @@ impl Writer {
             false,
         )?;
         recheck()?;
+        // A large release may take long enough for an earlier source image
+        // to change while the remaining files or the manifest are staged.
+        for image in job.images.values() {
+            if digest(&read(&image.path, MAX_IMAGE)?) != image.sha256 {
+                return Err(Error::Conflict);
+            }
+        }
         if let Some(input) = job.input {
             if digest(&source(&input.path)?) != input.sha256 {
                 return Err(Error::Conflict);

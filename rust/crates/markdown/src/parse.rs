@@ -7,6 +7,11 @@ use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub fn decode(raw: &str) -> Result<Document, Error> {
+    // A NUL is typical of an accidental UTF-16 import or a zero-filled page.
+    // CommonMark can replace it with U+FFFD. Never publish that substitution.
+    if raw.as_bytes().contains(&0) {
+        return Err(Error::Structure("NUL"));
+    }
     let normalized = raw.trim_start_matches('\u{feff}').replace("\r\n", "\n");
     let (yaml, rest) = normalized
         .strip_prefix("---\n")

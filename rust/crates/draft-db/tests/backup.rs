@@ -94,3 +94,28 @@ fn exclusive_lock_and_existing_paths_are_not_overwritten() {
     assert!(matches!(snapshot(&input, &output), Err(Error::Occupied)));
     assert_eq!(fs::read(input).unwrap(), bytes);
 }
+
+#[test]
+fn corrupt_or_truncated_copy_cannot_replace_the_last_verified_snapshot() {
+    let dir = tempdir().unwrap();
+    let original = dir.path().join("original.db");
+    let bad = dir.path().join("corrupt.db");
+    let output = dir.path().join("new.db");
+    let db = Connection::open(&original).unwrap();
+    db.execute_batch(SCHEMA).unwrap();
+    db.execute_batch(DATA).unwrap();
+    drop(db);
+    let before = inspect(&original).unwrap();
+    let mut bytes = fs::read(&original).unwrap();
+    let half = bytes.len() / 2;
+    bytes[0] = 0xff;
+    for damaged in [&bytes[..], &bytes[0..half], b""] {
+        fs::write(&bad, damaged).unwrap();
+        assert!(snapshot(&bad, &output).is_err());
+        assert_eq!(fs::read(&bad).unwrap(), damaged);
+        assert!(!output.exists());
+    }
+    assert_eq!(inspect(&original).unwrap(), before);
+    assert_eq!(snapshot(&original, &output).unwrap(), before);
+    assert_eq!(inspect(&output).unwrap(), before);
+}
