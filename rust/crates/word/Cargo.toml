@@ -8,7 +8,9 @@ document-core = { path = "../document-core" }
 editor = { path = "../editor" }
 markdown = { path = "../markdown" }
 docx-rs = { version = "=0.4.22", default-features = false }
-image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+png = "0.18"
+zune-jpeg = "0.5"
+zune-core = "0.5"
 pulldown-cmark = { version = "0.13", default-features = false }
 roxmltree = "0.21"
 serde = { version = "1", features = ["derive"] }

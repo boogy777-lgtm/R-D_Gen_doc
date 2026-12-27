@@ -50,7 +50,7 @@ def audit(file):
         out = {
             "parts": parts,
             "style_ids": sorted(el.get(W + "styleId") for el in styles.iter(W + "style")),
-            "styles": {el.get(W + "styleId"): fingerprint(ET.tostring(el)) for el in styles.iter(W + "style")},
+            "styles": {el.get(W + "styleId"): fingerprint(ET.canonicalize(ET.tostring(el)).encode()) for el in styles.iter(W + "style")},
             "media": {k: fingerprint(package.read(k)) for k in parts if k.startswith("word/media/")},
             "document": part(ET.fromstring(package.read("word/document.xml"))),
             "markdown_sha256": fingerprint(file.with_suffix(".md").read_bytes()),

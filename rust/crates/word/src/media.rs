@@ -2,9 +2,9 @@
 //! paths, snapshots the original bytes and controls access to the filesystem.
 use crate::{DocxExporter, blocks, split_frontmatter};
 use docx_rs::Pic;
-use image::{ImageFormat, ImageReader, Limits};
 use pulldown_cmark::{Event, Parser, Tag};
 use std::io::Cursor;
+use zune_core::{bytestream::ZCursor, colorspace::ColorSpace, options::DecoderOptions};
 
 const MAX_PIXELS: u64 = 16_000_000;
 const MAX_EMBEDDED: usize = 32 * 1024 * 1024;
@@ -18,32 +18,54 @@ pub(crate) struct Picture {
 
 impl Picture {
     fn decode(bytes: Vec<u8>) -> Result<Self, String> {
-        let format = image::guess_format(&bytes).map_err(|_| INVALID)?;
-        if !matches!(format, ImageFormat::Png | ImageFormat::Jpeg) {
-            return Err(INVALID.into());
-        }
-        let reader = || ImageReader::with_format(Cursor::new(&bytes), format);
-        let (width, height) = reader().into_dimensions().map_err(|_| INVALID)?;
-        if width == 0 || height == 0 || u64::from(width) * u64::from(height) > MAX_PIXELS {
-            return Err(INVALID.into());
-        }
-        let mut limits = Limits::default();
-        limits.max_alloc = Some(128 * 1024 * 1024);
-        limits.max_image_width = Some(32768);
-        limits.max_image_height = Some(32768);
-        let mut decoder = reader();
-        decoder.limits(limits);
-        let decoded = decoder.decode().map_err(|_| INVALID)?;
-        // docx-rs emits .png targets. Never re-encode an original PNG.
-        let png = if format == ImageFormat::Png {
-            bytes
-        } else {
-            let mut out = Cursor::new(Vec::new());
-            decoded
-                .write_to(&mut out, ImageFormat::Png)
-                .map_err(|_| INVALID)?;
-            out.into_inner()
+        let valid = |width: u32, height: u32| {
+            (1..=32768).contains(&width)
+                && (1..=32768).contains(&height)
+                && u64::from(width) * u64::from(height) <= MAX_PIXELS
         };
+        if bytes.starts_with(PNG) {
+            // Validate the raster row by row. Keep the original PNG, including its palette.
+            let mut reader = png::Decoder::new(Cursor::new(&bytes))
+                .read_info()
+                .map_err(|_| INVALID)?;
+            let (width, height) = reader.info().size();
+            if !valid(width, height) || reader.info().animation_control.is_some() {
+                return Err(INVALID.into());
+            }
+            while reader.next_row().map_err(|_| INVALID)?.is_some() {}
+            reader.finish().map_err(|_| INVALID)?;
+            return Ok(Self {
+                png: bytes,
+                width,
+                height,
+            });
+        }
+        let options = DecoderOptions::default()
+            .set_max_width(32768)
+            .set_max_height(32768)
+            .jpeg_set_out_colorspace(ColorSpace::RGB)
+            .set_strict_mode(true);
+        let mut decoder = zune_jpeg::JpegDecoder::new_with_options(ZCursor::new(&bytes), options);
+        decoder.decode_headers().map_err(|_| INVALID)?;
+        let (width, height) = decoder.dimensions().ok_or(INVALID)?;
+        let (width, height) = (width as u32, height as u32);
+        if !valid(width, height) {
+            return Err(INVALID.into());
+        }
+        let pixels = decoder.decode().map_err(|_| INVALID)?;
+        let color = match decoder.output_colorspace() {
+            Some(ColorSpace::RGB) => png::ColorType::Rgb,
+            Some(ColorSpace::Luma) => png::ColorType::Grayscale,
+            _ => return Err(INVALID.into()),
+        };
+        // docx-rs emits .png targets. Convert only JPEG, once per distinct source.
+        let mut png = Vec::new();
+        let mut encoder = png::Encoder::new(&mut png, width, height);
+        encoder.set_color(color);
+        encoder.set_depth(png::BitDepth::Eight);
+        let mut writer = encoder.write_header().map_err(|_| INVALID)?;
+        writer.write_image_data(&pixels).map_err(|_| INVALID)?;
+        writer.finish().map_err(|_| INVALID)?;
         Ok(Self { png, width, height })
     }
 
@@ -80,11 +102,10 @@ pub fn visit_images(
     Ok(())
 }
 
+const PNG: &[u8] = b"\x89PNG\r\n\x1a\n";
+
 pub fn is_raster(bytes: &[u8]) -> bool {
-    matches!(
-        image::guess_format(bytes),
-        Ok(ImageFormat::Png | ImageFormat::Jpeg)
-    )
+    bytes.starts_with(PNG) || bytes.starts_with(&[0xff, 0xd8, 0xff])
 }
 
 impl DocxExporter {
