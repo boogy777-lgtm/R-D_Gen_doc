@@ -203,3 +203,102 @@ fn symlinks_are_rejected() {
     run(root.path(), &draft(), 2);
     assert_eq!(fs::read_dir(outside.path()).unwrap().count(), 0);
 }
+
+fn release() -> Value {
+    serde_json::from_str(include_str!("../../../../Migration/fixtures/release.json")).unwrap()
+}
+
+#[test]
+fn release_is_atomic_repeatable_and_recovers_the_receipt() {
+    let root = tempdir().unwrap();
+    let dir = root.path();
+    let job = release();
+    let plan = call(dir, &["run", "--request", "-", "--dry-run"], &job, 0);
+    assert_eq!(fs::read_dir(dir).unwrap().count(), 0);
+    let answers = std::thread::scope(|s| {
+        let handles: Vec<_> = (0..4).map(|_| s.spawn(|| run(dir, &job, 0))).collect();
+        handles
+            .into_iter()
+            .map(|h| h.join().unwrap())
+            .collect::<Vec<_>>()
+    });
+    let result = &answers[0];
+    assert!(answers.iter().all(|v| v == result));
+    assert_eq!(result["files"], plan["files"]);
+    assert_eq!(result["revision"], "1");
+    assert_eq!(result["template"], "synthetic");
+    let md = fs::read_to_string(dir.join("out/ST-001-r1/ST-001.md")).unwrap();
+    assert_eq!(md.matches("## 4.1 Сверка").count(), 1);
+    assert_eq!(md.matches("Первый выпуск").count(), 1);
+    let docx = dir.join("out/ST-001-r1/ST-001.docx");
+    assert!(fs::read(&docx).unwrap().starts_with(b"PK"));
+    // Reproduce the exact durable state after rename but before the last journal write.
+    let path = dir
+        .join(".rdgen-state")
+        .join(format!("{}.json", storage::digest(b"ST-001-release-1")));
+    let mut record: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    record["state"] = json!("pending");
+    fs::write(&path, record.to_string()).unwrap();
+    assert_eq!(status(dir, &job, 0), *result);
+    assert_eq!(run(dir, &job, 0), *result);
+    fs::write(docx, b"changed").unwrap();
+    assert_eq!(status(dir, &job, 4)["errors"][0]["code"], "INTEGRITY_ERROR");
+}
+
+#[test]
+fn missing_approval_broken_template_and_invalid_xml_never_publish() {
+    let root = tempdir().unwrap();
+    let dir = root.path();
+    let mut job = release();
+    job["ops"].as_array_mut().unwrap().remove(1);
+    let result = run(dir, &job, 3);
+    assert_eq!(result["missing"], json!(["meta.approver"]));
+    let mut job = release();
+    job["ops"][0]["value"] = json!("Нет\u{1}XML");
+    let failure = run(dir, &job, 5);
+    assert_eq!(failure["errors"][0]["code"], "WORD_EXPORT");
+    fs::create_dir_all(dir.join("docs/_шаблоны")).unwrap();
+    fs::write(dir.join("docs/_шаблоны/T_Стандарт.md"), "no profile").unwrap();
+    run(dir, &release(), 5);
+    assert!(!dir.join("out").exists());
+}
+
+#[test]
+fn release_from_file_is_bound_to_the_source_and_profile() {
+    let root = tempdir().unwrap();
+    let dir = root.path();
+    fs::create_dir_all(dir.join("docs/_шаблоны")).unwrap();
+    let path = dir.join("docs/ST-001.md");
+    let before = include_bytes!("../../../../Migration/fixtures/csharp/ST-001.md");
+    fs::write(&path, before).unwrap();
+    let inspect = || {
+        call(
+            dir,
+            &[
+                "inspect",
+                "--input",
+                "docs/ST-001.md",
+                "--select",
+                "body.sections,missing",
+            ],
+            &Value::Null,
+            0,
+        )
+    };
+    let mut job = release();
+    job["source"] = json!({"file":"docs/ST-001.md","if_match":inspect()["etag"]});
+    job["ops"] = json!([{"op":"set","field":"body.purpose","value":"Внешняя проверка."}]);
+    fs::write(
+        dir.join("docs/_шаблоны/T_Стандарт.md"),
+        "---\ndoc_type: ST\n---\n\n## 4 Профиль\n",
+    )
+    .unwrap();
+    run(dir, &job, 4);
+    job["source"]["if_match"] = inspect()["etag"].clone();
+    let response = run(dir, &job, 0);
+    assert_eq!(response["template"], "docs/_шаблоны/T_Стандарт.md");
+    assert_eq!(fs::read(path).unwrap(), before);
+    let copy = fs::read_to_string(dir.join("out/ST-001-r1/ST-001.md")).unwrap();
+    assert!(copy.contains("Внешняя проверка."));
+    assert!(copy.contains("## 4.1 Сверка"));
+}

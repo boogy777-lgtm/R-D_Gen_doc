@@ -67,6 +67,7 @@ pub struct Manifest {
     pub revision: String,
     pub etag: String,
     pub template_sha256: String,
+    pub template: String,
     pub missing: Vec<String>,
     pub files: BTreeMap<String, Artifact>,
     #[serde(skip_serializing_if = "Option::is_none")]

@@ -1,0 +1,53 @@
+const info = await tools.shell({
+  command: "rdgen inspect --input docs/ST-001.md --select body.sections,missing --json"
+})
+if (info.truncated || info.exitCode === null) return { error: "INSPECT_INCOMPLETE" }
+let doc
+try { doc = JSON.parse(info.output) } catch { return { error: "INVALID_RESPONSE" } }
+if (!doc) return { error: "INVALID_RESPONSE" }
+if (info.exitCode !== 0 || !doc.ok) return { errors: doc.errors }
+if (!doc.etag || !Array.isArray(doc.sections)) return { error: "INVALID_RESPONSE" }
+const matches = doc.sections.filter(s => s.number === "4")
+if (matches.length !== 1 || !matches[0].id) return { error: "SECTION_NOT_UNIQUE" }
+
+const job = {
+  v: 1, request_id: "ST-001-r2",
+  source: { file: "docs/ST-001.md", if_match: doc.etag },
+  ops: [
+    { op: "set", field: "meta.title", value: "Проверка комплекта документации" },
+    { op: "set", field: "body.purpose", value: "Проверить комплектность перед передачей документации." },
+    { op: "set", field: "body.scope", value: "Комплекты проектной документации." },
+    { op: "add", field: "body.terms", value: { term: "ЛРИ", definition: "Лист регистрации изменений" } },
+    { op: "edit", id: matches[0].id, value: { title: "Порядок проверки" } },
+    { op: "add", field: "body.sections", parent_id: matches[0].id,
+      value: { title: "Сверка", body: "Сверить состав комплекта с ведомостью." } }
+  ],
+  output: { mode: "release", dir: "out/ST-001-r2", formats: ["md", "docx"] }
+}
+await tools.write({ path: ".rdgen/job.json", content: JSON.stringify(job) })
+let run, result
+try {
+  run = await tools.shell({
+    command: "rdgen run --request .rdgen/job.json --json", timeout: 60000
+  })
+  if (!run.truncated && run.exitCode !== null) result = JSON.parse(run.output)
+} catch {
+  result = null
+}
+if (!result || result.request_id !== job.request_id) {
+  try {
+    const check = await tools.shell({ command: "rdgen status --request .rdgen/job.json --json" })
+    if (check.truncated || check.exitCode === null) return { unresolved: job.request_id }
+    result = JSON.parse(check.output)
+    if (!result || result.request_id !== job.request_id) return { unresolved: job.request_id }
+    if (check.exitCode !== 0 || result.state === "failed") return { errors: result.errors }
+    if (result.state !== "completed") return { unresolved: job.request_id }
+  } catch {
+    return { unresolved: job.request_id }
+  }
+} else if (run.exitCode !== 0) {
+  return { errors: result.errors, missing: result.missing }
+}
+if (!result.ok || !result.files || !result.files.md || !result.files.docx)
+  return { unresolved: job.request_id }
+return { doc_id: result.doc_id, revision: result.revision, files: result.files }
