@@ -62,7 +62,28 @@ fn schema_status_and_dry_run_have_no_side_effects() {
             &Value::Null,
             0,
         );
-        assert!(s["fields"].as_array().unwrap().iter().any(|f| f["key"]=="meta.author" && f["operations"]==json!(["revision.append"])));
+        let operations = |key: &str| {
+            &s["fields"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|f| f["key"] == key)
+                .unwrap()["operations"]
+        };
+        assert_eq!(
+            operations("meta.author"),
+            &json!(["revision.append", "revision.register"])
+        );
+        assert_eq!(operations("meta.doc_id"), &json!(["document.code"]));
+        assert_eq!(
+            operations("body.change_log"),
+            &json!([
+                "revision.append",
+                "revision.register",
+                "revision.edit",
+                "revision.remove"
+            ])
+        );
     }
     let schema = call(dir, &["schema", "--protocol"], &Value::Null, 0);
     assert!(schema["protocol"]["request"]["properties"]["ops"].is_object());
