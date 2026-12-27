@@ -4,6 +4,7 @@ import difflib
 import hashlib
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import xml.etree.ElementTree as ET
@@ -64,6 +65,8 @@ def audit(file):
 def render(pairs, output):
     import fitz
 
+    compare = ["magick", "compare"] if shutil.which("magick") else ["compare"]
+
     with tempfile.TemporaryDirectory() as work:
         for name in ("csharp", "rust"):
             dest = output / name
@@ -88,7 +91,7 @@ def render(pairs, output):
                     continue
                 dest = output / f"{prefix}-diff.png"
                 # Absolute error counts pixels, not bytes or changed glyphs. No tolerances.
-                result = subprocess.run(["magick", "compare", "-metric", "AE", "-fuzz", "0%",
+                result = subprocess.run([*compare, "-metric", "AE", "-fuzz", "0%",
                                          images[0][0], images[1][0], dest], capture_output=True, text=True)
                 if result.returncode not in (0, 1):
                     raise RuntimeError(result.stderr)

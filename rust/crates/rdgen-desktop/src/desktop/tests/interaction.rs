@@ -423,6 +423,17 @@ fn settings_template_revision_and_save_before_new_preserve_the_original() {
     click(&mut rt, "default-author");
     key(&mut rt, Key::Command('a'));
     key(&mut rt, Key::Text("Новый автор".into()));
+    click(&mut rt, "factory");
+    key(&mut rt, Key::Command('a'));
+    key(&mut rt, Key::Text("недоступная-папка".into()));
+    click(&mut rt, "apply-config");
+    until(&mut rt, |s| s.job.is_none());
+    assert!(matches!(rt.state.dialog, Some(dialogs::Sheet::Preferences)));
+    assert!(rt.state.message.is_err());
+    assert!(!Path::new(".rdgen-state/settings.json").exists());
+    click(&mut rt, "factory");
+    key(&mut rt, Key::Command('a'));
+    key(&mut rt, Key::Text("factory".into()));
     click(&mut rt, "apply-config");
     until(&mut rt, |s| {
         s.job.is_none() && !s.config.loading.is_busy() && s.config.current.author == "Новый автор"

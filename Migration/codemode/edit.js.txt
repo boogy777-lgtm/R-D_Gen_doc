@@ -1,3 +1,4 @@
+const pathsOnly = true
 const info = await tools.shell({
   command: "rdgen inspect --input docs/ST-001.md --select body.sections,missing --json"
 })
@@ -50,4 +51,6 @@ if (!result || result.request_id !== job.request_id) {
 }
 if (!result.ok || !result.files || !result.files.md || !result.files.docx)
   return { unresolved: job.request_id }
+if (pathsOnly)
+  return { doc_id: result.doc_id, revision: result.revision, md: result.files.md.path, docx: result.files.docx.path }
 return { doc_id: result.doc_id, revision: result.revision, files: result.files }

@@ -42,6 +42,8 @@ jobs:
           cargo test --locked --workspace | Tee-Object "$env:RUNNER_TEMP/evidence/rust-tests.log"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - run: cargo build --locked --release --target x86_64-pc-windows-msvc
+        env:
+          CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: "-C target-feature=+crt-static"
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '10.0.x'
@@ -108,6 +110,21 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python rust/crates/rdgen-desktop/capture_editor.py rust/target/debug/rdgen-desktop.exe "$env:RUNNER_TEMP/evidence/screens" --workers 2
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Build and verify Windows pilot
+        working-directory: .
+        run: |
+          if (!(Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe") -and !(Get-Command ISCC.exe -ErrorAction SilentlyContinue)) {
+            choco install innosetup -y --no-progress
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+          python -B Migration/pilot/build.py
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rdgen-pilot-win-x64
+          path: ${{ runner.temp }}/pilot/
+          if-no-files-found: error
+          retention-days: 14
       - name: Save cross-client comparisons and test reports
         if: always()
         uses: actions/upload-artifact@v4
@@ -151,3 +168,32 @@ jobs:
           name: linux-io
           path: publication.json
           if-no-files-found: error
+
+  pages:
+    needs: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: rdgen-evidence
+          path: evidence
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Compare all 56 pairs on the same host and fonts
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libreoffice-writer imagemagick fonts-liberation2 fonts-crosextra-carlito fonts-crosextra-caladea
+          python -m pip install PyMuPDF==1.25.5
+          soffice --version
+          python Migration/corpus.py evidence/corpus visual --render
+          soffice --version > visual/version.txt
+          fc-list | sort > visual/fonts.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: libreoffice-pages
+          path: visual/
+          if-no-files-found: error
+          retention-days: 14
