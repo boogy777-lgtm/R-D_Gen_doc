@@ -3,7 +3,7 @@ use apple_kit::{self as ui, Button, Checkbox, Kit, Tree};
 use document_core::Command;
 use rune::{El, Tx, col, el, row, text};
 
-fn input(s: &State, k: &Kit, key: &str, label: &str, rows: usize) -> El {
+pub(super) fn input(s: &State, k: &Kit, key: &str, label: &str, rows: usize) -> El {
     let buffer = &s.inputs[key];
     let bind = key.to_owned();
     let update = key.to_owned();
@@ -182,8 +182,32 @@ pub(super) fn document(s: &State, k: &Kit) -> El {
     row().gap(14.).w_full().child(sidebar).child(panel)
 }
 
-pub(super) fn settings(s: &State, k: &Kit) -> El {
+pub(super) fn settings(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
+    let catalog = &s.references;
+    let kind = s.workspace.document().doc_type();
+    let label = catalog
+        .rows
+        .get("types")
+        .and_then(|rows| rows.iter().find(|r| r.code == kind))
+        .map_or(kind, |r| r.label.as_str());
     let mut fields = col().gap(14.).padding(2.).w_full();
+    if let Some(err) = &catalog.error {
+        fields = fields.child(
+            text(format!("{err} Последние доступные значения сохранены."))
+                .color(k.c.danger.fg)
+                .font(k.ty.text_small)
+                .wrap()
+                .w_full(),
+        );
+    }
+    let mut render_field = |key: &'static str, label: &str| match key {
+        "meta.department"
+        | "meta.approver_role"
+        | "meta.status"
+        | "meta.division_code"
+        | "meta.discipline_code" => super::references::picker(s, k, key, label, layer),
+        _ => input(s, k, key, label, 1),
+    };
     for [(a, al), (b, bl)] in [
         [
             ("meta.approver", "Утверждающий"),
@@ -203,7 +227,7 @@ pub(super) fn settings(s: &State, k: &Kit) -> El {
             ("meta.footer_text", "Нижний колонтитул"),
         ],
     ] {
-        fields = fields.child(pair(input(s, k, a, al, 1), input(s, k, b, bl, 1)));
+        fields = fields.child(pair(render_field(a, al), render_field(b, bl)));
     }
     for (flag, field, label) in [
         (
@@ -238,13 +262,32 @@ pub(super) fn settings(s: &State, k: &Kit) -> El {
             })
             .build(k)
             .key(flag);
-        fields = fields.child(pair(check, input(s, k, field, "Код", 1)));
+        fields = fields.child(pair(check, render_field(field, "Код")));
+    }
+    let mut heading = row().w_full().center_y().gap(14.).child(
+        text(format!("Реквизиты · {label}"))
+            .font(k.ty.ui_medium)
+            .color(k.c.text_base)
+            .grow(1.)
+            .min_w(0.)
+            .truncate_fade(),
+    );
+    if catalog.pending > 0 {
+        heading = heading.child(
+            Button::new(format!("Дополнить справочники · {}", catalog.pending))
+                .disabled(catalog.error.is_some() || catalog.busy)
+                .on_press(|s: &mut State| s.references.sync())
+                .build(k)
+                .key("catalog-sync"),
+        );
+    } else if !catalog.rows.is_empty() {
+        heading = heading.child(
+            text("Справочники Obsidian")
+                .font(k.ty.text_small)
+                .color(k.c.text_muted),
+        );
     }
     ui::panel(k)
-        .child(
-            text("Реквизиты стандарта")
-                .font(k.ty.ui_medium)
-                .color(k.c.text_base),
-        )
+        .child(heading)
         .child(ui::scroll_view(k, fields).key("settings"))
 }

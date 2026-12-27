@@ -1,0 +1,284 @@
+//! Only a new option list crosses the worker boundary. TextEdit, selection,
+//! validation and document state remain on the UI thread.
+use super::State;
+use apple_kit::{Kit, Select, SelectOption};
+use rune::{El, TextEdit, Tx, Waker};
+use std::collections::BTreeMap;
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::time::{Duration, Instant};
+use storage::{
+    Writer,
+    obsidian::{self, Report, Row},
+};
+
+const QUIET: Duration = Duration::from_millis(500);
+const SAMPLE: Duration = Duration::from_millis(125);
+type Update = Result<Report, String>;
+
+#[derive(Default)]
+struct Debounce {
+    seen: Option<Result<String, String>>,
+    since: Option<Instant>,
+}
+
+impl Debounce {
+    fn ready(&mut self, now: Instant, stamp: Result<String, String>) -> bool {
+        if self.seen.as_ref() != Some(&stamp) {
+            self.seen = Some(stamp);
+            self.since = Some(now);
+        }
+        if self.since.is_some_and(|t| now.duration_since(t) >= QUIET) {
+            self.since = None;
+            return true;
+        }
+        false
+    }
+}
+
+struct Watch {
+    sync: Sender<String>,
+    updates: Receiver<Update>,
+}
+
+fn read() -> Update {
+    let mut report = obsidian::inspect().map_err(|e| e.to_string())?;
+    if !storage::checked("docs/_справочники")
+        .map_err(|e| e.to_string())?
+        .exists()
+    {
+        report.catalogs = obsidian::defaults().map_err(|e| e.to_string())?;
+    }
+    Ok(report)
+}
+
+fn worker(requests: Receiver<String>, updates: Sender<Update>, wake: Waker) {
+    let mut timer = Debounce::default();
+    let mut last = None;
+    let mut verified = Instant::now();
+    loop {
+        let now = Instant::now();
+        let change = timer.ready(now, obsidian::stamp().map_err(|e| e.to_string()));
+        // Full rescan catches editors that preserve modification time and length.
+        if last.is_none()
+            || change
+            || (timer.since.is_none() && verified.elapsed() >= Duration::from_secs(5))
+        {
+            let update = read();
+            let id = update
+                .as_ref()
+                .map(|r| r.etag.clone())
+                .map_err(Clone::clone);
+            if last.as_ref() != Some(&id) {
+                last = Some(id);
+                if updates.send(update).is_err() {
+                    break;
+                }
+                wake();
+            }
+            verified = Instant::now();
+        }
+        match requests.recv_timeout(SAMPLE) {
+            Ok(etag) => {
+                let result = Writer::acquire()
+                    .and_then(|w| w.sync_index(&etag))
+                    .map_err(|e| e.to_string());
+                last = result.as_ref().ok().map(|r| Ok(r.etag.clone()));
+                if updates.send(result).is_err() {
+                    break;
+                }
+                wake();
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+        }
+    }
+}
+
+#[derive(Default)]
+pub(super) struct References {
+    watch: Option<Watch>,
+    pub(super) rows: BTreeMap<&'static str, Vec<Row>>,
+    etag: String,
+    pub(super) pending: usize,
+    pub(super) error: Option<String>,
+    pub(super) busy: bool,
+    pub(super) open: Option<&'static str>,
+}
+
+impl References {
+    pub(super) fn start(&mut self, wake: Waker) {
+        let (sync, requests) = mpsc::channel();
+        let (sender, updates) = mpsc::channel();
+        match std::thread::Builder::new()
+            .name("rdgen-obsidian".into())
+            .spawn(move || worker(requests, sender, wake))
+        {
+            Ok(_) => self.watch = Some(Watch { sync, updates }),
+            Err(err) => self.error = Some(err.to_string()),
+        }
+    }
+
+    pub(super) fn sync(&mut self) {
+        if let Some(watch) = &self.watch
+            && !self.busy
+            && !self.etag.is_empty()
+        {
+            self.busy = watch.sync.send(self.etag.clone()).is_ok();
+        }
+    }
+
+    pub(super) fn poll(&mut self) -> bool {
+        let Some(watch) = &self.watch else {
+            return false;
+        };
+        let update = match watch.updates.try_recv() {
+            Ok(update) => update,
+            Err(mpsc::TryRecvError::Empty) => return false,
+            Err(_) => {
+                self.watch = None;
+                Err("Наблюдение остановлено. Перезапустите редактор.".into())
+            }
+        };
+        self.busy = false;
+        self.install(update);
+        true
+    }
+
+    pub(super) fn install(&mut self, update: Update) {
+        self.open = None;
+        match update {
+            Ok(report) => {
+                self.etag = report.etag;
+                self.pending = report.pending;
+                self.rows = report.catalogs;
+                self.error = None;
+            }
+            Err(msg) => self.error = Some(msg),
+        }
+    }
+}
+
+fn options<'a>(s: &'a State, field: &str) -> Vec<&'a Row> {
+    let group = match field {
+        "meta.department" | "meta.division_code" => "departments",
+        "meta.discipline_code" => "disciplines",
+        "meta.approver_role" => "roles",
+        "meta.status" => "statuses",
+        _ => return vec![],
+    };
+    let Some(rows) = s.references.rows.get(group) else {
+        return vec![];
+    };
+    let dept = &s.inputs["meta.department"].text;
+    let parent = rows
+        .iter()
+        .find(|r| r.parent.is_none() && (&r.label == dept || &r.code == dept));
+    rows.iter()
+        .filter(|r| match field {
+            "meta.department" => r.parent.is_none(),
+            "meta.division_code" => {
+                r.parent.is_some() && parent.is_none_or(|p| r.parent.as_deref() == Some(&p.code))
+            }
+            _ => true,
+        })
+        .collect()
+}
+
+fn value<'a>(row: &'a Row, field: &str) -> &'a str {
+    if field == "meta.department" {
+        &row.label
+    } else {
+        &row.code
+    }
+}
+
+pub(super) fn choose(s: &mut State, field: &'static str, code: &str) {
+    s.references.open = None;
+    let Some(v) = options(s, field)
+        .into_iter()
+        .find(|r| r.code == code)
+        .map(|r| value(r, field).to_owned())
+    else {
+        s.message = Err("Справочник изменён. Выберите значение заново.".into());
+        return;
+    };
+    s.inputs.insert(field.into(), TextEdit::new(v));
+    s.changed(field);
+}
+
+pub(super) fn picker(
+    s: &State,
+    k: &Kit,
+    field: &'static str,
+    label: &str,
+    layer: &mut Vec<El>,
+) -> El {
+    let opts = options(s, field);
+    let current = &s.inputs[field].text;
+    let selected = opts
+        .iter()
+        .find(|r| value(r, field) == current)
+        .map(|r| r.code.as_str());
+    let missing = !current.is_empty() && selected.is_none() && !s.references.rows.is_empty();
+    let select = Select::options(
+        format!("pick-{field}"),
+        opts.iter().map(|r| {
+            let item = SelectOption::new(&r.code, &r.label);
+            if r.code != r.label {
+                item.detail(&r.code)
+            } else {
+                item
+            }
+        }),
+    )
+    .label(format!("Выбор из справочника · {label}"))
+    .current(selected)
+    .placeholder(if missing {
+        "Свой текст"
+    } else {
+        "Выбрать"
+    })
+    .disabled(opts.is_empty())
+    .width(112.)
+    .menu_width(354.)
+    .open(s.references.open == Some(field))
+    .on_toggle(move |s: &mut State| {
+        s.references.open = (s.references.open != Some(field)).then_some(field)
+    })
+    .on_close(|s: &mut State| s.references.open = None)
+    .on_choose(move |s: &mut State, id: &str, _: &mut Tx| choose(s, field, id))
+    .build(k, layer);
+    rune::row()
+        .gap(6.)
+        .w_full()
+        .items_end()
+        .child(
+            super::form::input(s, k, field, label, 1)
+                .grow(1.)
+                .flex_basis(0.)
+                .min_w(0.),
+        )
+        .child(select)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn one_update_after_last_change() {
+        let start = Instant::now();
+        let mut d = Debounce::default();
+        for (ms, stamp, ready) in [
+            (0, "a", false),
+            (497, "b", false),
+            (996, "b", false),
+            (997, "b", true),
+            (1200, "b", false),
+        ] {
+            assert_eq!(
+                d.ready(start + Duration::from_millis(ms), Ok(stamp.into())),
+                ready
+            );
+        }
+    }
+}

@@ -6,8 +6,8 @@ use rune::{El, ScrollSpec, TextEdit, Tx, col, color::hex, row};
 pub use rune_headless::root;
 pub use rune_kit_core::{
     Button, ButtonVariant, Cell, Checkbox, Combobox, ComboboxOption, ComboboxState, Dialog, Field,
-    Kit, MenuItem, Popover, SegmentedControl, Select, SortDir, State, Switch, Table, TableColumn,
-    TableState, TextArea, TextInput, Tree, TreeModel, context_menu,
+    Kit, MenuItem, Popover, SegmentedControl, Select, SelectOption, SortDir, State, Switch, Table,
+    TableColumn, TableState, TextArea, TextInput, Tree, TreeModel, context_menu,
 };
 use rune_kit_core::{ButtonMetrics, PaletteSeed, Radius, ScrollBar, SwitchLook};
 

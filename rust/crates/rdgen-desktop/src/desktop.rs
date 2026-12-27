@@ -1,6 +1,7 @@
 //! UI state holds widget history only. Workspace owns the document and all persistence.
 mod files;
 mod form;
+mod references;
 mod view;
 
 use crate::{brand::Brand, workspace::Workspace};
@@ -31,6 +32,7 @@ enum Action {
 
 struct State {
     workspace: Workspace,
+    references: references::References,
     light: Kit,
     dark: Kit,
     override_dark: Option<bool>,
@@ -52,6 +54,7 @@ impl Default for State {
     fn default() -> Self {
         let mut s = Self {
             workspace: Workspace::default(),
+            references: references::References::default(),
             light: ui::theme(false),
             dark: ui::theme(true),
             override_dark: None,
@@ -126,6 +129,7 @@ impl State {
     }
 
     fn set_tab(&mut self, tab: usize) {
+        self.references.open = None;
         self.tab = tab;
         self.message = Ok(String::new());
         match tab {
@@ -428,8 +432,11 @@ fn app() -> App<State> {
             ("editor-preview", |s| scene(s, 3)),
             ("editor-settings", |s| scene(s, 1)),
         ],
-        setup: Some(|s: &mut State, wake| s.wake = wake),
-        poll: Some(|s, _, _| s.poll()),
+        setup: Some(|s: &mut State, wake| {
+            s.references.start(wake.clone());
+            s.wake = wake;
+        }),
+        poll: Some(|s, _, _| s.references.poll() | s.poll()),
         ..AppSpec::new(
             "Генератор документации • Стандарт",
             (1100., 720.),

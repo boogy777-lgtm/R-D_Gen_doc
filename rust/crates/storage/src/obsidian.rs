@@ -21,6 +21,8 @@ const MAX_ENTRIES: usize = 2048;
 pub struct Row {
     pub code: String,
     pub label: String,
+    #[serde(skip)]
+    pub parent: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -39,6 +41,7 @@ pub struct Report {
 struct Fields {
     doc_type: Option<String>,
     department: Option<String>,
+    parent: Option<String>,
     label: Option<String>,
 }
 
@@ -76,6 +79,7 @@ fn row(group: &str, path: &str, bytes: &[u8]) -> Result<Row> {
         return Err(invalid());
     }
     Ok(Row {
+        parent: fields.parent.filter(|v| !v.is_empty()),
         label: fields.label.unwrap_or_else(|| code.clone()),
         code,
     })
@@ -206,20 +210,7 @@ fn scan() -> Result<Snapshot> {
 
     // Match ReferenceDataService.GetDisciplineCodesAsync, including the reserved
     // Win32 device CON. Defaults come from the same C# snapshot as the files.
-    for code in seed["_справочники/дисциплины.md"]
-        .lines()
-        .filter_map(|line| line.strip_prefix("- "))
-    {
-        if !codes.contains(&("disciplines", code.to_uppercase())) {
-            catalogs
-                .get_mut("disciplines")
-                .expect("known group")
-                .push(Row {
-                    code: code.into(),
-                    label: code.into(),
-                });
-        }
-    }
+    add_disciplines(&seed, catalogs.get_mut("disciplines").expect("known group"));
     for entries in catalogs.values_mut() {
         entries.sort_by(|a, b| a.code.cmp(&b.code));
     }
@@ -241,6 +232,51 @@ fn scan() -> Result<Snapshot> {
         missing,
         hashes,
     })
+}
+
+/// Read-only defaults for an empty vault. Never provision files during a read.
+pub fn defaults() -> Result<BTreeMap<&'static str, Vec<Row>>> {
+    let seed: BTreeMap<String, String> = serde_json::from_str(SEED)?;
+    let mut catalogs = BTreeMap::new();
+    for (group, folder) in GROUPS {
+        let prefix = format!("_справочники/{folder}/");
+        let mut rows = seed
+            .iter()
+            .filter(|(name, _)| name.starts_with(&prefix))
+            .map(|(name, body)| row(group, name, body.as_bytes()))
+            .collect::<Result<Vec<_>>>()?;
+        if group == "disciplines" {
+            add_disciplines(&seed, &mut rows);
+        }
+        rows.sort_by(|a, b| a.code.cmp(&b.code));
+        catalogs.insert(group, rows);
+    }
+    Ok(catalogs)
+}
+
+fn add_disciplines(seed: &BTreeMap<String, String>, rows: &mut Vec<Row>) {
+    for code in seed["_справочники/дисциплины.md"]
+        .lines()
+        .filter_map(|line| line.strip_prefix("- "))
+    {
+        if !rows.iter().any(|r| r.code.eq_ignore_ascii_case(code)) {
+            rows.push(Row {
+                code: code.into(),
+                label: code.into(),
+                parent: None,
+            });
+        }
+    }
+}
+
+/// A change notification hint only. The publication guard always uses a full content hash.
+pub fn stamp() -> Result<String> {
+    let mut entries = BTreeMap::new();
+    for file in collect_files(&BTreeMap::new())? {
+        let meta = fs::metadata(checked(&format!("docs/{file}"))?)?;
+        entries.insert(file, (meta.len(), meta.modified()?));
+    }
+    Ok(digest(&serde_json::to_vec(&entries)?))
 }
 
 pub fn inspect() -> Result<Report> {

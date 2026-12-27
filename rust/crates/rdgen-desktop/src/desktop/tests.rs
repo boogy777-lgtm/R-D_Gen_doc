@@ -230,3 +230,71 @@ fn rune_releases_form_and_saved_file_separately() {
     );
     assert!(!rt.state.dirty());
 }
+
+#[test]
+fn live_vault_preserves_partial_input_and_recovers_after_conflict() {
+    if std::env::var_os("RDGEN_TEST_VAULT").is_none() {
+        let temp = tempfile::tempdir().unwrap();
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .current_dir(temp.path())
+            .env("RDGEN_TEST_VAULT", temp.path())
+            .args([
+                "--exact",
+                "desktop::tests::live_vault_preserves_partial_input_and_recovers_after_conflict",
+                "--nocapture",
+            ])
+            .status()
+            .unwrap();
+        assert!(status.success());
+        return;
+    }
+    assert_eq!(
+        std::env::current_dir().unwrap().canonicalize().unwrap(),
+        Path::new(&std::env::var_os("RDGEN_TEST_VAULT").unwrap())
+            .canonicalize()
+            .unwrap()
+    );
+    fn wait(rt: &mut Runtime<State>, check: impl Fn(&references::References) -> bool) {
+        let until = Instant::now() + Duration::from_secs(12);
+        while !check(&rt.state.references) {
+            assert!(
+                Instant::now() < until,
+                "catalog timed out: {:?}",
+                rt.state.references.error
+            );
+            std::thread::sleep(Duration::from_millis(25));
+            settle(rt);
+        }
+    }
+    let mut rt = runtime();
+    wait(&mut rt, |r| r.pending > 0);
+    assert!(!Path::new("docs").exists());
+    assert_eq!(rt.state.references.rows["departments"].len(), 45);
+    tab(&mut rt, 1);
+    click(&mut rt, "catalog-sync");
+    wait(&mut rt, |r| r.pending == 0);
+    click(&mut rt, "pick-meta.status-trigger");
+    assert_eq!(rt.state.references.open, Some("meta.status"));
+    key(&mut rt, Key::Home);
+    key(&mut rt, Key::Enter);
+    assert_eq!(rt.state.workspace.document().meta("status"), "архив");
+    tab(&mut rt, 0);
+    navigate(&mut rt, Key::Down, SCOPE);
+    navigate(&mut rt, Key::Down, TERMS);
+    fill(&mut rt, "term", "Черновик");
+    let path = Path::new("docs/_справочники/типы_документов/test-card.md");
+    fs::write(path, "---\ndoc_type: ST\n---\n").unwrap();
+    wait(&mut rt, |r| r.error.is_some());
+    assert_eq!(rt.state.references.rows["types"].len(), 34);
+    fs::write(path, "---\ndoc_type: AUTO\nlabel: Автоматизация\n---\n").unwrap();
+    fs::remove_file("docs/_справочники/статусы/архив.md").unwrap();
+    wait(&mut rt, |r| {
+        r.error.is_none() && r.rows["types"].len() == 35 && r.rows["statuses"].len() == 4
+    });
+    assert_eq!(rt.state.inputs["meta.status"].text, "архив");
+    assert_eq!(rt.state.workspace.document().meta("status"), "архив");
+    assert_eq!(rt.state.inputs["term"].text, "Черновик");
+    key(&mut rt, Key::Text(" АСУ".into()));
+    assert_eq!(rt.state.inputs["term"].text, "Черновик АСУ");
+    assert!(rt.state.ready().is_err());
+}
