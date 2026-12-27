@@ -1,5 +1,8 @@
-//! Offline verification of isolated copies of the C# draft database.
+//! Offline verification and editing of isolated copies of the C# draft database.
 //! This adapter never seeds or migrates a source and never writes Markdown.
+mod drafts;
+pub use drafts::{Draft, load, save_copy};
+
 use rusqlite::{
     Connection, MAIN_DB, OpenFlags, backup::NO_PROGRESS, config::DbConfig, types::ValueRef,
 };
@@ -25,7 +28,7 @@ pub enum Error {
     Database(#[from] rusqlite::Error),
     #[error("Не удалось подготовить файл снимка")]
     File(#[from] io::Error),
-    #[error("Файл снимка или его журнал уже существует")]
+    #[error("Путь снимка занят или зарезервирован для журнала SQLite")]
     Occupied,
     #[error("Схема таблицы {0} отличается от схемы C#")]
     Schema(&'static str),
@@ -35,6 +38,12 @@ pub enum Error {
     ForeignKey,
     #[error("Содержимое снимка отличается от исходной базы")]
     Mismatch,
+    #[error("База изменилась или код документа уже занят. Прочитайте черновик заново")]
+    Conflict,
+    #[error("Схема C# не сохранит данные без потерь ({0}). Сохраните Markdown")]
+    Unsupported(&'static str),
+    #[error("Повреждён черновик или неоднозначен порядок записей")]
+    InvalidDraft,
 }
 
 /// Logical comparison, independent of physical page order or the file header.
@@ -146,7 +155,12 @@ pub fn inspect(path: &Path) -> Result<Report, Error> {
 }
 
 fn ensure_available(path: &Path) -> Result<(), Error> {
-    for suffix in ["", "-wal", "-shm", "-journal"] {
+    let name = path.as_os_str().to_string_lossy().to_ascii_lowercase();
+    let sidecars = ["-wal", "-shm", "-journal"];
+    if sidecars.iter().any(|suffix| name.ends_with(suffix)) {
+        return Err(Error::Occupied);
+    }
+    for suffix in std::iter::once("").chain(sidecars) {
         let mut candidate = path.as_os_str().to_owned();
         candidate.push(suffix);
         match std::fs::symlink_metadata(candidate) {
@@ -161,6 +175,12 @@ fn ensure_available(path: &Path) -> Result<(), Error> {
 /// Use SQLite's online backup API to include committed WAL pages. Pin the
 /// read transaction across validation and backup. Publish a new file only.
 pub fn snapshot(input: &Path, destination: &Path) -> Result<Report, Error> {
+    let (tmp, expected) = stage(input, destination)?;
+    publish(tmp, destination)?;
+    Ok(expected)
+}
+
+fn stage(input: &Path, destination: &Path) -> Result<(NamedTempFile, Report), Error> {
     ensure_available(destination)?;
     let mut db = source(input)?;
     let transaction = db.transaction()?;
@@ -172,8 +192,12 @@ pub fn snapshot(input: &Path, destination: &Path) -> Result<Report, Error> {
     if inspect(tmp.path())? != expected {
         return Err(Error::Mismatch);
     }
+    Ok((tmp, expected))
+}
+
+fn publish(tmp: NamedTempFile, destination: &Path) -> Result<(), Error> {
     tmp.as_file().sync_all()?;
     ensure_available(destination)?;
     tmp.persist_noclobber(destination).map_err(|e| e.error)?;
-    Ok(expected)
+    Ok(())
 }

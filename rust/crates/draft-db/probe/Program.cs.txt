@@ -16,17 +16,37 @@ if (args[0] == "seed")
 var (reopened, content) = await DocumentRepository.LoadByDocIdAsync(metadata.DocId)
     ?? throw new InvalidOperationException("Missing ST draft.");
 
-if (reopened.DocId != "ST-001" || reopened.Title != metadata.Title
-    || reopened.Revision != metadata.Revision || reopened.EffectiveDate != metadata.EffectiveDate
+if (metadata.DocId is not ("ST-001" or "ST-002" or "ST-003")
+    || reopened.DocId != metadata.DocId || reopened.DocType != metadata.DocType
+    || reopened.Title != metadata.Title || reopened.DepartmentName != metadata.DepartmentName
+    || reopened.Status != metadata.Status || reopened.Revision != metadata.Revision
+    || reopened.EffectiveDate != metadata.EffectiveDate || reopened.Author != metadata.Author
+    || reopened.Owner != metadata.Owner || reopened.Approver != metadata.Approver
+    || reopened.ApproverRole != metadata.ApproverRole || reopened.FooterText != metadata.FooterText
     || content.Purpose != body.Purpose || content.Scope != body.Scope
-    || content.Terms.Single().Term != "ЛРИ"
-    || content.Sections.Count != 5
-    || !content.Sections.Select(s => (s.Title, s.Body)).SequenceEqual(body.Sections.Select(s => (s.Title, s.Body)))
-    || content.RelatedDocuments.Single().Value != body.RelatedDocuments.Single().Value
-    || content.ChangeLog.Single().Revision != "1"
-    || content.ChangeLog.Single().Description != body.ChangeLog.Single().Description)
+    || content.PrimaryTraining != body.PrimaryTraining || content.RecurrentTraining != body.RecurrentTraining
+    || content.ParentDocument != body.ParentDocument
+    || !content.Terms.Select(t => (t.Position, t.Term, t.Definition))
+        .SequenceEqual(body.Terms.Select(t => (t.Position, t.Term, t.Definition)))
+    || !content.Sections.Select(s => (s.Position, s.Title, s.Body))
+        .SequenceEqual(body.Sections.Select(s => (s.Position, s.Title, s.Body)))
+    || !content.RelatedDocuments.Select(d => d.Value).SequenceEqual(body.RelatedDocuments.Select(d => d.Value))
+    || !content.ChangeLog.Select(r => (r.Position, r.Date, r.Revision, r.Author, r.Reviewer, r.Description))
+        .SequenceEqual(body.ChangeLog.Select(r => (r.Position, r.Date, r.Revision, r.Author, r.Reviewer, r.Description))))
 {
     throw new InvalidOperationException("The reopened C# draft differs from the fixture.");
 }
 
-Console.WriteLine("C# DocumentRepository verified ST-001");
+// ST-001 is the original M0 reference. Only the six database tables are compared.
+if (metadata.DocId == "ST-001" && (content.Terms.Single().Term != "ЛРИ"
+    || content.Sections.Count != 5 || content.ChangeLog.Single().Revision != "1"
+    || content.RelatedDocuments.Count != 1))
+{
+    throw new InvalidOperationException("The M0 reference has changed.");
+}
+
+if (args[0] == "resave")
+{
+    await DocumentRepository.SaveAsync(reopened, content);
+}
+Console.WriteLine($"C# DocumentRepository verified {metadata.DocId}");

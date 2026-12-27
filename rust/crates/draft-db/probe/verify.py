@@ -1,4 +1,4 @@
-"""Check an isolated smoke database with the existing C# repository and Rust backup API."""
+"""Exercise C# and Rust SQLite draft operations on isolated copies of the smoke database."""
 import argparse
 import hashlib
 from pathlib import Path
@@ -49,9 +49,44 @@ def main():
                 raise RuntimeError("Unexpected SQLite sidecar after probe exit")
         shutil.copyfile(backup, local)
         subprocess.run(["dotnet", executable, "read", fixture], cwd=work, check=True)
+
+        # Exercise only representable flat documents for full two-way comparisons.
+        flat = here / "ST-002.md"
+        text = flat.read_text(encoding="utf-8")
+        revised = work / "revised.md"
+        new = work / "new.md"
+        revised.write_text(text.replace("Проверка черновика", "Редакция Rust")
+                           .replace("Сверить поля черновика.", "Сверить данные после обновления.")
+                           .replace("КД** — Конструкторская документация", "КД** — Комплект документов")
+                           .replace("Сверить комплект.", "Новый текст раздела.")
+                           .replace("ST-005", "ST-006").replace("Повторная проверка", "Изменение"),
+                           encoding="utf-8")
+        new.write_text(text.replace("ST-002", "ST-003"), encoding="utf-8")
+        save = [*cargo[:-2], "save_draft", "--"]
+        subprocess.run(["dotnet", executable, "seed", flat], cwd=work, check=True)
+
+        def publish(label, *documents):
+            original = digest(local)
+            output = work / (label + ".db")
+            subprocess.run([*save, local, output, *documents], cwd=work, check=True)
+            if digest(local) != original:
+                raise RuntimeError("Rust modified the input database")
+            for suffix in ("-wal", "-shm", "-journal"):
+                if Path(str(local) + suffix).exists() or Path(str(output) + suffix).exists():
+                    raise RuntimeError("Unexpected SQLite sidecar after save")
+            local.rename(work / (label + "-before.db"))
+            output.rename(local)
+
+        publish("update", revised, flat)
+        subprocess.run(["dotnet", executable, "resave", revised], cwd=work, check=True)
+        publish("reopen", revised, revised)
+        publish("insert", new)
+        for document in (fixture, revised, new):
+            subprocess.run(["dotnet", executable, "read", document], cwd=work, check=True)
+
     if digest(database) != before:
         raise RuntimeError("Smoke database changed during verification")
-    print("C# -> Rust snapshot -> C# passed. Original smoke database unchanged.")
+    print("Snapshot, C# -> Rust update -> C# resave -> Rust, Rust insert -> C# passed. Original smoke database unchanged.")
 
 
 if __name__ == "__main__":

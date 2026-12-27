@@ -45,6 +45,22 @@ jobs:
           dotnet test AvaloniaApp.Tests --filter FullyQualifiedName~RustRoundTripTests
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           cargo test --locked --manifest-path rust/Cargo.toml -p rdgen-desktop rune_releases_form_and_saved_file_separately
+      - name: Verify C# smoke and SQLite draft copies
+        working-directory: .
+        run: |
+          $dest = "bin/Debug/net10.0/docs/_шаблоны"
+          New-Item -ItemType Directory -Force -Path $dest | Out-Null
+          Copy-Item "Migration/fixtures/T_Стандарт.md" $dest
+          $log = dotnet run --no-build --project AvaloniaApp.csproj -- --smoke
+          $code = $LASTEXITCODE
+          $log | Write-Output
+          if ($code -or ($log -match 'FAILED') -or -not ($log -match '^SUMMARY: pass=[1-9][0-9]* fail=0$')) {
+            throw "Smoke failed or incomplete"
+          }
+          if (-not ($log -match '^ST\s+\|\s+[1-9][0-9]*\s+\|\s+0$')) {
+            throw "No validated ST template"
+          }
+          python rust/crates/draft-db/probe/verify.py
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
