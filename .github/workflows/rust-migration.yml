@@ -61,6 +61,8 @@ jobs:
             throw "No validated ST template"
           }
           python rust/crates/draft-db/probe/verify.py
+      - name: Verify the Obsidian vault and C# reference data
+        run: python crates/storage/probe/verify.py
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
