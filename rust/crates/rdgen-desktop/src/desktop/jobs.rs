@@ -8,7 +8,7 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 type Result<T> = std::result::Result<T, String>;
 
 pub(super) enum Read {
-    Preview(String),
+    Preview(u64, String),
     List(Vec<Saved>),
 }
 
@@ -16,6 +16,8 @@ enum Done {
     Open(Box<Workspace>, Option<String>),
     Save(Box<Workspace>),
     Export(String, bool),
+    Copy(String),
+    Preferences,
     Validate(Vec<String>),
     Trash(String),
 }
@@ -36,13 +38,19 @@ impl State {
                     .request((), |()| Workspace::default().list().map(Read::List));
             }
             3 => {
+                let generation = self.drafts.generation;
+                if self.preview_revision == Some(generation) {
+                    return;
+                }
                 self.preview = TextEdit::default();
+                self.pages = Default::default();
                 if let Err(error) = self.ready() {
                     self.message = Err(error);
                     return;
                 }
-                self.read
-                    .request(self.workspace.clone(), |ws| ws.preview().map(Read::Preview));
+                self.read.request(self.workspace.clone(), move |ws| {
+                    ws.preview().map(|text| Read::Preview(generation, text))
+                });
             }
             _ => {}
         }
@@ -75,6 +83,50 @@ impl State {
         }
     }
 
+    pub(super) fn save_config(&mut self, settings: document_io::settings::Settings) {
+        self.task("Сохраняются настройки…", move || {
+            for (root, default) in [
+                (&settings.factory, "docs/_шаблоны"),
+                (&settings.references, "docs/_справочники"),
+            ] {
+                if root.trim() != default {
+                    let dir = std::path::Path::new(root.trim());
+                    storage::external_checked(dir)
+                        .map_err(|e| format!("Проверьте папку {root}. {e}"))?;
+                    if !dir.is_dir() {
+                        return Err(format!("Выберите папку вместо файла {root}."));
+                    }
+                }
+            }
+            settings.save()?;
+            Ok(Done::Preferences)
+        });
+    }
+
+    pub(super) fn import_copy(&mut self, path: std::path::PathBuf) {
+        self.task("Открывается копия Markdown…", move || {
+            Ok(Done::Open(Box::new(Workspace::from_picker(&path)?), None))
+        });
+    }
+
+    pub(super) fn export_copy(&mut self, path: std::path::PathBuf, word: bool) {
+        let snapshot = self.workspace.clone();
+        self.task("Сохраняется копия…", move || {
+            snapshot.export_copy(&path, word)?;
+            Ok(Done::Copy(path.display().to_string()))
+        });
+    }
+
+    pub(super) fn save_and_continue(&mut self) {
+        if self.job.is_none() && self.pending.is_some() {
+            let action = self.pending.take();
+            self.save();
+            if self.job.is_some() {
+                self.after_save = action;
+            }
+        }
+    }
+
     pub(super) fn open_file(&mut self, row: Saved) {
         self.task("Открывается документ…", move || {
             Ok(Done::Open(Box::new(Workspace::from_selection(&row)?), None))
@@ -87,6 +139,20 @@ impl State {
             move || {
                 let mut workspace = Workspace::default();
                 workspace.create_typed(&kind, &id)?;
+                if let Some(profile) = document_io::templates::list()
+                    .map_err(|e| e.to_string())?
+                    .into_iter()
+                    .find(|p| {
+                        p.doc_type == kind
+                            && p.name != "synthetic"
+                            && !p.approver_role.trim().is_empty()
+                    })
+                {
+                    workspace.apply(document_core::Command::Set {
+                        field: "meta.approver_role".into(),
+                        value: profile.approver_role.into(),
+                    })?;
+                }
                 Ok(Done::Open(Box::new(workspace), Some(id)))
             },
         );
@@ -167,9 +233,14 @@ impl State {
                 if created.as_deref() == Some(self.files.code.text.trim()) {
                     self.files.code = TextEdit::default();
                 }
+                let imported = created.is_none() && workspace.path().is_none();
                 self.workspace = *workspace;
                 self.loaded(tx);
-                Ok(String::new())
+                Ok(if imported {
+                    "Открыта копия. Оригинал останется без изменений.".into()
+                } else {
+                    String::new()
+                })
             }
             Done::Validate(missing) => Self::validation_message(missing),
             Done::Save(saved) => {
@@ -194,11 +265,20 @@ impl State {
                 }
                 Ok(message)
             }
+            Done::Preferences => {
+                self.reload_config();
+                Ok("Настройки сохранены. Обновляются каталоги.".into())
+            }
+            Done::Copy(path) => {
+                self.release = Some(path.clone());
+                self.dialog = Some(super::dialogs::Sheet::Release);
+                Ok(format!("Копия сохранена · {path}"))
+            }
             Done::Export(path, synthetic) => {
                 let profile = if synthetic {
                     "Встроенный профиль"
                 } else {
-                    "Шаблон из docs"
+                    "Шаблон из каталога"
                 };
                 let message = format!("{profile} · {path}");
                 self.release = Some(path);
@@ -212,7 +292,11 @@ impl State {
         if let Some(result) = self.read.take() {
             match result {
                 Ok(Read::List(list)) => self.files.replace(list),
-                Ok(Read::Preview(text)) => self.preview = TextEdit::new(text),
+                Ok(Read::Preview(generation, text)) if self.drafts.generation == generation => {
+                    self.set_preview(text);
+                    self.preview_revision = Some(generation);
+                }
+                Ok(Read::Preview(..)) => self.refresh_tab(),
                 Err(message) => self.message = Err(message),
             }
             changed = true;
@@ -227,7 +311,19 @@ impl State {
         };
         let generation = job.generation;
         self.job = None;
+        let follow = self
+            .after_save
+            .take()
+            .filter(|_| generation == self.drafts.generation);
         self.message = outcome.and_then(|done| self.finish(done, generation, tx));
+        if self.message.is_ok()
+            && !self.dirty()
+            && self.pending.is_none()
+            && let Some(action) = follow
+        {
+            self.pending = Some(action);
+            self.confirm(tx);
+        }
         true
     }
 }

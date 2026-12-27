@@ -5,23 +5,17 @@ use rune::{Cx, El, Tx, col, row, text};
 const TABS: [&str; 4] = ["Документ", "Настройки", "Документы", "Markdown"];
 
 fn preview(s: &State, k: &Kit, height: f32) -> El {
-    ui::panel(k)
-        .child(
-            text("Markdown текущей формы")
-                .color(k.c.text_base)
-                .font(k.ty.ui_medium),
-        )
-        .child(
-            ui::text_editor(&s.preview, "Markdown текущей формы")
-                .rows(14)
-                .max_height((height - 232.).max(200.))
-                .read_only(true)
-                .on_edit(|s: &mut State| &mut s.preview)
-                .build(k)
-                .key("preview")
-                .min_h(0.)
-                .grow(1.),
-        )
+    ui::panel(k).child(super::preview::controls(s, k)).child(
+        ui::text_editor(&s.preview, "Markdown текущей формы")
+            .rows(14)
+            .max_height((height - 232.).max(200.))
+            .read_only(true)
+            .on_edit(|s: &mut State| &mut s.preview)
+            .build(k)
+            .key("preview")
+            .min_h(0.)
+            .grow(1.),
+    )
 }
 
 fn cancel(s: &mut State, tx: &mut Tx) {
@@ -40,7 +34,7 @@ fn discard(s: &State, k: &Kit, layer: &mut Vec<El>) {
         None => return,
         Some(Action::Recover(_)) => "Открыть черновик без сохранения?",
         Some(Action::Trash(_)) => "Убрать файл из документов?",
-        Some(Action::Open(_)) => "Открыть файл без сохранения?",
+        Some(Action::Open(_) | Action::Import(_)) => "Открыть файл без сохранения?",
         Some(Action::New(..)) => "Создать документ без сохранения?",
         Some(Action::Remove(_)) => "Удалить выбранную запись?",
         Some(Action::RemoveSection(_)) => "Удалить раздел?",
@@ -95,6 +89,15 @@ fn discard(s: &State, k: &Kit, layer: &mut Vec<El>) {
                 .key("keep-draft"),
         );
     }
+    if !deleting {
+        buttons = buttons.child(
+            Button::new("Сохранить")
+                .variant(ButtonVariant::Submit)
+                .on_press(State::save_and_continue)
+                .build(k)
+                .key("save-continue"),
+        );
+    }
     let confirm = Button::new(if deleting {
         "Удалить"
     } else {
@@ -107,7 +110,7 @@ fn discard(s: &State, k: &Kit, layer: &mut Vec<El>) {
     Dialog::new("discard", title)
         .description(description)
         .fit()
-        .width(540.)
+        .width(625.)
         .close_label("Закрыть")
         .open(true)
         .on_close_tx(cancel)
@@ -146,6 +149,14 @@ pub(super) fn render(s: &State, cx: &mut Cx<State>) -> El {
                 .min_w(0.)
                 .grow(1.),
         );
+    toolbar = toolbar.child(
+        Button::new("Файл")
+            .help("Открыть Markdown или экспортировать копию")
+            .disabled(s.job.is_some())
+            .on_press(|s: &mut State| s.dialog = Some(super::dialogs::Sheet::File))
+            .build(k)
+            .key("file"),
+    );
     toolbar = toolbar.child(
         Button::new("О программе")
             .variant(ButtonVariant::Ghost)

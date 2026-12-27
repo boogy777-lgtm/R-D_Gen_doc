@@ -11,6 +11,15 @@ use std::collections::BTreeMap;
 pub trait MarkdownCodec {
     fn decode(&self, source: &str) -> Result<Document, String>;
     fn encode(&self, document: &Document) -> Result<String, String>;
+
+    /// A codec performing the same round trip internally can skip the second parse.
+    fn checked_encode(&self, doc: &Document) -> Result<String, String> {
+        let text = self.encode(doc)?;
+        if self.decode(&text)? != *doc {
+            return Err("Повторное чтение Markdown изменило модель документа".into());
+        }
+        Ok(text)
+    }
 }
 
 pub struct Editor<C> {
@@ -28,11 +37,7 @@ impl<C: MarkdownCodec> Editor<C> {
 
     /// Reject ambiguous Markdown before it can replace the last usable version.
     pub fn preview(&self, doc: &Document) -> Result<String, String> {
-        let text = self.codec.encode(doc)?;
-        if self.open(&text)? != *doc {
-            return Err("Повторное чтение Markdown изменило модель документа".into());
-        }
-        Ok(text)
+        self.codec.checked_encode(doc)
     }
 
     pub fn export_form(
@@ -134,7 +139,9 @@ pub fn batch(
                 resolve(id)?;
                 (id.clone(), None)
             }
+            Command::DocumentCode { .. } => ("meta.doc_id".into(), None),
             Command::RevisionAppend { .. }
+            | Command::RevisionRegister { .. }
             | Command::RevisionEdit { .. }
             | Command::RevisionRemove { .. } => ("body.change_log".into(), None),
             Command::Set { field, .. } | Command::ExtraSet { field, .. } => (field.clone(), None),

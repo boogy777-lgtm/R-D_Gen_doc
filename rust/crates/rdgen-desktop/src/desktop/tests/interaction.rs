@@ -170,6 +170,24 @@ fn background_save_preserves_subsequent_typing_and_open_never_discards_new_edits
     until(&mut rt, |s| s.job.is_none());
     assert!(rt.state.message.is_err());
     assert_eq!(rt.state.workspace.document().title(), "После открытия");
+
+    // Simulate a blocked storage worker using the real writer lock. The
+    // renderer must accept input and revoke the pending document switch.
+    let lock = storage::Writer::acquire().unwrap();
+    rt.update(|s, tx| s.request(Action::New("ST".into(), "ST-003".into()), tx));
+    settle(&mut rt);
+    click(&mut rt, "save-continue");
+    assert!(rt.state.job.is_some());
+    fill(&mut rt, TITLE, "Продолжение при блокировке");
+    assert_eq!(
+        rt.state.workspace.document().title(),
+        "Продолжение при блокировке"
+    );
+    drop(lock);
+    until(&mut rt, |s| s.job.is_none());
+    assert_eq!(rt.state.workspace.document().doc_id(), "ST-001");
+    assert!(rt.state.dirty());
+    assert!(!Path::new("docs/ST-003.md").exists());
 }
 
 #[test]
@@ -211,6 +229,20 @@ fn editor_controls_visible_at_four_scales_and_both_appearances() {
                 (5, &["append", "delete-revision", "field-last.description"]),
                 (6, &["sheet-ok"]),
                 (7, &["copy-release", "folder", "sheet-ok"]),
+                (8, &["pick-md", "copy-docx", "copy-md", "pick-template"]),
+                (
+                    9,
+                    &[
+                        "default-author",
+                        "choose-factory",
+                        "apply-config",
+                        "sheet-ok",
+                    ],
+                ),
+                (
+                    10,
+                    &["template-Code", "template-ST", "template-Basis", "sheet-ok"],
+                ),
             ] {
                 let mut state = State::default();
                 scene(&mut state, scene_id);
@@ -238,4 +270,249 @@ fn editor_controls_visible_at_four_scales_and_both_appearances() {
             }
         }
     }
+}
+
+#[test]
+fn section_buffers_are_lazy_and_preview_is_reused_only_for_same_generation() {
+    let mut rt = runtime();
+    rt.update(|s, _| {
+        for i in 0..200 {
+            s.workspace
+                .apply(Command::Add {
+                    field: "body.sections".into(),
+                    parent_id: Some("s4".into()),
+                    reference: None,
+                    value: json!({"title":format!("Канал {i}")}),
+                })
+                .unwrap();
+        }
+        s.bind();
+    });
+    settle(&mut rt);
+    assert!(!rt.state.inputs.contains_key("s4.200.body"));
+    navigate(&mut rt, Key::Down, SCOPE);
+    navigate(&mut rt, Key::Down, TERMS);
+    navigate(&mut rt, Key::Down, "s4");
+    navigate(&mut rt, Key::Down, "s4.1");
+    assert!(rt.state.inputs.contains_key("s4.1.body"));
+    assert!(!rt.state.inputs.contains_key("s4.2.body"));
+    tab(&mut rt, 3);
+    assert!(!rt.state.preview.text.is_empty());
+    let first = rt.state.preview.text.as_ptr();
+    tab(&mut rt, 0);
+    tab(&mut rt, 3);
+    assert_eq!(first, rt.state.preview.text.as_ptr());
+    tab(&mut rt, 0);
+    fill(&mut rt, "s4.1.body", "Изменена первая строка");
+    tab(&mut rt, 3);
+    assert!(rt.state.preview.text.contains("Изменена первая строка"));
+}
+
+#[test]
+fn native_dialog_callbacks_save_copies_and_never_clobber_a_path() {
+    let marker = "RDGEN_PICK_TEST";
+    if std::env::var_os(marker).is_none() {
+        let root = tempfile::tempdir().unwrap();
+        let process = std::process::Command::new(std::env::current_exe().unwrap())
+            .current_dir(root.path())
+            .env(marker,"1")
+            .args(["--exact","desktop::tests::interaction::native_dialog_callbacks_save_copies_and_never_clobber_a_path","--nocapture"])
+            .status().unwrap();
+        assert!(process.success());
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("Проект.md");
+    let copy = dir.path().join("Копия.md");
+    let word = dir.path().join("Копия.docx");
+    let mut source = State::default();
+    scene(&mut source, 0);
+    let original = source.workspace.preview().unwrap();
+    fs::write(&input, &original).unwrap();
+    let mut rt = runtime();
+    click(&mut rt, "file");
+    click(&mut rt, "pick-md");
+    assert!(rt.file_dialog().is_some());
+    rt.resolve_file_dialog(None).unwrap();
+    settle(&mut rt);
+    assert!(!rt.state.dirty());
+    click(&mut rt, "file");
+    click(&mut rt, "pick-md");
+    rt.resolve_file_dialog(Some(input.clone())).unwrap();
+    until(&mut rt, |s| {
+        s.job.is_none() && !s.workspace.document().title().is_empty()
+    });
+    assert_eq!(rt.state.workspace.document(), source.workspace.document());
+    assert!(rt.state.workspace.path().is_none());
+    fill(&mut rt, TITLE, "Новое название");
+    for (key, destination) in [("copy-md", &copy), ("copy-docx", &word)] {
+        click(&mut rt, "file");
+        click(&mut rt, key);
+        rt.resolve_file_dialog(Some(destination.to_owned()))
+            .unwrap();
+        settle(&mut rt);
+        until(&mut rt, |s| s.job.is_none());
+        assert!(rt.state.message.is_ok(), "{:?}", rt.state.message);
+        assert!(matches!(rt.state.dialog, Some(dialogs::Sheet::Release)));
+        click(&mut rt, "sheet-ok");
+    }
+    assert!(
+        fs::read_to_string(&copy)
+            .unwrap()
+            .contains("Новое название")
+    );
+    assert!(fs::read(&word).unwrap().starts_with(b"PK"));
+    assert!(rt.state.dirty());
+    let recovered = Workspace::recover(rt.state.workspace.checkpoint()).unwrap();
+    assert_eq!(rt.state.workspace.preview(), recovered.preview());
+    click(&mut rt, "file");
+    click(&mut rt, "copy-md");
+    rt.resolve_file_dialog(Some(input.clone())).unwrap();
+    settle(&mut rt);
+    until(&mut rt, |s| s.job.is_none());
+    assert!(rt.state.message.is_err());
+    assert_eq!(fs::read_to_string(&input).unwrap(), original);
+}
+
+#[test]
+fn paged_preview_can_reach_last_line_and_return_via_rune() {
+    let mut rt = runtime();
+    let body = format!("Первый\n{}\nПоследний", "а".repeat(24000));
+    rt.update(|s, _| {
+        s.tab = 3;
+        s.set_preview(body);
+    });
+    settle(&mut rt);
+    assert!(rt.state.preview.text.starts_with("Первый"));
+    click(&mut rt, "next-page");
+    click(&mut rt, "next-page");
+    assert!(rt.state.preview.text.contains("Последний"));
+    click(&mut rt, "prev-page");
+    click(&mut rt, "prev-page");
+    assert!(rt.state.preview.text.starts_with("Первый"));
+}
+
+#[test]
+fn settings_template_revision_and_save_before_new_preserve_the_original() {
+    let marker = "RDGEN_USER_SETTINGS_TEST";
+    if std::env::var_os(marker).is_none() {
+        let root = tempfile::tempdir().unwrap();
+        let process = std::process::Command::new(std::env::current_exe().unwrap())
+            .current_dir(root.path())
+            .env(marker,"1")
+            .args(["--exact","desktop::tests::interaction::settings_template_revision_and_save_before_new_preserve_the_original","--nocapture"])
+            .status().unwrap();
+        assert!(process.success());
+        return;
+    }
+    fs::create_dir("factory").unwrap();
+    fs::write(
+        "factory/T_BP.md",
+        "---\ndoc_type: BP\napprover_role: Инженер\n---\n\n## 4 Система\n",
+    )
+    .unwrap();
+    let config = r#"{"ConnectionStrings":{"DraftsDb":"Data Source=private.db"},"FactoryPaths":{"Root":"factory"},"UserSettings":{"DefaultAuthor":"Старый автор"}}"#;
+    fs::write("appsettings.json", config).unwrap();
+    let mut rt = runtime();
+    until(&mut rt, |s| {
+        !s.config.loading.is_busy() && s.config.current.author == "Старый автор"
+    });
+    let stale = rt.state.config.current.clone();
+    tab(&mut rt, 1);
+    click(&mut rt, "preferences");
+    click(&mut rt, "default-author");
+    key(&mut rt, Key::Command('a'));
+    key(&mut rt, Key::Text("Новый автор".into()));
+    click(&mut rt, "apply-config");
+    until(&mut rt, |s| {
+        s.job.is_none() && !s.config.loading.is_busy() && s.config.current.author == "Новый автор"
+    });
+    assert_eq!(fs::read_to_string("appsettings.json").unwrap(), config);
+    assert!(!Path::new("private.db").exists());
+    assert!(stale.save().is_err());
+    tab(&mut rt, 0);
+    navigate(&mut rt, Key::End, LOG);
+    fill(&mut rt, "number", "5");
+    fill(&mut rt, "date", "10.12.2026");
+    fill(&mut rt, "reviewer", "Проверил");
+    fill(&mut rt, "description", "Новый выпуск");
+    click(&mut rt, "append");
+    key(&mut rt, Key::Escape);
+    assert!(rt.state.workspace.document().change_log().is_empty());
+    click(&mut rt, "append");
+    click(&mut rt, "confirm-register");
+    assert_eq!(rt.state.workspace.document().meta("author"), "Новый автор");
+    assert_eq!(rt.state.workspace.document().revision(), "5");
+
+    click(&mut rt, "file");
+    click(&mut rt, "pick-template");
+    until(&mut rt, |s| {
+        !s.read.is_busy() && !s.config.loading.is_busy()
+    });
+    click(&mut rt, "template-BP");
+    assert!(rt.state.files.code.text.starts_with("BP-"));
+    click(&mut rt, "new");
+    click(&mut rt, "save-continue");
+    until(&mut rt, |s| s.job.is_none());
+    assert_eq!(
+        rt.state.workspace.document().doc_type(),
+        "BP",
+        "{:?}",
+        rt.state.message
+    );
+    assert_eq!(
+        rt.state.workspace.document().meta("approver_role"),
+        "Инженер"
+    );
+    assert!(
+        fs::read_to_string("docs/ST-001.md")
+            .unwrap()
+            .contains("Новый автор")
+    );
+}
+
+#[test]
+fn automatically_proposed_draft_id_stops_after_manual_input() {
+    let mut s = State::default();
+    s.regenerate();
+    s.inputs
+        .insert("meta.department".into(), TextEdit::new("MFG"));
+    s.changed("meta.department");
+    assert!(s.workspace.document().doc_id().contains("MFG"));
+    s.inputs.insert(CODE.into(), TextEdit::new("ST-127"));
+    s.changed(CODE);
+    s.inputs
+        .insert("meta.department".into(), TextEdit::new("QHSE"));
+    s.changed("meta.department");
+    assert_eq!(s.workspace.document().doc_id(), "ST-127");
+    s.inputs.insert(CODE.into(), TextEdit::new("../file"));
+    s.changed(CODE);
+    assert!(s.ready().is_err());
+    assert_eq!(s.workspace.document().doc_id(), "ST-127");
+}
+
+#[test]
+fn tab_and_shift_tab_return_to_the_same_control() {
+    let mut rt = runtime();
+    rt.update(|_, tx| tx.focus("file", true));
+    settle(&mut rt);
+    key(&mut rt, Key::Tab);
+    assert!(
+        !rt.elements()
+            .iter()
+            .any(|e| e.focused && e.key.as_deref() == Some("file"))
+    );
+    rt.key(KeyEvent {
+        key: Key::Tab,
+        mods: Mods {
+            shift: true,
+            ..Default::default()
+        },
+    });
+    settle(&mut rt);
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.focused && e.key.as_deref() == Some("file"))
+    );
 }

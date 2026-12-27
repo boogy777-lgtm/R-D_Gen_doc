@@ -7,6 +7,10 @@ use rune::{El, Key, KeyEvent, Tx, col, row, text};
 #[derive(Clone, Copy)]
 pub(super) enum Sheet {
     About,
+    File,
+    Preferences,
+    Templates,
+    Revision,
     Release,
 }
 
@@ -41,7 +45,10 @@ pub(super) fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
             );
         }
         Key::Function(1) => s.dialog = Some(Sheet::About),
-        Key::Function(5) if s.tab == 2 || s.tab == 3 => s.set_tab(s.tab),
+        Key::Function(5) if s.tab == 2 || s.tab == 3 => {
+            s.preview_revision = None;
+            s.set_tab(s.tab);
+        }
         Key::Delete if s.tab == 2 && tx.focus_within("saved") && !tx.text_focused() => {
             s.trash_selected(tx)
         }
@@ -51,9 +58,16 @@ pub(super) fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
 }
 
 fn dismiss(s: &mut State, tx: &mut Tx) {
-    let about = matches!(s.dialog, Some(Sheet::About));
+    let back = match s.dialog {
+        Some(Sheet::About) => "about",
+        Some(Sheet::File) => "file",
+        Some(Sheet::Templates) => "new-id",
+        Some(Sheet::Revision) => "field-number",
+        Some(Sheet::Preferences) => "preferences",
+        _ => "release",
+    };
     s.dialog = None;
-    tx.focus(if about { "about" } else { "release" }, true);
+    tx.focus(back, true);
 }
 
 fn link(k: &Kit, label: &str, url: &'static str) -> El {
@@ -71,9 +85,9 @@ fn link(k: &Kit, label: &str, url: &'static str) -> El {
 
 fn show_folder(s: &mut State, tx: &mut Tx) {
     let Some(path) = &s.release else { return };
-    let folder = storage::checked(path)
+    let folder = std::env::current_dir()
         .ok()
-        .and_then(|p| std::env::current_dir().ok().map(|root| root.join(p)))
+        .map(|root| root.join(path))
         .and_then(|p| p.parent().map(std::path::Path::to_path_buf));
     let binary = if cfg!(windows) {
         std::env::var_os("SystemRoot")
@@ -104,6 +118,26 @@ pub(super) fn show(s: &State, k: &Kit, layer: &mut Vec<El>) {
     }
     let Some(sheet) = s.dialog else { return };
     let (title, details, actions) = match sheet {
+        Sheet::Templates => ("Новый документ", super::files::templates_page(s, k), row()),
+        Sheet::Revision => {
+            let page = col().w_full().child(text(format!("Добавить в ЛРИ редакцию {} от {}? Номер и дата в реквизитах изменятся вместе. Предыдущие строки сохранятся.",
+                s.inputs["number"].text, s.inputs["date"].text)).font(k.ty.ui_medium).color(k.c.text_base).wrap().w_full());
+            let actions = row().child(
+                Button::new("Добавить запись")
+                    .on_press(|s: &mut State| {
+                        s.dialog = None;
+                        s.append(true);
+                    })
+                    .build(k)
+                    .key("confirm-register"),
+            );
+            ("Новая редакция", page, actions)
+        }
+        Sheet::Preferences => {
+            let (page, buttons) = super::preferences::page(s, k);
+            ("Настройки приложения", page, buttons)
+        }
+        Sheet::File => ("Файл", super::picker::page(k), row()),
         Sheet::About => {
             let details = col()
                 .w_full()
@@ -146,7 +180,9 @@ pub(super) fn show(s: &State, k: &Kit, layer: &mut Vec<El>) {
                 .gap(10.)
                 .w_full()
                 .child(
-                    text("Word, Markdown и манифест сохранены в одной папке.")
+                    text(if std::path::Path::new(path).is_absolute() {
+                        "Копия сохранена. Относительные ссылки Markdown требуют файлов рядом с копией."
+                    } else { "Word, Markdown и манифест сохранены в одной папке." })
                         .font(k.ty.ui_medium)
                         .color(k.c.text_base)
                         .wrap()
@@ -196,11 +232,20 @@ pub(super) fn show(s: &State, k: &Kit, layer: &mut Vec<El>) {
                     .gap(8.)
                     .child(actions.grow(1.))
                     .child(
-                        Button::new("Готово")
-                            .variant(ButtonVariant::Submit)
-                            .on_press(dismiss)
-                            .build(k)
-                            .key("sheet-ok"),
+                        Button::new(
+                            if matches!(
+                                sheet,
+                                Sheet::Preferences | Sheet::Revision | Sheet::Templates
+                            ) {
+                                "Отмена"
+                            } else {
+                                "Готово"
+                            },
+                        )
+                        .variant(ButtonVariant::Submit)
+                        .on_press(dismiss)
+                        .build(k)
+                        .key("sheet-ok"),
                     ),
             ),
         )

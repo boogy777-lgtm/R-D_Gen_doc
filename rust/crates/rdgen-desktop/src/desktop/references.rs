@@ -51,19 +51,23 @@ fn read() -> Update {
     Ok(report)
 }
 
-fn worker(requests: Receiver<String>, updates: Sender<Update>, wake: Waker) {
+fn worker(requests: Receiver<String>, updates: Sender<Update>, wake: Waker, root: String) {
+    let external = (root != "docs/_справочники").then(|| std::path::Path::new(&root));
     let mut timer = Debounce::default();
     let mut last = None;
     let mut verified = Instant::now();
     loop {
         let now = Instant::now();
-        let change = timer.ready(now, obsidian::stamp().map_err(|e| e.to_string()));
+        let stamp = external.map_or_else(obsidian::stamp, obsidian::stamp_read_only);
+        let change = timer.ready(now, stamp.map_err(|e| e.to_string()));
         // Full rescan catches editors that preserve modification time and length.
         if last.is_none()
             || change
             || (timer.since.is_none() && verified.elapsed() >= Duration::from_secs(5))
         {
-            let update = read();
+            let update = external.map_or_else(read, |root| {
+                obsidian::inspect_read_only(root).map_err(|e| e.to_string())
+            });
             let id = update
                 .as_ref()
                 .map(|r| r.etag.clone())
@@ -78,6 +82,7 @@ fn worker(requests: Receiver<String>, updates: Sender<Update>, wake: Waker) {
             verified = Instant::now();
         }
         match requests.recv_timeout(SAMPLE) {
+            Ok(_) if external.is_some() => continue,
             Ok(etag) => {
                 let result = Writer::acquire()
                     .and_then(|w| w.sync_index(&etag))
@@ -106,12 +111,15 @@ pub(super) struct References {
 }
 
 impl References {
-    pub(super) fn start(&mut self, wake: Waker) {
+    pub(super) fn start(&mut self, wake: Waker, root: String) {
+        self.pending = 0;
+        self.busy = false;
+        self.etag.clear();
         let (sync, requests) = mpsc::channel();
         let (sender, updates) = mpsc::channel();
         match std::thread::Builder::new()
             .name("rdgen-obsidian".into())
-            .spawn(move || worker(requests, sender, wake))
+            .spawn(move || worker(requests, sender, wake, root))
         {
             Ok(_) => self.watch = Some(Watch { sync, updates }),
             Err(err) => self.error = Some(err.to_string()),

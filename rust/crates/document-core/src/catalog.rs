@@ -43,7 +43,7 @@ const fn field(
 
 const SET: &[&str] = &["set"];
 const ROW: &[&str] = &["add", "edit", "move", "remove"];
-const APPEND: &[&str] = &["revision.append"];
+const APPEND: &[&str] = &["revision.append", "revision.register"];
 const EXTRA: &[&str] = &["extra.set"];
 // Required means required for a release. Identity comes from source.new, revisions from the log.
 const FIELDS: &[FieldSpec] = &[
@@ -52,7 +52,7 @@ const FIELDS: &[FieldSpec] = &[
         "meta.doc_id",
         Text,
         true,
-        &[],
+        &["document.code"],
         "например: ST-RUS-BUR-QHSE-001",
     ),
     field("meta.title", Text, true, SET, "Полное название документа"),
@@ -128,7 +128,12 @@ const FIELDS: &[FieldSpec] = &[
         "body.change_log",
         Revisions,
         true,
-        &["revision.append", "revision.edit", "revision.remove"],
+        &[
+            "revision.append",
+            "revision.register",
+            "revision.edit",
+            "revision.remove",
+        ],
         "Добавьте строку ЛРИ через вкладку «Настройки»",
     ),
     field(

@@ -32,6 +32,15 @@ impl MarkdownCodec for Codec {
     fn encode(&self, doc: &Document) -> std::result::Result<String, String> {
         markdown::encode(doc).map_err(|e| e.to_string())
     }
+    fn checked_encode(&self, doc: &Document) -> std::result::Result<String, String> {
+        // markdown::encode already decodes every generated document. Only
+        // verbatim imports take the short path and require a check here.
+        let text = self.encode(doc)?;
+        if doc.original().is_some() && self.decode(&text)? != *doc {
+            return Err("Повторное чтение Markdown изменило модель документа".into());
+        }
+        Ok(text)
+    }
 }
 
 pub mod templates;

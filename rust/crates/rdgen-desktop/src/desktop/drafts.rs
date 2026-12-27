@@ -396,7 +396,15 @@ impl State {
         self.drafts.selected = 0;
         self.reset_draft(draft.entry, false);
         self.drafts.source = draft.form.source;
+        // Old snapshots contain every section field, newer snapshots only
+        // visited fields. Restore only addresses present in this document.
         for (k, v) in draft.form.buffers {
+            if let Some((id, "title" | "body")) = k.rsplit_once('.')
+                && id.starts_with('s')
+                && self.tree.get(id).is_some()
+            {
+                self.inputs.insert(k.clone(), TextEdit::default());
+            }
             if let Some(field) = self.inputs.get_mut(&k) {
                 *field = TextEdit::new(v);
                 if let Some(&(anchor, focus)) = draft.form.selections.get(&k) {
@@ -406,7 +414,8 @@ impl State {
         }
         self.rejected = draft.form.rejected;
         if self.tree.get(&draft.form.active).is_some() {
-            self.active = draft.form.active;
+            self.select_section(&draft.form.active);
+            self.tree.select(&self.active);
             self.tree.reveal(&self.active, tx);
         }
         if draft.form.settings {

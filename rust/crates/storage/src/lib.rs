@@ -1,5 +1,6 @@
 //! Storage for a single isolated workspace. The journal never contains document bodies.
 mod document;
+pub use document::export_copy;
 pub mod obsidian;
 mod paths;
 pub use paths::{

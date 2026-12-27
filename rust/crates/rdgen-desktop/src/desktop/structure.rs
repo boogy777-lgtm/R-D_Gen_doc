@@ -67,21 +67,29 @@ impl State {
 pub(super) fn moves(s: &State, k: &Kit, id: &str, section: bool) -> El {
     use Direction::*;
     let mut group = row().gap(4.).role("group").label("Перемещение");
-    for (direction, key, glyph, hint) in [
+    for (i, (direction, key, glyph, hint)) in [
         (Up, "up", "↑", "Переместить выше"),
         (Down, "down", "↓", "Переместить ниже"),
         (Outdent, "outdent", "←", "На уровень выше"),
         (Indent, "indent", "→", "Вложить в предыдущий раздел"),
-    ] {
+    ]
+    .into_iter()
+    .enumerate()
+    {
         if !section && matches!(direction, Indent | Outdent) {
             continue;
         }
+        let enabled = if section {
+            s.section_moves[i]
+        } else {
+            s.workspace.document().can_move(id, direction)
+        };
         let target = id.to_owned();
         group = group.child(
             Button::new(glyph)
                 .help(hint)
                 .press_on_return(true)
-                .disabled(!s.workspace.document().can_move(id, direction))
+                .disabled(!enabled)
                 .on_press(move |s: &mut State, tx: &mut Tx| {
                     s.restructure(
                         Command::Move {

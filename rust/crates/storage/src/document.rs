@@ -51,3 +51,22 @@ impl Writer {
         atomic(&target, bytes, expected.is_some())
     }
 }
+
+/// Only for paths explicitly returned by the desktop Save dialog. Never
+/// replace a file, even if it appeared after the dialog closed.
+pub fn export_copy(path: &std::path::Path, bytes: &[u8]) -> Result<()> {
+    let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+        return Err(Error::Path);
+    };
+    if !path.is_absolute()
+        || !safe_name(name)
+        || !(crate::is_markdown(name) || name.to_ascii_lowercase().ends_with(".docx"))
+    {
+        return Err(Error::Path);
+    }
+    crate::external_checked(path.parent().ok_or(Error::Path)?)?;
+    if bytes.len() > 64 * 1024 * 1024 {
+        return Err(Error::Limit);
+    }
+    atomic(path, bytes, false)
+}
