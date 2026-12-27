@@ -269,7 +269,7 @@ public static class DocumentBodyToMarkdown
             sb.Append(" | ");
             sb.Append(EscapeMarkdown(row.Revision));
             sb.Append(" | ");
-            sb.Append(EscapeMarkdown(metadata?.Author ?? string.Empty));
+            sb.Append(EscapeMarkdown(string.IsNullOrEmpty(row.Author) ? metadata?.Author ?? string.Empty : row.Author));
             sb.Append(" | ");
             sb.Append(EscapeMarkdown(row.Reviewer));
             sb.Append(" | ");
@@ -312,7 +312,16 @@ public static class DocumentBodyToMarkdown
                 sb.AppendLine();
             }
 
-            if (app.Sections != null && app.Sections.Count > 0)
+            if (!string.IsNullOrWhiteSpace(app.Body))
+            {
+                sb.AppendLine(app.Body.Trim());
+                if (app.Sections is { Count: > 0 })
+                {
+                    sb.AppendLine();
+                }
+            }
+
+            if (app.Sections is { Count: > 0 })
             {
                 foreach (var subSection in app.Sections.OrderBy(s => s.Position))
                 {
@@ -334,10 +343,6 @@ public static class DocumentBodyToMarkdown
 
                     sb.AppendLine();
                 }
-            }
-            else if (!string.IsNullOrWhiteSpace(app.Body))
-            {
-                sb.AppendLine(app.Body.Trim());
             }
 
             sb.AppendLine();

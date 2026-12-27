@@ -55,6 +55,20 @@ public sealed class RustRoundTripTests
             new FormsCatalog().GetTemplate("ST").StarterSections.Select(s => s.Title),
             body.Sections.Select(s => s.Title));
         CheckSubsection(body.Sections[0]);
+        // The C# writer changes H2 paths into nested headings. Reopen its actual output twice.
+        var saved = markdown;
+        for (int pass = 0; pass < 2; pass++)
+        {
+            var (current, source) = MarkdownService.Parse(saved);
+            var parsed = DocumentBodyParser.Parse(source);
+            using var next = new DocumentChangeEngine(parsed, current);
+            CheckSubsection(parsed.Sections[0]);
+            Assert.Equal(Purpose, parsed.Purpose);
+            Assert.Equal("Первый выпуск", Assert.Single(parsed.ChangeLog).Description);
+            saved = MarkdownService.Compose(current, DocumentBodyToMarkdown.Convert(current, parsed));
+        }
+
+        Assert.Equal(saved, MarkdownService.Compose(metadata, DocumentBodyToMarkdown.Convert(metadata, body)));
         CheckPackage(Path.Combine(directory, "ST-001.docx"));
 
         var work = Directory.CreateTempSubdirectory("rdgen-roundtrip-");

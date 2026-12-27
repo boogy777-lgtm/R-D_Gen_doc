@@ -5,15 +5,15 @@ using System.Text;
 using System.Text.RegularExpressions;
 using AvaloniaApp.Models;
 using AvaloniaApp.Services.Markdown;
+using Markdig.Syntax;
 
 namespace AvaloniaApp.Services;
 
 /// <summary>
-    /// Простой парсер markdown → DocumentBody.
-    /// Все маркеры разметки (заголовки, паттерны) берутся из
-    /// <see cref="MarkdownSyntaxDictionary"/>.
-    /// </summary>
-    public static class DocumentBodyParser
+/// Читает структуру документа по заголовкам Markdown и правилам
+/// <see cref="MarkdownSyntaxDictionary"/>.
+/// </summary>
+public static class DocumentBodyParser
 {
     /// <summary>
     /// Извлекает DocumentBody из markdown. Не идеален — работает только с выводом DocumentBodyToMarkdown.
@@ -28,23 +28,34 @@ namespace AvaloniaApp.Services;
         }
 
         var lines = markdownBody.Split('\n').Select(l => l.TrimEnd('\r')).ToList();
+        // Только заголовки корневых блоков. В примерах кода могут быть те же строки.
+        var headings = Markdig.Markdown.Parse(markdownBody).OfType<HeadingBlock>().Select(h => h.Line).ToHashSet();
+        var sections = new Dictionary<string, BodySection>(StringComparer.Ordinal);
+        bool Boundary(int index) => headings.Contains(index) &&
+            (IsTopLevelHeader(lines[index]) || MarkdownSyntaxDictionary.MatchSection(lines[index]).Success);
         int i = 0;
 
         while (i < lines.Count)
         {
+            if (!headings.Contains(i))
+            {
+                i++;
+                continue;
+            }
+
             var line = lines[i];
 
             // Section header (supports hierarchy: «4», «4.1», «4.1.1»)
-            var sectionMatch = MarkdownSyntaxDictionary.SectionHeader.Match(line);
+            var sectionMatch = MarkdownSyntaxDictionary.MatchSection(line);
             if (sectionMatch.Success)
             {
                 string numberPath = sectionMatch.Groups[1].Value;
-                string title = sectionMatch.Groups[2].Value;
+                string title = MdFormatHelper.DecodePlain(sectionMatch.Groups[2].Value);
 
                 // Collect content until next header
                 var content = new StringBuilder();
                 i++;
-                while (i < lines.Count && !IsNewHeader(lines[i]))
+                while (i < lines.Count && !Boundary(i))
                 {
                     content.AppendLine(lines[i]);
                     i++;
@@ -72,15 +83,15 @@ namespace AvaloniaApp.Services;
                         body.Terms.Add(new TermPair
                         {
                             Position = pos++,
-                            Term = m.Groups[1].Value,
-                            Definition = m.Groups[2].Value,
+                            Term = MdFormatHelper.DecodePlain(m.Groups[1].Value),
+                            Definition = MdFormatHelper.DecodePlain(m.Groups[2].Value),
                         });
                     }
                 }
-                else if (topLevelNumber >= MarkdownSyntaxDictionary.FirstUserSectionNumber && topLevelNumber <= 20)
+                else if (topLevelNumber >= MarkdownSyntaxDictionary.FirstUserSectionNumber)
                 {
                     // Иерархия: «4» — верхний, «4.1» — подраздел верхнего, и т.д.
-                    AddSectionHierarchical(body, numberPath, title, contentText);
+                    AddSectionHierarchical(body, sections, numberPath, title, contentText);
                 }
 
                 continue;
@@ -88,75 +99,30 @@ namespace AvaloniaApp.Services;
 
             // Appendix header: «## Приложение N»
             var appendixMatch = MarkdownSyntaxDictionary.AppendixHeader.Match(line);
-            if (appendixMatch.Success)
+            if (appendixMatch.Success && int.TryParse(appendixMatch.Groups[1].Value, out var appendixNumber))
             {
-                int appendixNumber = int.Parse(appendixMatch.Groups[1].Value);
-
-                var content = new StringBuilder();
-                i++;
-                while (i < lines.Count && !IsNewHeader(lines[i]))
+                var appendix = new BodyAppendix { Position = appendixNumber };
+                int start = ++i;
+                BodySection? table = null;
+                while (i < lines.Count && !Boundary(i))
                 {
-                    content.AppendLine(lines[i]);
+                    var header = headings.Contains(i) ? MarkdownSyntaxDictionary.AppendixTable.Match(lines[i]) : Match.Empty;
+                    if (header.Success)
+                    {
+                        ReadAppendixText(appendix, table, lines, start, i);
+                        table = new BodySection
+                        {
+                            Position = appendix.Sections.Count,
+                            Title = MdFormatHelper.DecodePlain(header.Groups[2].Value.Trim()),
+                        };
+                        appendix.Sections.Add(table);
+                        start = i + 1;
+                    }
+
                     i++;
                 }
 
-                var appendix = new BodyAppendix
-                {
-                    Position = appendixNumber,
-                    Title = string.Empty,
-                    Body = string.Empty,
-                };
-
-                var fullText = content.ToString();
-                var sections = SplitAppendixSections(fullText);
-
-                if (sections.Count > 0)
-                {
-                    // Первая секция — это контент ДО первого ### (заголовок приложения + body).
-                    var first = sections[0];
-                    string firstTitle = first.Title ?? string.Empty;
-
-                    // Если первая секция не выглядит как таблица — это заголовок приложения.
-                    if (!string.IsNullOrWhiteSpace(firstTitle)
-                        && !firstTitle.StartsWith(MarkdownSyntaxDictionary.TableTitleMarker)
-                        && !firstTitle.StartsWith(MarkdownSyntaxDictionary.UnderscoreMarker))
-                    {
-                        appendix.Title = firstTitle.Trim();
-                        appendix.Body = first.Body?.Trim() ?? string.Empty;
-                    }
-                    else if (!string.IsNullOrWhiteSpace(first.Body))
-                    {
-                        appendix.Body = first.Body.Trim();
-                    }
-
-                    // Остальные секции — таблицы (### Таблица № N).
-                    for (int si = 1; si < sections.Count; si++)
-                    {
-                        var sec = sections[si];
-                        appendix.Sections.Add(new BodySection
-                        {
-                            Position = si - 1,
-                            Title = sec.Title?.Trim() ?? string.Empty,
-                            Body = sec.Body?.Trim() ?? string.Empty,
-                        });
-                    }
-                }
-                else
-                {
-                    appendix.Body = fullText.Trim();
-                }
-
-                // Всегда добавляем хотя бы одну подсекцию-таблицу, если их нет.
-                if (appendix.Sections.Count == 0)
-                {
-                    appendix.Sections.Add(new BodySection
-                    {
-                        Position = 0,
-                        Title = string.Empty,
-                        Body = string.Empty,
-                    });
-                }
-
+                ReadAppendixText(appendix, table, lines, start, i);
                 body.Appendices.Add(appendix);
                 continue;
             }
@@ -168,9 +134,9 @@ namespace AvaloniaApp.Services;
                 i++;
                 string? currentSub = null;
                 var subContent = new StringBuilder();
-                while (i < lines.Count && !IsTrainingSectionEnd(lines[i]))
+                while (i < lines.Count && !Boundary(i))
                 {
-                    if (lines[i].StartsWith(MarkdownSyntaxDictionary.PrimaryTrainingSubHeader))
+                    if (headings.Contains(i) && lines[i].StartsWith(MarkdownSyntaxDictionary.PrimaryTrainingSubHeader))
                     {
                         if (currentSub != null && subContent.Length > 0)
                         {
@@ -183,7 +149,7 @@ namespace AvaloniaApp.Services;
                         continue;
                     }
 
-                    if (lines[i].StartsWith(MarkdownSyntaxDictionary.RecurrentTrainingSubHeader))
+                    if (headings.Contains(i) && lines[i].StartsWith(MarkdownSyntaxDictionary.RecurrentTrainingSubHeader))
                     {
                         if (currentSub != null && subContent.Length > 0)
                         {
@@ -214,7 +180,7 @@ namespace AvaloniaApp.Services;
             {
                 i++;
                 var content = new StringBuilder();
-                while (i < lines.Count && !IsTrainingSectionEnd(lines[i]))
+                while (i < lines.Count && !Boundary(i))
                 {
                     content.AppendLine(lines[i]);
                     i++;
@@ -228,7 +194,7 @@ namespace AvaloniaApp.Services;
                     {
                         var start = sub.Index + sub.Length;
                         var end = subMatches.Cast<Match>().Where(m => m.Index > sub.Index).Select(m => m.Index).DefaultIfEmpty(text.Length).Min();
-                        body.ParentDocument = MdFormatHelper.Unformat(text.Substring(start, end - start).Trim(), MdSyntax.Wikilink);
+                        body.ParentDocument = MdFormatHelper.DecodePlain(MdFormatHelper.Unformat(text.Substring(start, end - start).Trim(), MdSyntax.Wikilink));
                     }
                     else if (sub.Groups[1].Value.Contains(MarkdownSyntaxDictionary.RelatedDocumentsTitleMarker))
                     {
@@ -241,7 +207,7 @@ namespace AvaloniaApp.Services;
                             {
                                 body.RelatedDocuments.Add(new StringItem
                                 {
-                                    Value = MdFormatHelper.Unformat(b.Groups[1].Value.Trim(), MdSyntax.Wikilink),
+                                    Value = MdFormatHelper.DecodePlain(MdFormatHelper.Unformat(b.Groups[1].Value.Trim(), MdSyntax.Wikilink)),
                                 });
                             }
                         }
@@ -257,22 +223,15 @@ namespace AvaloniaApp.Services;
             {
                 i++;
                 int pos = 0;
-                while (i < lines.Count && !lines[i].StartsWith(MarkdownSyntaxDictionary.Level1Prefix))
+                while (i < lines.Count && !Boundary(i))
                 {
                     var rowLine = lines[i];
-                    if (string.IsNullOrWhiteSpace(rowLine)
-                        || rowLine.Contains(MarkdownSyntaxDictionary.LegacyChangeLogDateHeader)
-                        || rowLine.Contains(MarkdownSyntaxDictionary.ChangeLogDateHeaderToken)
-                        || rowLine.Contains(MarkdownSyntaxDictionary.MarkdownTableSeparatorMarker))
+                    if (rowLine.StartsWith(MarkdownSyntaxDictionary.TableSeparator))
                     {
-                        i++;
-                        continue;
-                    }
-
-                    if (rowLine.StartsWith("|"))
-                    {
-                        var cells = rowLine.Trim('|').Split('|').Select(c => c.Trim()).ToArray();
-                        if (cells.Length >= 5)
+                        var cells = ChangeLogCells(rowLine);
+                        if (cells.Count >= 5 && cells[0] != MarkdownSyntaxDictionary.LegacyChangeLogDateHeader
+                            && cells[0] != MarkdownSyntaxDictionary.ChangeLogDateHeaderToken
+                            && !cells[0].StartsWith(MarkdownSyntaxDictionary.MarkdownTableSeparatorMarker))
                         {
                             body.ChangeLog.Add(new ChangeLogRow
                             {
@@ -281,7 +240,7 @@ namespace AvaloniaApp.Services;
                                 Revision = cells[1],
                                 Author = cells[2],
                                 Reviewer = cells[3],
-                                Description = cells[4],
+                                Description = string.Join(MarkdownSyntaxDictionary.TableSeparator, cells.Skip(4)),
                             });
                         }
                     }
@@ -298,19 +257,35 @@ namespace AvaloniaApp.Services;
         return body;
     }
 
-    /// <summary>
-    /// Определяет, что строка — новый заголовок (любого уровня) или code-fence.
-    /// Используется как граница сбора контента секции.
-    /// </summary>
-    private static bool IsNewHeader(string line) =>
-        line.StartsWith(MarkdownSyntaxDictionary.Level2Prefix)
-        || line.StartsWith(MarkdownSyntaxDictionary.Level1Prefix)
-        || line.StartsWith(MarkdownSyntaxDictionary.CodeFenceMarker);
+    private static List<string> ChangeLogCells(string line)
+    {
+        List<string> cells = [];
+        int start = 1;
+        for (int i = start; i < line.Length; i++)
+        {
+            if (line[i] == MarkdownSyntaxDictionary.EscapeCharacter)
+            {
+                i++;
+            }
+            else if (line[i] == MarkdownSyntaxDictionary.TableSeparator)
+            {
+                cells.Add(MdFormatHelper.DecodePlain(line[start..i].Trim()));
+                start = i + 1;
+            }
+        }
+
+        if (start < line.Length && !string.IsNullOrWhiteSpace(line[start..]))
+        {
+            cells.Add(MdFormatHelper.DecodePlain(line[start..].Trim()));
+        }
+
+        return cells;
+    }
 
     /// <summary>
     /// Определяет границу для секций Обучение/Ссылки: следующий «## » или «# ».
     /// </summary>
-    private static bool IsTrainingSectionEnd(string line) =>
+    private static bool IsTopLevelHeader(string line) =>
         line.StartsWith(MarkdownSyntaxDictionary.Level2Prefix)
         || line.StartsWith(MarkdownSyntaxDictionary.Level1Prefix);
 
@@ -340,107 +315,31 @@ namespace AvaloniaApp.Services;
         return int.TryParse(head, out var n) ? n : -1;
     }
 
-    /// <summary>
-    /// Добавляет секцию в дерево с учётом иерархии. «4.1» становится подразделом «4»,
-    /// «4.1.2» — подразделом «4.1» (подразделом «4») и т.д.
-    /// </summary>
-    private static void AddSectionHierarchical(DocumentBody body, string numberPath, string title, string contentText)
+    // Числа задают связь с родителем. Память выделяется только под реально встреченные разделы.
+    private static void AddSectionHierarchical(
+        DocumentBody body, Dictionary<string, BodySection> sections, string path, string title, string text)
     {
-        var parts = numberPath.Split('.');
-        int topLevel = int.Parse(parts[0]);
-        int topLevelIndex = topLevel - MarkdownSyntaxDictionary.FirstUserSectionNumber;
+        int dot = path.LastIndexOf('.');
+        var siblings = dot >= 0 && sections.TryGetValue(path[..dot], out var parent)
+            ? parent.Children
+            : body.Sections;
+        var section = new BodySection { Position = siblings.Count, Title = title, Body = text };
+        siblings.Add(section);
+        sections[path] = section;
+    }
 
-        // Наращиваем список верхнего уровня до нужного размера.
-        while (body.Sections.Count <= topLevelIndex)
+    private static void ReadAppendixText(
+        BodyAppendix appendix, BodySection? table, List<string> lines, int start, int end)
+    {
+        var text = string.Join(Environment.NewLine, lines.GetRange(start, end - start)).Trim();
+        if (table != null)
         {
-            body.Sections.Add(new BodySection
-            {
-                Position = body.Sections.Count,
-                Title = string.Empty,
-                Body = string.Empty,
-            });
-        }
-
-        // Спускаемся по иерархии: находим или создаём вложенные секции.
-        var current = body.Sections[topLevelIndex];
-        if (string.IsNullOrEmpty(current.Title))
-        {
-            // Верхняя секция ещё без названия — это первое вхождение, ставим title/body.
-            current.Title = title;
-            current.Body = contentText;
+            table.Body = text;
             return;
         }
 
-        // Углубляемся: для каждого следующего уровня добавляем подраздел.
-        for (int level = 1; level < parts.Length; level++)
-        {
-            int childIndex = int.Parse(parts[level]) - 1;
-            while (current.Children.Count <= childIndex)
-            {
-                current.Children.Add(new BodySection
-                {
-                    Position = current.Children.Count,
-                    Title = string.Empty,
-                    Body = string.Empty,
-                });
-            }
-
-            var next = current.Children[childIndex];
-            if (string.IsNullOrEmpty(next.Title) && level == parts.Length - 1)
-            {
-                next.Title = title;
-                next.Body = contentText;
-                return;
-            }
-
-            current = next;
-        }
-
-        // Если дошли сюда — секция дублируется. Добавляем как есть (с авто-инкрементом Position).
-        current.Children.Add(new BodySection
-        {
-            Position = current.Children.Count,
-            Title = title,
-            Body = contentText,
-        });
-    }
-
-    /// <summary>
-    /// Разделяет содержимое приложения на секции по заголовкам ###.
-    /// Возвращает список (Title, Body); Title — текст после ### (может быть null).
-    /// Первый элемент — контент до первого ### (заголовок приложения или body).
-    /// </summary>
-    private static List<(string? Title, string? Body)> SplitAppendixSections(string text)
-    {
-        var result = new List<(string? Title, string? Body)>();
-        if (string.IsNullOrWhiteSpace(text))
-        {
-            return result;
-        }
-
-        var lines = text.Split('\n');
-        int start = 0;
-        string? currentTitle = null;
-
-        for (int i = 0; i < lines.Length; i++)
-        {
-            var line = lines[i].TrimEnd('\r');
-            if (line.StartsWith(MarkdownSyntaxDictionary.Level3Prefix))
-            {
-                // Сохраняем предыдущую секцию (от start до i-1).
-                var body = string.Join("\n", lines[start..i]).Trim();
-                result.Add((currentTitle, string.IsNullOrWhiteSpace(body) ? null : body));
-
-                // Начинаем новую секцию.
-                currentTitle = line[MarkdownSyntaxDictionary.Level3PrefixLength..].Trim();
-                start = i + 1;
-            }
-        }
-
-        // Последняя секция.
-        var lastBody = string.Join("\n", lines[start..]).Trim();
-        result.Add((currentTitle, string.IsNullOrWhiteSpace(lastBody) ? null : lastBody));
-
-        return result;
+        int newline = text.IndexOf('\n');
+        appendix.Title = MdFormatHelper.DecodePlain(newline < 0 ? text : text[..newline].TrimEnd());
+        appendix.Body = newline < 0 ? string.Empty : text[(newline + 1)..].Trim();
     }
 }

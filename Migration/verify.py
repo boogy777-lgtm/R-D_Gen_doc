@@ -33,6 +33,13 @@ def normalize(file):
 def check(a, b):
     for name in ("ST-001.md", "contract.json"):
         expected = (FIXTURES / "csharp" / name).read_text(encoding="utf-8")
+        if name == "contract.json":
+            # Keep the original M0 results and change only the expected parser output.
+            # The ST fixture already has one appendix before the test adds the second.
+            baseline = json.loads(expected)
+            baseline["Reopened"] = json.loads(
+                (FIXTURES / "csharp/reopened-fixed.json").read_text(encoding="utf-8"))
+            expected = json.dumps(baseline, ensure_ascii=False, indent=2) + "\n"
         if not expected == (a / name).read_text(encoding="utf-8") == (b / name).read_text(encoding="utf-8"):
             raise ValueError(f"{name} differs from the C# baseline")
     one = normalize(a / "ST-001.docx")
