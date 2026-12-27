@@ -163,6 +163,23 @@ def installed_version():
         return None
 
 
+def await_uninstall_log(log: Path, timeout=30):
+    """Inno's temporary worker can still own its log after the launcher exits."""
+    closed = log.with_name("uninstall-complete.log")
+    start = time.monotonic()
+    while True:
+        try:
+            # A Windows handle without FILE_SHARE_DELETE prevents this rename.
+            log.rename(closed)
+            if closed.stat().st_size == 0:
+                raise RuntimeError("Empty uninstall log")
+            return round(1000 * (time.monotonic() - start))
+        except PermissionError as exc:
+            if getattr(exc, "winerror", None) not in (32, 33) or time.monotonic() - start >= timeout:
+                raise
+            time.sleep(0.1)
+
+
 def install_cycle(stage, previous, current, previous_version, version, run_cli, verify):
     if installed_version() is not None:
         raise RuntimeError("Use a fresh Windows test account with no installed Rust pilot")
@@ -205,6 +222,7 @@ def install_cycle(stage, previous, current, previous_version, version, run_cli, 
         evidence[label] = {"version": expected, "cli": cli, "gui": native_window(home / EXES[1], work)}
     subprocess.run([home / "unins000.exe", *options, f"/LOG={stage / 'uninstall.log'}"],
                    check=True, timeout=180)
+    close_ms = await_uninstall_log(stage / "uninstall.log")
     if installed_version() is not None or any((home / name).exists() for name in EXES):
         raise RuntimeError("Uninstall left program files or registration")
     if saved.read_bytes() != before or not (work / ".rdgen-state").is_dir():
@@ -214,5 +232,6 @@ def install_cycle(stage, previous, current, previous_version, version, run_cli, 
             raise RuntimeError("Uninstall changed a published file")
     if baseline.read_bytes() != original:
         raise RuntimeError("Uninstall changed the parallel C# sentinel")
-    evidence["uninstall"] = {"binariesRemoved": True, "workspacePreserved": True, "siblingSentinelPreserved": True}
+    evidence["uninstall"] = {"binariesRemoved": True, "workspacePreserved": True, "siblingSentinelPreserved": True,
+                             "uninstallLogClosedMs": close_ms}
     return evidence
