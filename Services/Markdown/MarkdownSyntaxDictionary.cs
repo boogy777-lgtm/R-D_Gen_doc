@@ -128,7 +128,7 @@ public static class MarkdownSyntaxDictionary
     // === Регулярные выражения (компилируются один раз) ===
 
     private static readonly Lazy<Regex> SectionHeaderLazy = new(
-        () => new(@"^##\s+(\d+(?:\.\d+)*)\s+(.+?)\s*$", RegexOptions.Multiline | RegexOptions.Compiled));
+        () => new(@"^(?<marks>#{2,6})[ \t]+([1-9][0-9]*(?:\.[1-9][0-9]*){0,4})(?:[ \t]+(.+?))?[ \t]*$", RegexOptions.Multiline | RegexOptions.Compiled));
 
     private static readonly Lazy<Regex> AppendixHeaderLazy = new(
         () => new(@"^##\s+Приложение\s+(\d+)\s*$", RegexOptions.Multiline | RegexOptions.Compiled));
@@ -137,7 +137,7 @@ public static class MarkdownSyntaxDictionary
         () => new(@"^###\s+(.+?)\s*$", RegexOptions.Multiline | RegexOptions.Compiled));
 
     private static readonly Lazy<Regex> AppendixTableLazy = new(
-        () => new(@"^###\s+Таблица\s+№\s+(\d+)(?::\s*(.+))?\s*$", RegexOptions.Multiline | RegexOptions.Compiled));
+        () => new(@"^###\s+Таблица\s+(?:№\s+)?(\d+)(?::\s*(.+))?\s*$", RegexOptions.Multiline | RegexOptions.Compiled));
 
     private static readonly Lazy<Regex> BulletTermLazy = new(
         () => new(@"^-\s+\*\*(.+?)\*\*\s+—\s+(.+?)\s*$", RegexOptions.Multiline | RegexOptions.Compiled));
@@ -145,8 +145,41 @@ public static class MarkdownSyntaxDictionary
     private static readonly Lazy<Regex> BulletPlainLazy = new(
         () => new(@"^-\s+(.+?)\s*$", RegexOptions.Multiline | RegexOptions.Compiled));
 
-    /// <summary>Заголовок иерархической секции: «## 4», «## 4.1», «## 4.1.1».</summary>
+    /// <summary>Поддерживает плоские заголовки Rust и вложенные заголовки C#.</summary>
     public static Regex SectionHeader => SectionHeaderLazy.Value;
+
+    public const char TableSeparator = '|';
+    public const char EscapeCharacter = '\\';
+    public const string Escapable = @"\*_`|";
+
+    public static Match MatchSection(string line)
+    {
+        var match = SectionHeader.Match(line);
+        if (!match.Success)
+        {
+            return Match.Empty;
+        }
+
+        int level = match.Groups["marks"].Length;
+        if (level != 2)
+        {
+            int expected = 2;
+            foreach (char c in match.Groups[1].ValueSpan)
+            {
+                if (c == '.')
+                {
+                    expected++;
+                }
+            }
+
+            if (level != expected)
+            {
+                return Match.Empty;
+            }
+        }
+
+        return match;
+    }
 
     /// <summary>Заголовок приложения: «## Приложение N».</summary>
     public static Regex AppendixHeader => AppendixHeaderLazy.Value;
