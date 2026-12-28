@@ -12,7 +12,7 @@ from native import HERE, Server, executable_imports, verify_workspace
 
 def check(dest):
     with tempfile.TemporaryDirectory() as test:
-        root = Path(test) / "Проверка комплекта"
+        root = Path(test).resolve(strict=True) / "Проверка комплекта"
         shutil.copytree(dest, root)
         command = ["cmd.exe", "/d", "/c", "Prepare-Demo.cmd"]
         sp.run(command, cwd=root, check=True, timeout=60)
@@ -26,7 +26,9 @@ def check(dest):
         cfg = oc["mcp"]["servers"]["demo"]
         assert oc["experimental"]["mcp_apps"] and cfg["protocol"] == "legacy" and not cfg["codemode"]
         assert [ds["command"], *ds["args"]] == cfg["command"]
-        assert cfg["command"] == [(root / "rdgen-mcp.exe").as_posix(), "--workspace", work.as_posix()]
+        exe, flag, workspace = cfg["command"]
+        assert flag == "--workspace" and Path(exe).is_absolute() and Path(workspace).is_absolute()
+        assert Path(exe).samefile(root / "rdgen-mcp.exe") and Path(workspace).samefile(work)
         client = Server(Path(ds["command"]), work)
         try:
             assert client.tool("open", document="ST-001", section="4.1")["document"] == "ST-001"

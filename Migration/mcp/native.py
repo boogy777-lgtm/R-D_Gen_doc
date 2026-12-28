@@ -137,12 +137,16 @@ def exercise(root, output, work):
     # Retain only the synthetic release, never the temporary project or its databases.
     release = output / "ST-001"
     release.mkdir()
-    for file in reports["release"]["files"].values():
-        path = (work / file["path"]).resolve()
-        assert path.is_relative_to(work / "out") and path.suffix in {".md", ".docx"}
+    # Windows TEMP can use an 8.3 alias. Compare canonical paths on both sides.
+    expected = work.resolve(strict=True) / "out"
+    assert expected.resolve(strict=True) == expected
+    manifest = (work / reports["release"]["manifest"]).resolve(strict=True)
+    assert manifest.parent.parent == expected and manifest.name == "manifest.json", manifest
+    assert set(reports["release"]["files"]) == {"md", "docx"}
+    for kind, file in reports["release"]["files"].items():
+        path = (work / file["path"]).resolve(strict=True)
+        assert path.parent == manifest.parent and path.name == f"ST-001.{kind}", path
         shutil.copyfile(path, release / path.name)
-    manifest = (work / reports["release"]["manifest"]).resolve()
-    assert manifest.is_relative_to(work / "out") and manifest.name == "manifest.json"
     shutil.copyfile(manifest, release / manifest.name)
     (output / "native.json").write_text(json.dumps(reports, indent=2, ensure_ascii=False), encoding="utf-8")
 
@@ -153,4 +157,4 @@ if __name__ == "__main__":
     dest = Path(sys.argv[2]).resolve()
     dest.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as test:
-        exercise(Path(sys.argv[1]).resolve(), dest, Path(test))
+        exercise(Path(sys.argv[1]).resolve(), dest, Path(test).resolve(strict=True))
