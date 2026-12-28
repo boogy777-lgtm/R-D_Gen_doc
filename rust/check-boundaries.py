@@ -10,6 +10,7 @@ def dependencies(name):
 
 for package, forbidden in {
     "rdgen": {"apple-kit", "rdgen-desktop", "wgpu", "winit", "ash", "glutin"},
+    "rdgen-mcp": {"apple-kit", "rdgen-desktop", "wgpu", "winit", "ash", "glutin"},
     "bootstrap": {"rdgen", "rdgen-desktop", "apple-kit", "document-io", "editor", "word"},
     "document-io": {"rdgen", "rdgen-desktop", "apple-kit", "draft-db", "rusqlite"},
     "editor": {"document-io", "rdgen", "storage", "word", "markdown", "apple-kit", "draft-db"},

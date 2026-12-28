@@ -510,6 +510,9 @@ fn scene(state: &mut State, tab: usize) {
     if tab == 2 {
         let doc = state.workspace.document();
         state.files.replace(vec![crate::workspace::Saved {
+            doc_type: doc.doc_type().into(),
+            status: doc.meta("status").into(),
+            department: doc.meta("department").into(),
             sha256: None,
             id: doc.doc_id().into(),
             title: doc.title().into(),

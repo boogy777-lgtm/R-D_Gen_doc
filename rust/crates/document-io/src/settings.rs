@@ -130,6 +130,13 @@ pub fn load() -> Result<Settings, String> {
             )?;
         }
     }
+    if storage::workspace_only() {
+        // Check the settings actually used on every reload, including the
+        // final comparison before publishing. The GUI may use external roots.
+        for root in [&settings.factory, &settings.references] {
+            storage::checked(root).map_err(|e| e.to_string())?;
+        }
+    }
     Ok(settings)
 }
 

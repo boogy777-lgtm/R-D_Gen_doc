@@ -3,7 +3,20 @@ use std::{
     fs,
     io::{self, Read},
     path::{Path, PathBuf},
+    sync::atomic::{AtomicBool, Ordering},
 };
+
+static WORKSPACE_ONLY: AtomicBool = AtomicBool::new(false);
+
+/// Irreversible for this process. Call once after bootstrap::select and
+/// before serving requests. Desktop file pickers still run in other processes.
+pub fn restrict_workspace() {
+    WORKSPACE_ONLY.store(true, Ordering::Release);
+}
+
+pub fn workspace_only() -> bool {
+    WORKSPACE_ONLY.load(Ordering::Acquire)
+}
 
 pub fn safe_name(name: &str) -> bool {
     let stem = name
@@ -29,6 +42,13 @@ pub fn safe_name(name: &str) -> bool {
 }
 
 fn link(meta: &fs::Metadata) -> bool {
+    #[cfg(unix)]
+    if workspace_only() && meta.is_file() {
+        use std::os::unix::fs::MetadataExt;
+        if meta.nlink() != 1 {
+            return true;
+        }
+    }
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;
@@ -131,7 +151,7 @@ pub(crate) fn publish_dir(from: &Path, to: &Path) -> Result<()> {
 /// picker. This does not relax the relative workspace rules for CLI input.
 pub fn external_checked(path: &Path) -> Result<()> {
     use std::path::Component;
-    if path.as_os_str().is_empty() {
+    if path.as_os_str().is_empty() || (workspace_only() && path.has_root()) {
         return Err(Error::Path);
     }
     let mut current = PathBuf::new();

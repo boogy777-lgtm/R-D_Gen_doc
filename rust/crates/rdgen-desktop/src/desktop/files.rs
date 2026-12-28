@@ -83,20 +83,7 @@ impl State {
     fn suggestion(&self, kind: &str, reserve_current: bool) -> String {
         let doc = self.workspace.document();
         let department = self.references.department_code(doc.meta("department"));
-        let mut taken = std::collections::BTreeSet::new();
-        if reserve_current {
-            taken.insert(doc.doc_id().to_uppercase());
-        }
-        for row in &self.files.list {
-            taken.insert(row.id.to_uppercase());
-            if let Some(stem) = std::path::Path::new(&row.path).file_stem() {
-                taken.insert(stem.to_string_lossy().to_uppercase());
-            }
-        }
-        (1..)
-            .map(|seq| doc.proposed_id(kind, department, seq))
-            .find(|id| !taken.contains(&id.to_uppercase()))
-            .expect("one free code")
+        document_io::workspace::suggestion(doc, kind, department, &self.files.list, reserve_current)
     }
 
     pub(super) fn may_recode(&self) -> bool {

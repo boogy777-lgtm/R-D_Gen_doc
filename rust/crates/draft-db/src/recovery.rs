@@ -63,6 +63,28 @@ fn open(path: &Path, create: bool) -> Result<Connection, Error> {
     Ok(db)
 }
 
+/// Verify a stored recovery database without creating or migrating it.
+pub fn verify_read_only(path: &Path) -> Result<(), Error> {
+    let db = super::source(path)?;
+    let id: i32 = db.pragma_query_value(None, "application_id", |r| r.get(0))?;
+    let version: i32 = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
+    let objects: i64 = db.query_row(
+        "SELECT COUNT(*) FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*'",
+        [],
+        |r| r.get(0),
+    )?;
+    if (id, version, objects) != (APP_ID, 1, 1)
+        || !db
+            .prepare(
+                "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='recovery' AND sql=?",
+            )?
+            .exists([SCHEMA])?
+    {
+        return Err(Error::Schema("recovery"));
+    }
+    super::check_integrity(&db)
+}
+
 /// Publish a fully initialized private DB without replacing a pre-existing
 /// file, including a zero-length or damaged one. The caller holds Writer.
 pub fn initialize(path: &Path) -> Result<bool, Error> {
