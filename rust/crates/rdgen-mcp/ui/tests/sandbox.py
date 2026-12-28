@@ -89,7 +89,8 @@ class Fixture:
         raise AssertionError(name)
 
 
-def mount(browser, fixture, caps=None, *, reject=False, width=790, fallback=False):
+def mount(browser, fixture, caps=None, *, reject=False, width=790, fallback=False,
+          html=HTML, raw=False, theme="dark"):
     page = browser.new_page(viewport={"width": width + 10, "height": 900})
     page.set_default_timeout(7000)
     errors = []
@@ -98,21 +99,24 @@ def mount(browser, fixture, caps=None, *, reject=False, width=790, fallback=Fals
     page.on("request", lambda r: errors.append(r.url))
     page.expose_function("rpc", fixture.call)
     page.set_content(f'<body style="margin:0"><iframe width="{width}" height="880" sandbox="allow-scripts"></iframe>')
-    page.evaluate("""({html, opened, caps, reject, fallback}) => {
+    page.evaluate("""({html, opened, caps, reject, fallback, raw, theme}) => {
       const frame = document.querySelector("iframe");
       const send = msg => frame.contentWindow.postMessage({jsonrpc:'2.0', ...msg}, '*');
       window.deliveries = [];
+      window.methods = [];
       window.addEventListener('message', async ({data:{id, method, params}}) => {
+        window.methods.push(method);
         if (method === 'ui/initialize') {
           send({id,result:{protocolVersion:params.protocolVersion, hostInfo:{name:'fixture',version:'1'},
-            hostContext:{theme:'dark'}, hostCapabilities:{serverTools:{}, ...caps}}});
+            hostContext:{theme}, hostCapabilities:{serverTools:{}, ...caps}}});
         } else if (method === 'ui/notifications/initialized') {
           send({method:'ui/notifications/tool-input', params:{arguments:{document:opened.document, section:'4.1'}}});
           if (!fallback) send({method:'ui/notifications/tool-result',
             params:{content:[{type:'text', text:JSON.stringify(opened)}]}});
         } else if (method === 'tools/call') {
           const value = await window.rpc(params.name, params.arguments);
-          if (value.ok === false || ['rdgen_open','rdgen_status'].includes(params.name)) {
+          if (raw) send({id, result:value});
+          else if (value.ok === false || ['rdgen_open','rdgen_status'].includes(params.name)) {
             send({id,result:{content:[{type:'text', text:JSON.stringify(value)}], isError:value.ok===false}});
           } else send({id,result:{content:[], structuredContent:value}});
         } else if (method === 'ui/message' || method === 'ui/update-model-context') {
@@ -121,7 +125,8 @@ def mount(browser, fixture, caps=None, *, reject=False, width=790, fallback=Fals
         }
       });
       frame.srcdoc = html;
-    }""", {"html": HTML, "opened": fixture.opened(), "caps": caps or {}, "reject": reject, "fallback": fallback})
+    }""", {"html": html, "opened": fixture.opened(), "caps": caps or {}, "reject": reject,
+            "fallback": fallback, "raw": raw, "theme": theme})
     frame = page.frame_locator("iframe")
     expect(frame.locator("#heading")).to_contain_text("4.1")
     return page, frame.locator, errors
