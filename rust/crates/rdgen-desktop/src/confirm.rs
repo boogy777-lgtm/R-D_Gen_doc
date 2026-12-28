@@ -147,15 +147,25 @@ mod tests {
         for (key, expected) in [("decline", false), ("confirm", true)] {
             let mut rt =
                 rune::App::new(app()).headless_runtime((810., 590.), rune::Env::new(false, 1.));
-            rt.frame(0.);
-            rt.settle_all();
-            rt.frame(1. / 60.);
+            rt.state.data = serde_json::json!({
+                "document": "ST-001", "mode": "save", "workspace": "Pilot", "token": "0".repeat(32),
+                "files": {"md": {"path":"docs/ST-001.md","sha256":"a".repeat(64)}},
+                "version": "b".repeat(64),
+                "diff": [{"id":"s4.1","before":"A","after":"B"}]
+            });
+            let settle = |rt: &mut rune::Runtime<Decision>| {
+                rt.frame(0.);
+                rt.settle_all();
+                rt.frame(1. / 60.);
+            };
+            settle(&mut rt);
             assert!(!rt.state.accepted);
             let (x, y) = rt.find(key).unwrap();
             rt.pointer_move(x, y);
             rt.pointer_down(x, y);
             rt.pointer_up(x, y);
-            assert_eq!(rt.state.accepted, expected);
+            settle(&mut rt);
+            assert_eq!(rt.state.accepted, expected, "{key} at {x},{y}");
         }
     }
 }

@@ -264,6 +264,17 @@ pub struct Publication<'a> {
 
 impl Writer {
     pub fn acquire() -> Result<Self> {
+        Self::acquire_for(Duration::from_secs(5))
+    }
+
+    /// The first process seeds two databases and 113 Obsidian files while it
+    /// owns this lock. Allow a concurrent initializer to wait for that work
+    /// without extending the wait for interactive publishers.
+    pub fn acquire_for_initialization() -> Result<Self> {
+        Self::acquire_for(Duration::from_secs(20))
+    }
+
+    fn acquire_for(wait: Duration) -> Result<Self> {
         fs::create_dir_all(checked(ROOT)?)?;
         let lock = File::options()
             .create(true)
@@ -273,7 +284,7 @@ impl Writer {
             .open(checked(&format!("{ROOT}/writer.lock"))?)?;
         // Never block a GUI worker indefinitely behind another editor.
         // This bounds advisory contention, not the OS network driver's I/O.
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + wait;
         loop {
             match lock.try_lock() {
                 Ok(()) => return Ok(Self { _lock: lock }),

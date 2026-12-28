@@ -125,3 +125,21 @@ fn links_cannot_redirect_database_or_vault_creation() {
         assert_eq!(fs::read_dir(other.path()).unwrap().count(), 0);
     }
 }
+
+#[test]
+fn slow_first_run_does_not_abort_the_second_initializer() {
+    // Reproduce a slow disk without changing the timeout or faking the OS lock.
+    let tmp = tempfile::tempdir().unwrap();
+    let state = tmp.path().join(".rdgen-state");
+    fs::create_dir(&state).unwrap();
+    let lock = fs::File::create(state.join("writer.lock")).unwrap();
+    lock.lock().unwrap();
+    let mut second = cli(tmp.path()).arg("init").spawn().unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(5500));
+    assert!(second.try_wait().unwrap().is_none());
+    assert!(!tmp.path().join("template.db").exists());
+    drop(lock);
+    let report = reply(second.wait_with_output().unwrap(), true);
+    assert_eq!(report["obsidian"]["created"], 113);
+    assert_eq!(init(tmp.path())["obsidian"]["created"], 0);
+}
