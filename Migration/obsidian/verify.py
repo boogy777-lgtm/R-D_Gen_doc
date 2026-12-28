@@ -1,5 +1,6 @@
 """Open a synthetic rdgen vault in the installed Linux Obsidian desktop client."""
 import argparse
+import difflib
 import hashlib
 import json
 import os
@@ -64,10 +65,39 @@ def prepare(rdgen, work):
     return docs, queries
 
 
-def hashes(docs):
-    return {p.relative_to(docs): hashlib.sha256(p.read_bytes()).digest()
+def snapshot(docs):
+    return {p.relative_to(docs): p.read_bytes()
             for p in docs.rglob("*") if p.is_file() and p.suffix in (".base", ".md")
             and ".obsidian" not in p.parts}
+
+
+def check_client(before, after, output):
+    # Some desktop builds reserialize a view on open. Preserve the diff,
+    # check every YAML field and require byte equality for all Markdown.
+    changes = []
+    errors = []
+    for path in sorted(before.keys() | after.keys()):
+        old, new = before.get(path), after.get(path)
+        if old == new:
+            continue
+        def fingerprint(data):
+            return hashlib.sha256(data).hexdigest() if data is not None else None
+        record = {"path": str(path), "before": fingerprint(old), "after": fingerprint(new)}
+        if old is not None and new is not None:
+            diff = difflib.unified_diff(old.decode().splitlines(), new.decode().splitlines(),
+                                        fromfile=str(path), tofile=str(path), lineterm="")
+            record["diff"] = list(diff)
+            if path.suffix == ".base":
+                import yaml
+                record["yaml_equal"] = yaml.safe_load(old) == yaml.safe_load(new)
+        changes.append(record)
+        print(json.dumps(record, ensure_ascii=False), flush=True)
+        if not record.get("yaml_equal"):
+            errors.append(str(path))
+    (output / "client-changes.json").write_text(
+        json.dumps(changes, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    if errors:
+        raise RuntimeError(f"Unexpected Obsidian edits: {errors}")
 
 
 def exercise(docs, queries, output):
@@ -159,12 +189,11 @@ def main():
     output.mkdir()
     with tempfile.TemporaryDirectory(prefix="rdgen-obsidian-") as work:
         docs, queries = prepare(args.rdgen.resolve(), Path(work))
-        before = hashes(docs)
+        before = snapshot(docs)
         exercise(docs, queries, output)
-        if hashes(docs) != before:
-            raise RuntimeError("The client changed a Markdown or Base file")
+        check_client(before, snapshot(docs), output)
         print(f"Verified {len(queries)} bases, {sum(map(len, queries.values()))} views, "
-              f"{len(FORMS)} open notes and {len(before)} unchanged files.")
+              f"{len(FORMS)} open notes and {len(before)} verified files.")
 
 
 if __name__ == "__main__":

@@ -231,7 +231,7 @@ jobs:
           curl -fsSL --retry 3 -o obsidian.deb https://github.com/obsidianmd/obsidian-releases/releases/download/v1.16.2/obsidian_1.16.2_amd64.deb
           echo "e9423adc37eda5fd60abb335a4c3b5e008c204ec90dfb59b7ab68dc557bcaeaf  obsidian.deb" | sha256sum --check
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ./obsidian.deb xvfb xauth dbus-x11 imagemagick fonts-liberation
+          sudo apt-get install -y --no-install-recommends ./obsidian.deb python3-yaml xvfb xauth dbus-x11 imagemagick fonts-liberation
       - name: Open a fresh vault and query six views in Obsidian
         run: |
           xvfb-run -a -s '-screen 0 1680x1050x24 -nolisten tcp' dbus-run-session -- python3 Migration/obsidian/verify.py rust/target/debug/rdgen "$RUNNER_TEMP/obsidian-evidence"
