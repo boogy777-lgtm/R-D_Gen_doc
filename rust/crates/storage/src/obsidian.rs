@@ -279,6 +279,26 @@ pub fn stamp() -> Result<String> {
     Ok(digest(&serde_json::to_vec(&entries)?))
 }
 
+/// Use in-memory defaults only if a vault has not been initialized yet.
+pub fn inspect_with_defaults() -> Result<Report> {
+    let mut report = inspect()?;
+    if !checked("docs/_справочники")?.try_exists()? {
+        report.catalogs = defaults()?;
+    }
+    Ok(report)
+}
+
+pub fn department_code<'a>(
+    rows: &'a BTreeMap<&'static str, Vec<Row>>,
+    name: &str,
+) -> Option<&'a str> {
+    let name = name.trim().to_uppercase();
+    rows.get("departments")?
+        .iter()
+        .find(|r| r.label.to_uppercase() == name || r.code.to_uppercase() == name)
+        .map(|r| r.parent.as_deref().unwrap_or(&r.code))
+}
+
 pub fn inspect() -> Result<Report> {
     Ok(scan()?.report)
 }

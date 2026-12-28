@@ -93,6 +93,40 @@ def exercise_cli(home, work):
     return result["files"]
 
 
+def add_examples(payload, work, examples):
+    """Keep the seven training profiles outside the live vault."""
+    profiles = {
+        "Code": (0, "Принципы поведения"),
+        "Policy": (1, "Цели и обязательства"),
+        "BP": (2, "Входы и результаты процесса"),
+        "ST": (3, "Технические требования"),
+        "PM": (4, "Ответственные и порядок согласования"),
+        "WM": (5, "Последовательность операций"),
+        "Basis": (-1, "Исходные данные"),
+    }
+    root = work / "docs" / "_шаблоны"
+    (root / "_shields").mkdir(parents=True)
+    (root / "_shields/Shield_training.md").write_text(
+        "> [!shield] Учебный пример · {{DocId}}\n", encoding="utf-8")
+    for kind, (_, section) in profiles.items():
+        (root / f"T_{kind}.md").write_text(
+            f"---\ndoc_type: {kind}\napprover_role: Комиссия\n---\n"
+            '<% tp.file.include("[[Shield_training]]") %>\n# {{Title}}\n'
+            f"## 4 {section}\n<% tp.file.cursor(1) %>\n", encoding="utf-8")
+    items = invoke(payload, work, "templates")["templates"]
+    if {r["doc_type"]: r["hms_level"] for r in items} != {k: v[0] for k, v in profiles.items()}:
+        raise RuntimeError("Unexpected training profiles")
+    for kind, name in examples.items():
+        doc = work / "docs" / name
+        before = checksum(doc)
+        result = invoke(payload, work, "templates", "--input", "docs/" + name)
+        preview = result["preview"]
+        if (f"Учебный пример · {doc.stem}" not in preview or profiles[kind][1] not in preview
+                or "{{Title}}" in preview or "tp.file." in preview or checksum(doc) != before):
+            raise RuntimeError(f"Incorrect preview for {name}")
+    shutil.copytree(root, payload / "examples/factory")
+
+
 def prepare(payload, work, binary, examples):
     payload.mkdir()
     work.mkdir()
@@ -118,7 +152,7 @@ def prepare(payload, work, binary, examples):
     shutil.copyfile(ROOT / "rust/README.md", payload / "CLI.md")
     shutil.copyfile(ROOT / "rust/Cargo.lock", payload / "Cargo.lock")
     notices(ROOT, TARGET, payload / "licenses")
-    seen = set()
+    seen = {}
     docs = work / "docs"
     docs.mkdir(exist_ok=True)
     samples = samples / "documents"
@@ -128,7 +162,7 @@ def prepare(payload, work, binary, examples):
         kind = invoke(payload, work, "inspect", "--input", "docs/" + md.name)["type"]
         if kind in seen or kind not in TYPES:
             raise ValueError(f"Unexpected example {md.name}: {kind}")
-        seen.add(kind)
+        seen[kind] = md.name
         docx = md.with_suffix(".docx")
         with zipfile.ZipFile(docx) as package:
             package.getinfo("word/document.xml")
@@ -136,8 +170,9 @@ def prepare(payload, work, binary, examples):
                 raise RuntimeError(f"Corrupt DOCX: {docx.name}")
         for src in (md, docx):
             shutil.copyfile(src, samples / src.name)
-    if seen != TYPES:
-        raise RuntimeError(f"Missing document examples: {TYPES - seen}")
+    if seen.keys() != TYPES:
+        raise RuntimeError(f"Missing document examples: {TYPES - seen.keys()}")
+    add_examples(payload, work, seen)
 
 
 def package(stage, output, binary, corpus, build, commit):
@@ -147,7 +182,8 @@ def package(stage, output, binary, corpus, build, commit):
     write_json(output / "dependencies.json", imports)
     base = tomllib.loads((ROOT / "rust/crates/rdgen/Cargo.toml").read_text(encoding="utf-8"))["package"]["version"]
     version = f"{base}.{build}"
-    previous_version = f"{base}.{build - 1}"
+    if version != os.environ["RDGEN_PILOT_VERSION"]:
+        raise RuntimeError("The About dialog must show the same version as Inno Setup")
     metadata = dict(channel="pilot", version=version, commit=commit,
                     target=TARGET, cargoLock=checksum(payload / "Cargo.lock"))
     write_json(payload / "pilot-version.json", metadata)
@@ -160,9 +196,19 @@ def package(stage, output, binary, corpus, build, commit):
             archive.extractall(extracted)
         verify(extracted, expected)
         work = extracted / "Workspace"
-        results = {"cli": exercise_cli(extracted, work)}
+        work.mkdir()
+        results = {}
         if kind == "portable":
             results["gui"] = native_window(extracted / EXES[1], work, output / "native-editor.png")
+            results["selected"] = native_window(extracted / EXES[1], stage / "Мои документы", selected=True)
+        else:
+            results["init"] = invoke(extracted, work, "init")
+            if results["init"]["obsidian"]["created"] != 113:
+                raise RuntimeError("Standalone CLI failed to initialize")
+        results["cli"] = exercise_cli(extracted, work)
+        again = invoke(extracted, work, "init")
+        if again["obsidian"]["created"] or again["database"]["created"] or again["recovery_created"]:
+            raise RuntimeError("Restart unexpectedly recreated workspace data")
         return results, expected
 
     evidence = dict(metadata)
@@ -171,16 +217,13 @@ def package(stage, output, binary, corpus, build, commit):
     shutil.copytree(ROOT / "Assets", payload / "Assets")
     launcher = (ROOT / "Migration/pilot/Start-Editor.cmd").read_text(encoding="ascii")
     (payload / "Start-Editor.cmd").write_text(launcher, encoding="ascii", newline="\r\n")
-    # Same native binaries and two package versions. The first is a disposable
-    # installation fixture. Publish only the second installer.
-    write_json(payload / "pilot-version.json", dict(metadata, version=previous_version))
-    manifest(payload)
-    baseline = compile_setup(stage, previous_version).rename(stage / "baseline.exe")
-    write_json(payload / "pilot-version.json", metadata)
+    previous = os.environ.get("RDGEN_PREVIOUS_INSTALLER")
+    baseline = Path(previous) if previous else None
     evidence["portable"], expected = try_zip("portable")
     current = compile_setup(stage, version)
-    evidence["setup"] = install_cycle(stage, baseline, current, previous_version, version,
-                                      exercise_cli, lambda home: verify(home, expected))
+    evidence["setup"] = install_cycle(stage, baseline, current, version, exercise_cli,
+                                      lambda home: verify(home, expected), invoke,
+                                      ROOT / "bin/Debug/net10.0/template.db")
     for exe in EXES:
         shutil.copyfile(payload / exe, output / exe)
     shutil.copyfile(current, output / SETUP)

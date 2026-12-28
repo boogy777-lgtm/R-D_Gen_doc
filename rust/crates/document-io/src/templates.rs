@@ -149,6 +149,10 @@ impl Catalog {
         Ok(("minimal", TEST_TEMPLATE))
     }
 
+    pub fn name(&self, kind: &str) -> Result<&str> {
+        self.select(kind).map(|(name, _)| name)
+    }
+
     pub(crate) fn exporter(&self, doc: &Document) -> Result<(word::DocxExporter, String)> {
         let (name, source) = self.select(doc.doc_type())?;
         let source = word::expand_template(source, doc).map_err(Error::Word)?;

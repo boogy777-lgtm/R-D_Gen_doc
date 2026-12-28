@@ -8,6 +8,7 @@ on:
       - '.github/workflows/rust-migration.yml'
 permissions:
   contents: read
+  actions: read
 jobs:
   verify:
     runs-on: windows-latest
@@ -17,6 +18,8 @@ jobs:
       CARGO_PROFILE_TEST_DEBUG: "0"
       CARGO_INCREMENTAL: "0"
       PYTHONUTF8: "1"
+      AVALONIA_TELEMETRY_OPTOUT: "1"
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
       RDGEN_PILOT_VERSION: "0.1.0.${{ github.run_number }}"
     defaults:
       run:
@@ -47,6 +50,8 @@ jobs:
       - run: cargo build --locked --release --target x86_64-pc-windows-msvc
         env:
           CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: "-C target-feature=+crt-static"
+      - name: Confirm and cancel MCP jobs in the native Rune window
+        run: python -B ../Migration/mcp/native.py target/x86_64-pc-windows-msvc/release "$env:RUNNER_TEMP/evidence/mcp-native"
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '10.0.x'
@@ -67,6 +72,9 @@ jobs:
           }
           $env:RDGEN_BIN = $bin.Path
           $env:RDGEN_CORPUS = Join-Path $env:RUNNER_TEMP evidence/corpus
+          $env:RDGEN_ACCEPTANCE = Join-Path $env:RUNNER_TEMP evidence/acceptance
+          cargo test --locked --manifest-path rust/Cargo.toml -p rdgen-desktop --bin rdgen-desktop rune_cli_seven_forms -- --ignored --nocapture
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           dotnet test AvaloniaApp.Tests --logger "trx;LogFileName=original.trx" --results-directory "$env:RUNNER_TEMP/evidence"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python Migration/corpus.py $env:RDGEN_CORPUS "$env:RUNNER_TEMP/evidence/comparison"
@@ -100,6 +108,19 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           node verify.mjs ../../rust/target/x86_64-pc-windows-msvc/release/rdgen.exe | Tee-Object "$env:RUNNER_TEMP/evidence/code-mode.jsonl"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Compare seven MCP previews with Rune and CLI on the same runner
+        working-directory: Migration/codemode
+        run: |
+          node mcp-benchmark.mjs ../../rust/target/x86_64-pc-windows-msvc/release/rdgen.exe ../../rust/target/x86_64-pc-windows-msvc/release/rdgen-mcp.exe --parity "$env:RUNNER_TEMP/evidence/acceptance" | Tee-Object "$env:RUNNER_TEMP/evidence/mcp-parity.jsonl"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Verify the portable server in a separate Unicode directory
+        run: python -B ../Migration/mcp/package.py target/x86_64-pc-windows-msvc/release "$env:RUNNER_TEMP/rdgen-mcp-win-x64"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rdgen-mcp-win-x64
+          path: ${{ runner.temp }}/rdgen-mcp-win-x64/
+          if-no-files-found: error
+          retention-days: 14
       - name: Measure four sizes inside Rune Runtime and capture real editor frames
         working-directory: .
         run: |
@@ -113,12 +134,23 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python rust/crates/rdgen-desktop/capture_editor.py rust/target/debug/rdgen-desktop.exe "$env:RUNNER_TEMP/evidence/screens" --workers 2
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Download the archived PR 22 Windows pilot for upgrade
+        if: github.head_ref == 'migration/swarm-019-pilot'
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 52146898977
+          name: rdgen-pilot-win-x64
+          path: ${{ runner.temp }}/pilot-028
       - name: Build and verify Windows pilot
         working-directory: .
         run: |
           if (!(Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe") -and !(Get-Command ISCC.exe -ErrorAction SilentlyContinue)) {
             choco install innosetup -y --no-progress
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+          if ($env:GITHUB_HEAD_REF -eq 'migration/swarm-019-pilot') {
+            $env:RDGEN_PREVIOUS_INSTALLER = Join-Path $env:RUNNER_TEMP 'pilot-028/rdgen-pilot-win-x64-setup.exe'
           }
           python -B Migration/pilot/build.py
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
@@ -267,10 +299,60 @@ jobs:
           restore-keys: |
             rune-compare-v1-${{ runner.os }}-
       - name: Compare one identical Rune harness on all four commits
-        run: python3 -B Migration/compare_rune.py "$RUNNER_TEMP/versions"
+        run: python3 -B Migration/compare_rune.py "$RUNNER_TEMP/versions" --large
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: rune-versions
           path: ${{ runner.temp }}/versions/
+          retention-days: 14
+  mcp-measurements:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+          shared-key: mcp-measurements
+          cache-on-failure: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Rebuild the embedded app and verify its CSP hashes and bytes
+        working-directory: rust/crates/rdgen-mcp/ui
+        run: |
+          npm ci --no-audit --no-fund --ignore-scripts
+          npm run build
+          git diff --exit-code --stat -- editor.html
+      - run: cargo build --locked --release --manifest-path rust/Cargo.toml -p rdgen -p rdgen-mcp
+      - name: Replay identical edits and ten transitions on two document sizes
+        working-directory: Migration/codemode
+        run: |
+          mkdir -p "$RUNNER_TEMP/measurements"
+          npm ci --no-audit --no-fund --ignore-scripts
+          bin=../../rust/target/release
+          node verify.mjs "$bin/rdgen" > "$RUNNER_TEMP/measurements/code-mode.jsonl"
+          node --max-old-space-size=384 mcp-benchmark.mjs "$bin/rdgen" "$bin/rdgen-mcp" 10 > "$RUNNER_TEMP/measurements/benchmark.jsonl"
+          test "$(wc -l < "$RUNNER_TEMP/measurements/benchmark.jsonl")" = 265
+      - name: Check method negotiation and the app in an isolated Chromium frame
+        working-directory: rust
+        run: |
+          python3 -m venv "$RUNNER_TEMP/playwright"
+          . "$RUNNER_TEMP/playwright/bin/activate"
+          pip install playwright==1.62.0
+          python -m playwright install --only-shell chromium
+          python -B crates/rdgen-mcp/ui/tests/sandbox.py
+          python -B crates/rdgen-mcp/ui/tests/stdio_browser.py --server target/release/rdgen-mcp --out "$RUNNER_TEMP/measurements/frame"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mcp-measurements
+          path: ${{ runner.temp }}/measurements
+          if-no-files-found: warn
           retention-days: 14

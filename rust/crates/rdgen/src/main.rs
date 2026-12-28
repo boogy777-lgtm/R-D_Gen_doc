@@ -1,16 +1,9 @@
-mod index;
-mod protocol;
-mod run;
-
 use clap::{Parser, Subcommand};
-use document_core::{Document, NodeId, TYPES, catalog};
+use document_core::{Document, TYPES};
 use document_io::{open, template};
-use protocol::{Failure, Request, Result};
+use rdgen::{Failure, MAX_REQUEST, MAX_RESPONSE, Request, Result, index, inspect, protocol, run};
 use serde_json::{Value, json};
 use std::process::ExitCode;
-
-const MAX_REQUEST: u64 = 1024 * 1024;
-const MAX_RESPONSE: usize = 256 * 1024;
 
 #[derive(Parser)]
 #[command(
@@ -79,93 +72,6 @@ enum Action {
     },
 }
 
-fn read_node(doc: &Document, id: &str) -> Option<Value> {
-    let data = doc.snapshot();
-    if id.starts_with('s') {
-        return Some(json!(doc.sections().iter().find(|s| s.id == id)?));
-    }
-    Some(match id.parse::<NodeId>().ok()? {
-        NodeId::Appendix(a) => {
-            let item = data.appendices.get(a)?;
-            json!({"id":id, "title":item.title, "body":item.body, "tables":item.tables.len()})
-        }
-        NodeId::Table(a, t) => {
-            let row = data.appendices.get(a)?.tables.get(t)?;
-            json!({"id":id,"parent_id":NodeId::Appendix(a).to_string(),"number":doc.table_number(a,t)?,"title":row.title,"body":row.body})
-        }
-        NodeId::Link(i) => json!({"id":id,"value":data.related_documents.get(i)?}),
-        NodeId::Term(i) => {
-            let row = data.terms.get(i)?;
-            json!({"id":id,"term":row.term,"definition":row.definition})
-        }
-    })
-}
-
-// A page of addresses never materializes the full collection in JSON.
-fn page(
-    result: &mut Value,
-    key: &str,
-    nodes: impl Iterator<Item = Value>,
-    limit: usize,
-    cursor: usize,
-) {
-    let mut items: Vec<_> = nodes.skip(cursor).take(limit + 1).collect();
-    if items.len() > limit {
-        items.pop();
-        result["next_cursor"] = json!(cursor + limit);
-    }
-    result[key] = Value::Array(items);
-}
-
-fn inspect(
-    input: &str,
-    select: Vec<String>,
-    node: Option<String>,
-    limit: usize,
-    cursor: usize,
-) -> Result<Value> {
-    if !(1..=200).contains(&limit) || select.len() > 64 {
-        return Err(Failure::invalid("Допустимы 1–200 узлов и до 64 полей"));
-    }
-    let (doc, tag, _) = open(input, &template()?)?;
-    let mut result = json!({"ok":true,"etag":tag,"doc_id":doc.doc_id(),"type":doc.doc_type(),"revision":doc.revision()});
-    for key in select {
-        match key.as_str() {
-            "body.sections" => {
-                let entries = doc.sections().iter().map(|s| json!({"id":s.id,"parent_id":s.parent_id,"number":s.number,"title":s.title}));
-                page(&mut result, "sections", entries, limit, cursor);
-            }
-            "appendices" => {
-                let entries = doc.snapshot().appendices.iter().enumerate().map(|(i,a)|
-                    json!({"id":NodeId::Appendix(i).to_string(),"title":a.title,"tables":a.tables.len()}));
-                page(&mut result, "appendices", entries, limit, cursor);
-            }
-            "tables" => {
-                let entries = doc.snapshot().appendices.iter().enumerate().flat_map(|(a,app)|
-                    app.tables.iter().enumerate().map(move |(t,row)| (a,t,row))
-                ).enumerate().map(|(number,(a,t,row))|
-                    json!({"id":NodeId::Table(a,t).to_string(),"parent_id":NodeId::Appendix(a).to_string(),"number":number+1,"title":row.title}));
-                page(&mut result, "tables", entries, limit, cursor);
-            }
-            "last_revision" => result["last_revision"] = json!(doc.change_log().last()),
-            "missing" => result["missing"] = json!(doc.missing()),
-            _ if catalog().iter().any(|f| f.key == key) => {
-                result["fields"][&key] = doc.field(&key).unwrap_or(Value::Null)
-            }
-            _ => {
-                return Err(Failure::domain(document_core::DomainError::UnknownField(
-                    key,
-                )));
-            }
-        }
-    }
-    if let Some(id) = node {
-        result["node"] = read_node(&doc, &id)
-            .ok_or_else(|| Failure::domain(document_core::DomainError::NotFound))?;
-    }
-    Ok(result)
-}
-
 fn job(path: &str, request_id: &mut Option<String>) -> Result<Request> {
     let bytes = if path == "-" {
         storage::read_limited(std::io::stdin().lock(), MAX_REQUEST)?
@@ -223,14 +129,7 @@ fn execute(cli: Cli, id: &mut Option<String>) -> Result<Value> {
             }
             if let Some(kind) = doc_type {
                 let doc = Document::new(&kind, "schema").map_err(Failure::domain)?;
-                let fields: Vec<_> = catalog()
-                    .iter()
-                    .map(|spec| {
-                        let mut field = json!(spec);
-                        field["required"] = json!(doc.required(spec));
-                        field
-                    })
-                    .collect();
+                let fields = rdgen::field_schema(&doc);
                 let sections: Vec<_> = doc
                     .sections()
                     .iter()

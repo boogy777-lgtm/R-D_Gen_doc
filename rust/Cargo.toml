@@ -9,6 +9,7 @@ members = [
     "crates/draft-db",
     "crates/bootstrap",
     "crates/rdgen",
+    "crates/rdgen-mcp",
     "crates/word",
     "crates/apple-kit",
     "crates/rdgen-desktop",
