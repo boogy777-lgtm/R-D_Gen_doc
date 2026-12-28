@@ -6,10 +6,7 @@ use rune::{El, TextEdit, Tx, Waker};
 use std::collections::BTreeMap;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::{Duration, Instant};
-use storage::{
-    Writer,
-    obsidian::{self, Report, Row},
-};
+use storage::obsidian::{self, Report, Row};
 
 const QUIET: Duration = Duration::from_millis(500);
 const SAMPLE: Duration = Duration::from_millis(125);
@@ -80,9 +77,7 @@ fn worker(requests: Receiver<String>, updates: Sender<Update>, wake: Waker, root
         match requests.recv_timeout(SAMPLE) {
             Ok(_) if external.is_some() => continue,
             Ok(etag) => {
-                let result = Writer::acquire()
-                    .and_then(|w| w.sync_index(&etag))
-                    .map_err(|e| e.to_string());
+                let result = obsidian::sync(&etag).map_err(|e| e.to_string());
                 last = result.as_ref().ok().map(|r| Ok(r.etag.clone()));
                 if updates.send(result).is_err() {
                     break;

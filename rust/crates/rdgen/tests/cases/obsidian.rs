@@ -113,23 +113,46 @@ fn simultaneous_writers_cannot_apply_the_same_stale_plan() {
     let root = tempdir().unwrap();
     let dir = root.path();
     let snapshot = preview(dir);
+    // Hold the real workspace lock beyond the short document-write timeout.
+    // Both clients must still revalidate their original plan once it is free.
+    let state = dir.join(".rdgen-state");
+    fs::create_dir(&state).unwrap();
+    let lock = fs::File::create(state.join("writer.lock")).unwrap();
+    lock.lock().unwrap();
     let mut processes = Vec::new();
     for _ in 0..2 {
         processes.push(
             Command::new(env!("CARGO_BIN_EXE_rdgen"))
                 .current_dir(dir)
                 .args(["index", "--if-match", snapshot["etag"].as_str().unwrap()])
-                .stdout(Stdio::null())
+                .arg("--json")
+                .stdout(Stdio::piped())
                 .spawn()
                 .unwrap(),
         );
     }
-    let mut exits: Vec<_> = processes
+    std::thread::sleep(std::time::Duration::from_millis(5500));
+    let both_waiting = processes
+        .iter_mut()
+        .all(|p| p.try_wait().unwrap().is_none());
+    let untouched = !dir.join("docs").exists();
+    drop(lock);
+    let mut results: Vec<_> = processes
         .into_iter()
-        .map(|mut p| p.wait().unwrap().code().unwrap())
+        .map(|p| {
+            let out = p.wait_with_output().unwrap();
+            let reply: Value = serde_json::from_slice(&out.stdout).unwrap();
+            (out.status.code().unwrap(), reply)
+        })
         .collect();
-    exits.sort();
-    assert_eq!(exits, [0, 4]);
+    results.sort_by_key(|r| r.0);
+    let [(ok, created), (stale, rejected)] = results.as_slice() else {
+        panic!("Expected two writers")
+    };
+    assert_eq!((*ok, *stale), (0, 4), "{rejected}");
+    assert!(both_waiting && untouched);
+    assert_eq!(created["created"], 113);
+    assert_eq!(rejected["errors"][0]["code"], "CONFLICT");
     assert_eq!(preview(dir)["pending"], 0);
 }
 

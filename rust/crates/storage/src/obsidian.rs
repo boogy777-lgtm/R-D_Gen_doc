@@ -303,6 +303,13 @@ pub fn inspect() -> Result<Report> {
     Ok(scan()?.report)
 }
 
+/// Synchronizing a new vault can create the same 113 files as bootstrap.
+/// All clients wait for initialization, then check the caller's original
+/// etag under the writer lock. Ordinary document writes keep their shorter wait.
+pub fn sync(if_match: &str) -> Result<Report> {
+    Writer::acquire_for_initialization()?.sync_index(if_match)
+}
+
 impl Writer {
     /// Each create is atomic and refuses to replace an unexpected file.
     /// On interruption, scan again and resume only the missing files.

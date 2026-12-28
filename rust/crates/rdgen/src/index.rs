@@ -1,6 +1,6 @@
 use crate::protocol::{Failure, Result};
 use serde_json::{Value, json};
-use storage::{Error, Writer, obsidian};
+use storage::{Error, obsidian};
 
 fn failure(error: Error) -> Failure {
     if matches!(error, Error::Reference(_)) {
@@ -22,7 +22,7 @@ pub fn process(if_match: Option<&str>, catalog: Option<&str>) -> Result<Value> {
                 "Передайте etag из rdgen index",
             ));
         }
-        Writer::acquire().and_then(|w| w.sync_index(tag))
+        obsidian::sync(tag)
     } else {
         obsidian::inspect()
     }
