@@ -43,3 +43,76 @@ button:hover { filter: brightness(.95) }
   nav { max-height: 145px }
   header, article { padding: 12px }
 }
+:root {
+  --green: #0c6b45; --soft-green: #e8f7ef; --soft-warn: #fff4df;
+  --primary: #0566ce;
+}
+:root[data-theme=dark] {
+  --green: #8ed7b1; --soft-green: #16392f; --soft-warn: #3a2a19;
+  --primary: #085bb8;
+}
+.line, #tabs { display: flex; flex-wrap: wrap; align-items: center; gap: 7px }
+#tabs { margin: 12px 16px 0; gap: 3px; padding: 3px; background: var(--panel); border-radius: 10px }
+#tabs button { flex: 1 1 auto; font-size: 13px; padding: 5px 8px; color: var(--dim); background: transparent }
+#tabs [aria-pressed=true] { color: var(--fg); background: var(--bg); box-shadow: 0 1px 5px #0002; font-weight: 600 }
+.toolbar { padding: 9px 16px; border-bottom: 1px solid var(--line); gap: 3px }
+.toolbar button { font-size: 13px; padding: 6px 9px; color: var(--dim); background: transparent }
+.toolbar [aria-pressed=true] { color: var(--blue); background: var(--tint) }
+#dirty { margin-left: auto; color: var(--warn) }
+.notice { padding: 9px 16px; background: var(--soft-warn); color: var(--warn); font-size: 13px }
+#missing button { background: transparent; padding: 0; text-decoration: underline; font-size: inherit; margin-right: 10px }
+.panel { padding: 12px 16px 18px }
+.panel h3 { font-size: 14px; padding: 0; color: var(--fg) }
+.line { margin: 10px 0 }
+.line :is(h2,h3) { flex: 1 }
+.panel p, #delivery { margin: 8px 0; color: var(--dim); font-size: 13px }
+.panel section { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line) }
+.columns { margin: 10px 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px }
+label { display: block; font-size: 13px; color: var(--dim) }
+.check { display: flex; gap: 8px; align-items: center; flex-direction: row-reverse; justify-content: flex-end }
+input, textarea, select {
+  font: inherit; color: var(--fg); width: 100%; min-width: 0;
+  background: var(--bg); border: 1px solid var(--line); border-radius: 7px; padding: 8px 10px
+}
+input[type=checkbox] { width: auto; accent-color: var(--blue) }
+.line > input { flex: 1 1 155px }
+label :is(input,textarea,select) { margin-top: 4px; font-size: 14px }
+textarea { resize: vertical; display: block }
+:is(input,textarea,select):focus-visible { outline: 2px solid var(--blue); outline-offset: -1px }
+#body { margin: 12px 0; max-height: 480px }
+#filter { margin: 0 0 8px; font-size: 13px }
+#tree > div { display: flex; flex-wrap: nowrap; align-items: center }
+#tree button.fold { width: 25px; padding: 0; flex-shrink: 0; font-size: 16px }
+#tree .marked::after { content: ' •'; color: var(--warn) }
+#tree .deep { padding-left: 32px }
+button { font-weight: 500; font-size: 13px }
+button.primary { color: #fff; background: var(--primary); padding: 8px 15px }
+button:disabled { cursor: default }
+details { margin: 8px 0 14px; background: var(--panel); border-radius: 9px; padding: 10px 12px }
+summary { color: var(--blue); font-weight: 550; cursor: pointer }
+pre { font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 280px; overflow: auto }
+#source { margin-top: 10px; white-space: break-spaces }
+.comparison { color: var(--fg) }
+.comparison .columns > div { padding: 9px 12px; background: var(--panel); border-radius: 8px }
+.comparison .columns > div + div { background: var(--soft-green) }
+.comparison pre { margin-top: 3px; font-family: inherit }
+#documents-list { max-height: 300px; overflow: auto }
+.row { display: grid; padding: 10px 0; width: 100%; text-align: left; background: var(--bg);
+  border-radius: 0; border-top: 1px solid var(--line) }
+.row span { color: var(--fg) }
+#validation, #progress { color: var(--fg) }
+#validation.ok, #progress.ok { color: var(--green) }
+#validation.error, #progress.error { color: var(--warn) }
+#files pre, #targets pre { padding: 4px 0 }
+@media (max-width: 500px) {
+  #tabs { margin: 8px 8px 0 }
+  .columns { grid-template-columns: 1fr; gap: 8px }
+  .toolbar { padding: 6px 10px }
+  .toolbar button, #tabs button { padding: 6px; font-size: 12px }
+  .panel { padding: 10px 12px }
+}
+
+#suggested { background: var(--soft-green); padding: 10px 12px; border-radius: 9px }
+#suggested h3 { padding: 0; color: var(--green) }
+#suggested pre { font-family: inherit; margin: 6px 0 10px; max-height: 100px }
+#suggested button { background: var(--bg) }

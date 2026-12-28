@@ -74,3 +74,13 @@ pub fn initialize() -> Result<Report, Error> {
         vault,
     })
 }
+
+/// Check an already initialized workspace without opening a writer, seeding
+/// catalogs or repairing damage. The caller chooses when writes are allowed.
+pub fn verify_existing() -> Result<(), Error> {
+    let template = database(TEMPLATE)?;
+    let recovery = database(RECOVERY)?;
+    draft_db::inspect(&template).map_err(|e| Error::Database(TEMPLATE, e))?;
+    draft_db::recovery::verify_read_only(&recovery).map_err(|e| Error::Database(RECOVERY, e))?;
+    Ok(())
+}

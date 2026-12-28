@@ -11,6 +11,9 @@ type Result<T> = std::result::Result<T, String>;
 
 #[derive(Clone, Debug)]
 pub struct Saved {
+    pub doc_type: String,
+    pub status: String,
+    pub department: String,
     pub sha256: Option<String>,
     pub path: String,
     pub id: String,
@@ -72,6 +75,31 @@ fn next_id() -> String {
         std::process::id(),
         SEQ.fetch_add(1, Ordering::Relaxed)
     )
+}
+
+/// Shared free-code lookup. File name and embedded identifier both reserve
+/// a number. The suggestion never creates or locks a file.
+pub fn suggestion(
+    doc: &Document,
+    kind: &str,
+    department: Option<&str>,
+    files: &[Saved],
+    reserve_current: bool,
+) -> String {
+    let mut taken = std::collections::BTreeSet::new();
+    if reserve_current {
+        taken.insert(doc.doc_id().to_uppercase());
+    }
+    for row in files {
+        taken.insert(row.id.to_uppercase());
+        if let Some(stem) = std::path::Path::new(&row.path).file_stem() {
+            taken.insert(stem.to_string_lossy().to_uppercase());
+        }
+    }
+    (1..)
+        .map(|seq| doc.proposed_id(kind, department, seq))
+        .find(|id| !taken.contains(&id.to_uppercase()))
+        .expect("one free code")
 }
 
 impl Workspace {
@@ -172,6 +200,7 @@ impl Workspace {
         }
         let mut files = Vec::new();
         let profile = template().map_err(message)?;
+        let mut budget = 64 * 1024 * 1024_u64;
         for entry in fs::read_dir(dir).map_err(message)? {
             let entry = entry.map_err(message)?;
             let name = entry.file_name();
@@ -179,10 +208,26 @@ impl Workspace {
                 continue;
             };
             let path = format!("docs/{name}");
+            if storage::workspace_only() {
+                if files.len() >= 2048 {
+                    return Err(message(storage::Error::Limit));
+                }
+                let size = storage::checked(&path)
+                    .map_err(message)?
+                    .metadata()
+                    .map_err(message)?
+                    .len();
+                budget = budget
+                    .checked_sub(size)
+                    .ok_or_else(|| message(storage::Error::Limit))?;
+            }
             let modified = entry.metadata().and_then(|m| m.modified()).ok();
             let updated = modified.and_then(updated_utc).unwrap_or_default();
             let entry = match open(&path, &profile) {
                 Ok((doc, _, file)) => Saved {
+                    doc_type: doc.doc_type().into(),
+                    status: doc.meta("status").into(),
+                    department: doc.meta("department").into(),
                     sha256: Some(file.sha256),
                     id: doc.doc_id().into(),
                     title: doc.title().into(),
@@ -193,6 +238,9 @@ impl Workspace {
                 },
                 // A damaged neighbour must neither disappear silently nor hide other files.
                 Err(err) => Saved {
+                    doc_type: String::new(),
+                    status: String::new(),
+                    department: String::new(),
                     sha256: None,
                     id: name.into(),
                     title: format!("Ошибка чтения · {err}"),

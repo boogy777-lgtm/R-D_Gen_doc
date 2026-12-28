@@ -1,6 +1,7 @@
 """Line-preserving stdio tap and deterministic loopback provider. Only synthetic pilot data."""
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -75,12 +76,22 @@ class Provider(BaseHTTPRequestHandler):
         messages = request.get("messages", [])
         results = [m for m in messages if m["role"] == "tool"]
         name = next((n for n in names if n.endswith("rdgen_open")), None)
-        call = bool(name and not results)
+        arguments = {"document": "ST-001", "section": "4.1"}
+        if results:
+            propose = next((n for n in names if n.endswith("rdgen_propose")), None)
+            match = re.search(r'"session"\s*:\s*"([0-9a-f]{32})"', str(results[0].get("content")))
+            name = propose if match and len(results) == 1 else None
+            if name:
+                arguments = {"session": match[1], "changes": [
+                    {"id": "s4.1", "value": "Проверить комплектность по ведомости и указать редакцию каждого документа."},
+                    {"id": "meta.title", "value": "Контроль комплекта документации"},
+                ]}
+        call = bool(name)
         delta = {"role": "assistant", "content": "ST-001 · Проверка комплекта документации"}
         if call:
-            args = json.dumps({"document": "ST-001", "section": "4.1"})
+            args = json.dumps(arguments)
             delta = {"role": "assistant", "tool_calls": [
-                {"index": 0, "id": "call_open_1", "type": "function",
+                {"index": 0, "id": f"call_demo_{len(results)}", "type": "function",
                  "function": {"name": name, "arguments": args}}
             ]}
         finish = "tool_calls" if call else "stop"
@@ -89,7 +100,7 @@ class Provider(BaseHTTPRequestHandler):
             rdgen_tools=names, schema_bytes=len(json.dumps([t for t in tools if t["function"]["name"] in names]).encode()),
             tool_results=len(results), has_body="Сверить состав комплекта" in text,
             has_html="<!doctype html" in text.lower(), has_uri="ui://rdgen/editor" in text,
-            has_meta="mcpApp" in text, has_structured="structuredContent" in text, finish=finish)
+            has_meta="mcpApp" in text, has_structured="structuredContent" in text, finish=finish, requested_tool=name)
         stream = request.get("stream")
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream" if stream else "application/json")

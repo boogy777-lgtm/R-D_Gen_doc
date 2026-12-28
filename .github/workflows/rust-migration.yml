@@ -50,6 +50,8 @@ jobs:
       - run: cargo build --locked --release --target x86_64-pc-windows-msvc
         env:
           CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: "-C target-feature=+crt-static"
+      - name: Confirm and cancel MCP jobs in the native Rune window
+        run: python -B ../Migration/mcp/native.py target/x86_64-pc-windows-msvc/release "$env:RUNNER_TEMP/evidence/mcp-native"
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '10.0.x'

@@ -1,5 +1,7 @@
 //! JSON v1 operations shared by the CLI and stdio adapter.
 //! No application startup, current directory changes or protocol I/O here.
+mod card;
+pub use card::{card, diff, documents, status, submit, submit_confirmed};
 pub mod index;
 pub mod protocol;
 pub mod run;
@@ -123,4 +125,15 @@ fn bounded(value: Value) -> Result<Value> {
         ));
     }
     Ok(value)
+}
+
+pub fn field_schema(doc: &Document) -> Vec<Value> {
+    catalog()
+        .iter()
+        .map(|spec| {
+            let mut field = json!(spec);
+            field["required"] = json!(doc.required(spec));
+            field
+        })
+        .collect()
 }

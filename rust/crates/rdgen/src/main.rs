@@ -1,5 +1,5 @@
 use clap::{Parser, Subcommand};
-use document_core::{Document, TYPES, catalog};
+use document_core::{Document, TYPES};
 use document_io::{open, template};
 use rdgen::{Failure, MAX_REQUEST, MAX_RESPONSE, Request, Result, index, inspect, protocol, run};
 use serde_json::{Value, json};
@@ -129,14 +129,7 @@ fn execute(cli: Cli, id: &mut Option<String>) -> Result<Value> {
             }
             if let Some(kind) = doc_type {
                 let doc = Document::new(&kind, "schema").map_err(Failure::domain)?;
-                let fields: Vec<_> = catalog()
-                    .iter()
-                    .map(|spec| {
-                        let mut field = json!(spec);
-                        field["required"] = json!(doc.required(spec));
-                        field
-                    })
-                    .collect();
+                let fields = rdgen::field_schema(&doc);
                 let sections: Vec<_> = doc
                     .sections()
                     .iter()
