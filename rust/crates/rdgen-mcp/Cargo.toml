@@ -3,7 +3,11 @@ name = "rdgen-mcp"
 version = "0.1.0"
 edition = "2024"
 
+[features]
+standalone = ["dep:rdgen-approval"]
+
 [dependencies]
+rdgen-approval = { path = "../rdgen-approval", optional = true }
 bootstrap = { path = "../bootstrap" }
 rdgen = { path = "../rdgen" }
 storage = { path = "../storage" }

@@ -32,9 +32,7 @@ def check(dest):
         client = Server(Path(ds["command"]), work)
         try:
             assert client.tool("open", document="ST-001", section="4.1")["document"] == "ST-001"
-            resource = client.rpc("resources/read", {"uri": "ui://rdgen/editor"})["contents"][0]
-            assert resource["mimeType"] == "text/html;profile=mcp-app"
-            assert resource["text"].encode() == (HERE.parents[1] / "rust/crates/rdgen-mcp/ui/editor.html").read_bytes()
+            client.embedded_ui()
         finally:
             client.close()
         source.write_bytes(b"keep")

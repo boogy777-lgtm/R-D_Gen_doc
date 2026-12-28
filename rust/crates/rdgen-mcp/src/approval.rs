@@ -37,7 +37,7 @@ type Current = Arc<Mutex<Value>>;
 pub struct Jobs(Option<Current>);
 
 fn database() -> Result<(), Value> {
-    bootstrap::verify_existing().map_err(|e| json!({"code":"WORKSPACE_ERROR","message":e.to_string(),"action":"Проверьте обе базы на копии. Для новой папки выполните rdgen init."}))
+    bootstrap::verify_existing().map_err(|e| json!({"code":"WORKSPACE_ERROR","message":e.to_string(),"action":"Проверьте обе базы на копии. Для новой папки выполните rdgen-mcp --init --workspace ПАПКА."}))
 }
 fn busy() -> Value {
     json!({"code":"BUSY","message":"Завершите подтверждение в Rune"})
@@ -112,7 +112,11 @@ fn run(
     weak: &Weak<Mutex<Value>>,
     confirm: impl FnOnce() -> std::io::Result<bool>,
 ) -> Reply {
-    let accepted=confirm().map_err(|_|json!({"code":"NO_APPROVER","message":"Проверьте наличие rdgen-desktop рядом с сервером и доступ к экрану"}))?;
+    #[cfg(feature = "standalone")]
+    let hint = "Проверьте доступ к экрану и разрешение на запуск окна подтверждения.";
+    #[cfg(not(feature = "standalone"))]
+    let hint = "Проверьте наличие rdgen-desktop рядом с сервером и доступ к экрану.";
+    let accepted = confirm().map_err(|_| json!({"code":"NO_APPROVER","message":hint}))?;
     if !accepted {
         return Ok(
             json!({"state":"rejected","request_id":job.id,"doc_id":job.doc_id,"message":"Запись отменена"}),
@@ -124,11 +128,12 @@ fn run(
     rdgen::submit_confirmed(&job.source, &job.changes, &job.mode, &job.id, files).map_err(failure)
 }
 
-fn prompt(data: Value, token: &str, session: &Weak<Mutex<Value>>) -> std::io::Result<bool> {
-    let exe = std::env::current_exe()?
-        .with_file_name(format!("rdgen-desktop{}", std::env::consts::EXE_SUFFIX));
-    // Fixed sibling in the installation directory. Never search PATH, or
-    // resolve a workspace setting, to locate the trusted user interface.
+fn approver_exe() -> std::io::Result<std::path::PathBuf> {
+    // The portable server always reopens its own image. There is no
+    // fallback to another binary, PATH, or a setting from the workspace.
+    let exe = std::env::current_exe()?;
+    #[cfg(not(feature = "standalone"))]
+    let exe = exe.with_file_name(format!("rdgen-desktop{}", std::env::consts::EXE_SUFFIX));
     let metadata = std::fs::symlink_metadata(&exe)?;
     if !metadata.is_file() {
         return Err(std::io::Error::other("Missing native application"));
@@ -140,7 +145,21 @@ fn prompt(data: Value, token: &str, session: &Weak<Mutex<Value>>) -> std::io::Re
             return Err(std::io::Error::other("Unexpected reparse point"));
         }
     }
-    let mut child = Command::new(&exe)
+    Ok(exe)
+}
+
+fn prompt(data: Value, token: &str, session: &Weak<Mutex<Value>>) -> std::io::Result<bool> {
+    let exe = approver_exe()?;
+    let mut command = Command::new(&exe);
+    #[cfg(all(windows, feature = "standalone"))]
+    {
+        use std::os::windows::process::CommandExt;
+        // The parent is a console application for stdio. The child needs
+        // only its Rune window and explicitly inherited approval pipes.
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    let mut child = command
         .arg("--confirm-mcp")
         .current_dir(exe.parent().unwrap())
         .stdin(Stdio::piped())
@@ -185,6 +204,12 @@ fn prompt(data: Value, token: &str, session: &Weak<Mutex<Value>>) -> std::io::Re
 mod tests {
     use super::*;
     use std::{env, fs};
+    #[test]
+    #[cfg(feature = "standalone")]
+    fn portable_approver_is_the_running_image() {
+        assert_eq!(approver_exe().unwrap(), env::current_exe().unwrap());
+    }
+
     #[test]
     fn denied_approval_lost_response_restart_and_release_replay() {
         let old = env::current_dir().unwrap();

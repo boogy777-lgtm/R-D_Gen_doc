@@ -40,18 +40,28 @@ jobs:
             pilot-v1-${{ runner.os }}-
       - run: cargo fmt --all -- --check
       - run: python check-boundaries.py
-      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - run: cargo clippy --locked --workspace --all-targets --features rdgen-mcp/standalone -- -D warnings
       - run: |
           New-Item -ItemType Directory -Force "$env:RUNNER_TEMP/evidence" | Out-Null
-          cargo test --locked --workspace | Tee-Object "$env:RUNNER_TEMP/evidence/rust-tests.log"
+          cargo test --locked --workspace --features rdgen-mcp/standalone | Tee-Object "$env:RUNNER_TEMP/evidence/rust-tests.log"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Send Unicode between Rune and the Windows clipboard
         run: cargo test --locked -p rdgen-desktop --test clipboard -- --ignored --nocapture
-      - run: cargo build --locked --release --target x86_64-pc-windows-msvc
+      - run: cargo build --locked --release --features rdgen-mcp/standalone --target x86_64-pc-windows-msvc
         env:
           CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: "-C target-feature=+crt-static"
       - name: Confirm and cancel MCP jobs in the native Rune window
         run: python -B ../Migration/mcp/native.py target/x86_64-pc-windows-msvc/release "$env:RUNNER_TEMP/evidence/mcp-native"
+      - name: Run each release image alone, including cold start, restart and native approval
+        run: python -B ../Migration/mcp/standalone.py target/x86_64-pc-windows-msvc/release "$env:RUNNER_TEMP/evidence/standalone"
+      - name: Package the exact pair tested in isolation
+        run: python -B ../Migration/standalone/package.py target/x86_64-pc-windows-msvc/release "$env:RUNNER_TEMP/evidence/standalone" "$env:RUNNER_TEMP/rdgen-standalone"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rdgen-standalone-win-x64
+          path: ${{ runner.temp }}/rdgen-standalone
+          if-no-files-found: error
+          retention-days: 14
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '10.0.x'
@@ -175,6 +185,15 @@ jobs:
           path: ${{ runner.temp }}/rdgen/out/ST-001-r1/
           if-no-files-found: error
           retention-days: 7
+      - name: Save partial compiler cache for the next attempt
+        if: failure()
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            rust/target
+          key: pilot-v1-${{ runner.os }}-${{ hashFiles('rust/Cargo.lock') }}-${{ github.sha }}-partial
   linux-io:
     runs-on: ubuntu-latest
     timeout-minutes: 30

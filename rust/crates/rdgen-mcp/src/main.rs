@@ -1,5 +1,6 @@
 //! One stdio process owns exactly one workspace and one MCP connection.
 mod approval;
+mod demo;
 mod editor;
 mod registry;
 
@@ -11,6 +12,7 @@ use rmcp::{
     transport::{async_rw::AsyncRwTransport, stdio},
 };
 use serde_json::{Value, json};
+use std::process::ExitCode;
 use std::sync::{Arc, Mutex};
 
 const URI: &str = "ui://rdgen/editor";
@@ -42,7 +44,7 @@ impl ServerHandler for Server {
                 .enable_resources()
                 .build(),
         )
-        .with_server_info(Implementation::new("rdgen-mcp", env!("CARGO_PKG_VERSION")))
+        .with_server_info(Implementation::new("rdgen-mcp", version()))
     }
     async fn list_tools(
         &self,
@@ -114,12 +116,57 @@ impl ServerHandler for Server {
     }
 }
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let args: Vec<_> = std::env::args_os().skip(1).collect();
-    if args.len() != 2 || args[0] != "--workspace" {
-        return Err("Usage: rdgen-mcp --workspace PATH".into());
+fn version() -> &'static str {
+    option_env!("RDGEN_PILOT_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"))
+}
+
+const USAGE: &str = "Usage: rdgen-mcp --workspace PATH
+       rdgen-mcp --init --workspace PATH [--json]
+       rdgen-mcp --cli COMMAND [OPTIONS]
+       rdgen-mcp --demo NEW_PROJECT_FOLDER
+       rdgen-mcp --version";
+
+fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
+    // Startup modes are selected by the local operator. They are never
+    // registered as MCP tools, or inferred from MCP arguments or stdin.
+    let mut args = std::env::args_os();
+    let exe = args.next().unwrap_or_else(|| "rdgen-mcp".into());
+    let mut args: Vec<_> = args.collect();
+    match args.as_slice() {
+        #[cfg(feature = "standalone")]
+        [mode] if mode == "--confirm-mcp" => {
+            rdgen_approval::run();
+            return Ok(ExitCode::SUCCESS);
+        }
+        [mode] if mode == "--help" || mode == "-h" => {
+            println!("{USAGE}");
+            return Ok(ExitCode::SUCCESS);
+        }
+        [mode] if mode == "--version" || mode == "-V" => {
+            println!("rdgen-mcp {}", version());
+            return Ok(ExitCode::SUCCESS);
+        }
+        [mode, folder] if mode == "--demo" => {
+            demo::prepare(std::path::Path::new(folder))?;
+            return Ok(ExitCode::SUCCESS);
+        }
+        [flag, path] if flag == "--workspace" => {
+            bootstrap::select(std::path::Path::new(path), false)?;
+        }
+        [mode, ..] if mode == "--cli" => {
+            args[0] = exe;
+            return Ok(rdgen::cli(args));
+        }
+        [mode, flag, _, rest @ ..]
+            if mode == "--init"
+                && flag == "--workspace"
+                && (rest.is_empty() || (rest.len() == 1 && rest[0] == "--json")) =>
+        {
+            args[0] = "init".into();
+            return Ok(rdgen::cli(std::iter::once(exe).chain(args)));
+        }
+        _ => return Err(USAGE.into()),
     }
-    bootstrap::select(std::path::Path::new(&args[1]), false)?;
     rdgen::restrict_workspace();
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -130,6 +177,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let transport =
                 AsyncRwTransport::new_server(reader, writer).with_max_line_length(1024 * 1024);
             Server::default().serve(transport).await?.waiting().await?;
-            Ok(())
+            Ok(ExitCode::SUCCESS)
         })
 }

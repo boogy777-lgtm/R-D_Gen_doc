@@ -207,3 +207,119 @@ fn read_only_creation_and_search_across_all_profiles() {
     }
     assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
 }
+
+#[test]
+fn one_renamed_binary_initializes_only_when_requested_and_exposes_cli_v1() {
+    let dir = tempfile::tempdir().unwrap();
+    let exe = dir
+        .path()
+        .join(format!("Сервер{}", std::env::consts::EXE_SUFFIX));
+    fs::copy(env!("CARGO_BIN_EXE_rdgen-mcp"), &exe).unwrap();
+    let work = dir.path().join("Учебные документы");
+    let start = || {
+        let mut cmd = Command::new(&exe);
+        cmd.current_dir(dir.path()).env("PATH", "");
+        cmd
+    };
+    let open = start().arg("--workspace").arg(&work).output().unwrap();
+    assert!(!open.status.success());
+    assert!(!work.exists());
+    let wrong = start().arg("--init").output().unwrap();
+    assert!(!wrong.status.success());
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+    let response = start()
+        .args(["--init", "--workspace"])
+        .arg(&work)
+        .output()
+        .unwrap();
+    let init: Value = serde_json::from_slice(&response.stdout).unwrap();
+    assert!(response.status.success(), "{init}");
+    assert_eq!(init["v"], 1);
+    assert_eq!(init["database"]["created"], true);
+    assert!(work.join("template.db").is_file());
+    assert!(work.join(".rdgen-state/recovery.db").is_file());
+    assert!(work.join("docs/documents.base").is_file());
+    let schema = start()
+        .args(["--cli", "schema", "--type", "ST", "--json"])
+        .output()
+        .unwrap();
+    let value: Value = serde_json::from_slice(&schema.stdout).unwrap();
+    assert!(schema.status.success(), "{value}");
+    assert_eq!(value["type"], "ST");
+    let bad = start().args(["--cli", "invalid"]).output().unwrap();
+    assert!(!bad.status.success());
+    assert_eq!(
+        serde_json::from_slice::<Value>(&bad.stdout).unwrap()["ok"],
+        false
+    );
+}
+
+#[cfg(feature = "standalone")]
+#[test]
+fn malformed_native_requests_never_emit_an_approval() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_rdgen-mcp"))
+        .current_dir(dir.path())
+        .arg("--confirm-mcp")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(&serde_json::to_vec(&json!({"token":"0".repeat(32),"approved":true})).unwrap())
+        .unwrap();
+    let answer = child.wait_with_output().unwrap();
+    assert!(answer.stdout.is_empty());
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
+}
+
+#[test]
+fn one_executable_can_prepare_a_fresh_local_demo_without_overwriting_edits() {
+    let temp = tempfile::tempdir().unwrap();
+    let binary = std::path::Path::new(env!("CARGO_BIN_EXE_rdgen-mcp"));
+    let create = || {
+        std::process::Command::new(binary)
+            .current_dir(temp.path())
+            .args(["--demo", "Мой проект"])
+            .output()
+            .unwrap()
+    };
+    let first = create();
+    assert!(
+        first.status.success(),
+        "{}",
+        String::from_utf8_lossy(&first.stderr)
+    );
+    let demo = temp.path().join("Мой проект");
+    let work = demo.join("Workspace");
+    let file = work.join("docs/ST-001.md");
+    assert_eq!(fs::read_to_string(&file).unwrap(), ST);
+    let config =
+        |name| serde_json::from_slice::<Value>(&fs::read(demo.join(name)).unwrap()).unwrap();
+    let oc = config("opencode.json");
+    let ds = config("dsh-client.json");
+    let args = &oc["mcp"]["servers"]["demo"]["command"];
+    assert_eq!(oc["experimental"]["mcp_apps"], true);
+    assert_eq!(
+        std::path::Path::new(args[0].as_str().unwrap())
+            .canonicalize()
+            .unwrap(),
+        binary.canonicalize().unwrap()
+    );
+    assert_eq!(args[1], "--workspace");
+    assert_eq!(
+        std::path::Path::new(args[2].as_str().unwrap())
+            .canonicalize()
+            .unwrap(),
+        work.canonicalize().unwrap()
+    );
+    assert_eq!(ds["command"], args[0]);
+    assert_eq!(ds["args"], json!([args[1], args[2]]));
+    fs::write(&file, b"local edit").unwrap();
+    assert!(!create().status.success());
+    assert_eq!(fs::read(&file).unwrap(), b"local edit");
+    assert_eq!(config("opencode.json"), oc);
+}

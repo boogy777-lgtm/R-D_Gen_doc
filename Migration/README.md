@@ -1,5 +1,7 @@
 # Журнал миграции R-D Gen Doc
 
+[Автономные EXE для Windows x64](standalone/README.md) · [Скачать выпуск](https://github.com/boogy777-lgtm/R-D_Gen_doc/releases/latest)
+
 Исходный редактор [7c2e73d](https://github.com/boogy777-lgtm/R-D_Gen_doc/commit/7c2e73d) остаётся основным. [План #2](https://github.com/boogy777-lgtm/R-D_Gen_doc/pull/2) живёт отдельно. Все примеры синтетические.
 
 ## M0 · контрольный выпуск ST

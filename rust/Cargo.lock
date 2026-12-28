@@ -1050,6 +1050,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "rdgen-approval"
+version = "0.1.0"
+dependencies = [
+ "apple-kit",
+ "rune",
+ "serde_json",
+]
+
+[[package]]
 name = "rdgen-desktop"
 version = "0.1.0"
 dependencies = [
@@ -1058,6 +1067,7 @@ dependencies = [
  "document-core",
  "document-io",
  "draft-db",
+ "rdgen-approval",
  "rune",
  "serde",
  "serde_json",
@@ -1074,6 +1084,7 @@ version = "0.1.0"
 dependencies = [
  "bootstrap",
  "rdgen",
+ "rdgen-approval",
  "rmcp",
  "serde",
  "serde_json",

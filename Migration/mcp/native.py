@@ -44,6 +44,16 @@ class Server:
         assert not reply.get("isError"), reply
         return reply.get("structuredContent") or json.loads(reply["content"][0]["text"])
 
+    def embedded_ui(self):
+        uri = "ui://rdgen/editor"
+        resource = self.rpc("resources/read", {"uri": uri})["contents"][0]
+        assert resource["uri"] == uri and resource["mimeType"] == "text/html;profile=mcp-app"
+        csp = resource["_meta"]["ui"]["csp"]
+        assert not csp["resourceDomains"] and not csp["connectDomains"]
+        html = resource["text"].encode()
+        assert html == (HERE.parents[1] / "rust/crates/rdgen-mcp/ui/editor.html").read_bytes()
+        return hashlib.sha256(html).hexdigest()
+
     def close(self):
         self.proc.stdin.close()
         try:
@@ -54,7 +64,7 @@ class Server:
             raise
 
 
-def press(server, capture, accept):
+def press(server, capture, accept, *, standalone):
     # The window must belong to this particular MCP child. Do not send global input.
     user = ctypes.WinDLL("user32", use_last_error=True)
     user.FindWindowW.argtypes = [w.LPCWSTR, w.LPCWSTR]
@@ -71,9 +81,15 @@ def press(server, capture, accept):
     if not handle:
         raise RuntimeError(f"No native prompt. Status {server.tool('status', document='ST-001')}")
     user.GetWindowThreadProcessId(handle, ctypes.byref(pid))
-    parent = sp.check_output(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
-                              f"(Get-CimInstance Win32_Process -Filter 'ProcessId={pid.value}').ParentProcessId"])
-    assert int(parent) == server.proc.pid
+    query = ("[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; "
+             f"Get-CimInstance Win32_Process -Filter 'ProcessId={pid.value}' | "
+             "Select-Object ParentProcessId,ExecutablePath,CommandLine | ConvertTo-Json -Compress")
+    child = json.loads(sp.check_output(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", query],
+                                       timeout=20))
+    assert child["ParentProcessId"] == server.proc.pid
+    assert child["CommandLine"].split()[-1].strip('"') == "--confirm-mcp"
+    if standalone:
+        assert Path(child["ExecutablePath"]).samefile(server.proc.args[0])
     time.sleep(0.6)
     sp.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-File", HERE.parent / "pilot/capture.ps1",
             str(handle), str(pid.value), capture], check=True, timeout=30)
@@ -88,17 +104,24 @@ def press(server, capture, accept):
         assert owner.value == pid.value
         assert user.PostMessageW(handle, msg, buttons, x | (y << 16))
         time.sleep(0.1)
+    return Path(child["ExecutablePath"]).name
 
 
-def exercise(root, output, work):
+def exercise(root, output, work, *, standalone=False):
     server = root / "rdgen-mcp.exe"
-    reports = {"imports": executable_imports(server)}
-    sp.run([root / "rdgen.exe", "init", "--workspace", work, "--json"], env=runtime_env(), check=True)
+    reports = {"imports": executable_imports(server), "approvalExecutables": {}}
+    if standalone:
+        assert not work.exists()
+        sp.run([server, "--init", "--workspace", work], cwd=root, env=runtime_env(), check=True, timeout=60)
+        reports["before"] = verify_workspace(work)
+    else:
+        sp.run([root / "rdgen.exe", "init", "--workspace", work, "--json"], env=runtime_env(), check=True)
     source = work / "docs/ST-001.md"
     shutil.copyfile(HERE / source.name, source)
     initial = source.read_bytes()
     mcp = Server(server, work)
     try:
+        reports["embeddedUiSha256"] = mcp.embedded_ui()
         for mode, consent in [("save", False), ("save", True), ("release", True)]:
             session = mcp.tool("open", document="ST-001", section="4.1")["session"]
             changes = [{"id": "s4.1", "value": "Проверить шифр по ведомости."}] if mode == "save" else []
@@ -109,7 +132,8 @@ def exercise(root, output, work):
             pending = mcp.tool("submit", **params)
             assert pending["state"] == "pending"
             name = mode if consent else "cancel"
-            press(mcp, output / f"{name}.png", consent)
+            reports["approvalExecutables"][name] = press(mcp, output / f"{name}.png", consent,
+                                                          standalone=standalone)
             for _ in range(100):
                 job = mcp.tool("status", document="ST-001", request_id=dry["request_id"])
                 if job["state"] != "pending":
@@ -152,7 +176,7 @@ def exercise(root, output, work):
 
 
 if __name__ == "__main__":
-    if os.name != "nt" or os.environ.get("GITHUB_ACTIONS") != "true":
+    if not __debug__ or os.name != "nt" or os.environ.get("GITHUB_ACTIONS") != "true":
         raise SystemExit("Run only in the dedicated Windows CI session.")
     dest = Path(sys.argv[2]).resolve()
     dest.mkdir(parents=True, exist_ok=True)

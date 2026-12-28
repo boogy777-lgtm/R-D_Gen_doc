@@ -12,6 +12,7 @@ members = [
     "crates/rdgen-mcp",
     "crates/word",
     "crates/apple-kit",
+    "crates/rdgen-approval",
     "crates/rdgen-desktop",
 ]
 

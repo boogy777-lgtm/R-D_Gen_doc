@@ -17,7 +17,7 @@ export OPENCODE_SERVER_PASSWORD="$(python3 -c 'import secrets;print(secrets.toke
 export LP_NUM_THREADS=3 RAYON_NUM_THREADS=3
 workspace="$HOME/project"
 mkdir -p "$workspace/docs" "$XDG_CONFIG_HOME/opencode"
-"$(dirname "$server")/rdgen" init --workspace "$workspace" > "$HOME/init.json"
+"$server" --init --workspace "$workspace" > "$HOME/init.json"
 cp "$here/../ST-001.md" "$workspace/docs/"
 engine="$XDG_STATE_HOME/co.anomaly.opencode/browser-engine"
 mkdir -p "$engine"
@@ -73,5 +73,5 @@ fi
 python3 "$here/interact.py" "$proof"
 
 if [[ "${RDGEN_PUBLISH_TEST:-}" == 1 ]]; then
-  python3 "$here/publish.py" "$proof" "$(dirname "$server")/rdgen-desktop"
+  python3 "$here/publish.py" "$proof" "$server"
 fi

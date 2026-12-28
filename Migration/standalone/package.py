@@ -1,0 +1,48 @@
+"""Publish only the two executable images tested in isolation and their metadata."""
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess as sp
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "Migration/pilot"))
+from notices import notices
+from windows import digest, runtime_env
+
+
+def build(binary, proof, dest):
+    version = os.environ["RDGEN_PILOT_VERSION"]
+    reports = json.loads((proof / "standalone.json").read_bytes())
+    native = json.loads((proof / "native.json").read_bytes())
+    assert set(reports) == {"rdgen-desktop.exe", "rdgen-mcp.exe"}
+    assert set(native["approvalExecutables"].values()) == {"rdgen-mcp.exe"}
+    assert native["cancel"]["state"] == "rejected"
+    assert native["save"]["state"] == native["release"]["state"] == "completed"
+    dest.mkdir()
+    for name, result in reports.items():
+        exe = dest / name
+        shutil.copyfile(binary / name, exe)
+        assert digest(exe) == result["sha256"]
+    server = dest / "rdgen-mcp.exe"
+    assert sp.check_output([server, "--version"], env=runtime_env(), text=True).strip() == f"rdgen-mcp {version}"
+    shutil.copyfile(Path(__file__).with_name("README.md"), dest / "README.md")
+    with tempfile.TemporaryDirectory() as tmp:
+        licenses = Path(tmp) / "licenses"
+        notices(ROOT, "x86_64-pc-windows-msvc", licenses)
+        texts = (licenses / "THIRD-PARTY-NOTICES.txt").read_text(encoding="utf-8")
+        ui = (ROOT / "rust/crates/rdgen-mcp/ui/editor.html").read_text(encoding="utf-8")
+        _, sep, web = ui.rpartition("<!-- Bundled dependencies")
+        assert sep and web.rstrip().endswith("-->")
+        (dest / "THIRD-PARTY-NOTICES.txt").write_text(texts + web.rstrip()[:-3] + "\n", encoding="utf-8", newline="\n")
+    sums = "".join(f"{digest(p)}  {p.name}\n" for p in sorted(dest.iterdir()))
+    (dest / "SHA256SUMS.txt").write_text(sums, encoding="utf-8", newline="\n")
+    print(sums)
+
+
+if __name__ == "__main__":
+    if not __debug__:
+        raise SystemExit("Assertions required")
+    build(*(Path(p).resolve() for p in sys.argv[1:]))

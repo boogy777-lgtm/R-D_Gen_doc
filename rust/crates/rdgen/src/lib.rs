@@ -1,7 +1,9 @@
 //! JSON v1 operations shared by the CLI and stdio adapter.
-//! No application startup, current directory changes or protocol I/O here.
+//! Only the explicit CLI entry point handles argv, workspace selection and stdio.
 mod card;
+mod cli;
 pub use card::{card, diff, documents, status, submit, submit_confirmed};
+pub use cli::cli;
 pub mod index;
 pub mod protocol;
 pub mod run;

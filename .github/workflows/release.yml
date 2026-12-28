@@ -65,7 +65,9 @@ jobs:
   release:
     name: Publish verified GitHub Release
     needs: build-test-package
-    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    if: >-
+      github.event_name == 'push' && (startsWith(github.ref, 'refs/tags/v') ||
+      (github.ref == 'refs/heads/main' && !contains(github.event.head_commit.message, 'RDGen-Run: ')))
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -106,3 +108,23 @@ jobs:
               --title "R-D Gen Doc snapshot $GITHUB_RUN_NUMBER" \
               --notes "Automated Windows x64 standalone preview from main (commit $GITHUB_SHA). Build and tests passed; SHA256 verified."
           fi
+
+  release-standalone:
+    name: Publish and recheck the two standalone Windows executables
+    needs: build-test-package
+    if: >-
+      github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+      contains(github.event.head_commit.message, 'RDGen-Run: ')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - run: bash Migration/standalone/release.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
