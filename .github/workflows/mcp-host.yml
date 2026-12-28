@@ -1,0 +1,39 @@
+name: MCP Apps in OpenCode Desktop
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/mcp-host.yml'
+      - 'Migration/mcp/**'
+      - 'rust/crates/rdgen-mcp/**'
+permissions:
+  contents: read
+jobs:
+  desktop:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+      - name: Build stdio server and shared CLI
+        run: cargo build --locked --manifest-path rust/Cargo.toml -p rdgen -p rdgen-mcp
+      - name: Install test dependencies and verify pinned OpenCode binaries
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends xvfb xauth xdotool imagemagick mesa-vulkan-drivers fonts-dejavu-core tesseract-ocr tesseract-ocr-rus libnss3 libgtk-3-0t64 libasound2t64
+          bash Migration/mcp/host/install.sh "$RUNNER_TEMP/oc"
+      - name: Open and query ST-001 in a fresh Desktop profile
+        run: xvfb-run -a -s '-screen 0 1600x1080x24 -nolisten tcp' bash Migration/mcp/host/run.sh "$RUNNER_TEMP/oc" "$RUNNER_TEMP/proof"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: opencode-desktop-evidence
+          path: ${{ runner.temp }}/proof
+          if-no-files-found: warn
