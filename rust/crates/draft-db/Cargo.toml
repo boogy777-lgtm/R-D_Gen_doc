@@ -1,0 +1,14 @@
+[package]
+name = "draft-db"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+document-core = { path = "../document-core" }
+rusqlite = { version = "0.44", features = ["backup", "bundled"] }
+tempfile = "3"
+thiserror = "2"
+sha2 = "0.11"
+
+[dev-dependencies]
+markdown = { path = "../markdown" }

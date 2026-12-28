@@ -1,5 +1,7 @@
 using System;
+using System.Text;
 using AvaloniaApp.Models;
+using AvaloniaApp.Services.Markdown;
 
 namespace AvaloniaApp.Services;
 
@@ -50,6 +52,29 @@ public static class MdFormatHelper
             MdSyntax.Wikilink => StripDelimiters(trimmed, "[[", "]]"),
             _ => trimmed,
         };
+    }
+
+    /// <summary>Снимает ровно один слой экранирования из файла. Обычный Markdown тела не затрагивается.</summary>
+    internal static string DecodePlain(string text)
+    {
+        if (!text.Contains(MarkdownSyntaxDictionary.EscapeCharacter))
+        {
+            return text;
+        }
+
+        var result = new StringBuilder(text.Length);
+        for (int i = 0; i < text.Length; i++)
+        {
+            if (text[i] == MarkdownSyntaxDictionary.EscapeCharacter && i + 1 < text.Length &&
+                MarkdownSyntaxDictionary.Escapable.Contains(text[i + 1]))
+            {
+                i++;
+            }
+
+            result.Append(text[i]);
+        }
+
+        return result.ToString();
     }
 
     private static string StripDelimiters(string value, string open, string close)

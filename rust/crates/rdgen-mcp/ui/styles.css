@@ -1,0 +1,118 @@
+:root {
+  color-scheme: light;
+  --bg: #fff; --fg: #17191e; --dim: #5e6370; --line: #dedfe4; --panel: #f5f6f8;
+  --blue: #0063c6; --tint: #e2efff; --warn: #a14205;
+}
+:root[data-theme=dark] {
+  color-scheme: dark;
+  --bg: #1c1c1e; --fg: #f4f4f6; --dim: #b7bac3; --line: #414247; --panel: #252528;
+  --blue: #74b6ff; --tint: #173958; --warn: #ffba68;
+}
+* { box-sizing: border-box }
+[hidden], p:empty { display: none !important }
+body {
+  margin: 0; color: var(--fg); background: var(--bg);
+  font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  overflow-wrap: anywhere;
+}
+header { display: flex; gap: 12px; align-items: center; padding: 14px 18px; border-bottom: 1px solid var(--line) }
+header svg { flex-shrink: 0; color: var(--blue) }
+header div { flex: 1 }
+h1, h2, h3, p, pre { margin: 0 }
+h1, h2 { font-size: 17px; line-height: 1.3; font-weight: 650 }
+h3, small { color: var(--dim); font-size: 12px; font-weight: 550 }
+h3 { padding: 4px 8px 8px }
+#status { padding: 10px 18px; color: var(--dim) }
+#status.error, #missing { color: var(--warn) }
+main { display: grid; grid-template-columns: minmax(165px, 30%) minmax(0, 1fr) }
+nav { background: var(--panel); padding: 10px; max-height: 390px; overflow: auto }
+article { padding: 18px }
+button { cursor: pointer; border: 0; border-radius: 7px; color: var(--blue); background: var(--tint);
+  min-height: 32px; font: inherit; padding: 6px 12px; overflow-wrap: anywhere }
+button:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px }
+button:disabled { opacity: .6; cursor: wait }
+button:hover { filter: brightness(.95) }
+#tree button { display: block; width: 100%; text-align: left; font-size: 13px; padding: 7px 8px;
+  color: var(--fg); background: transparent }
+#tree button.child { padding-left: 22px }
+#tree button:is(:hover,[aria-current=true]) { color: var(--blue); background: var(--tint) }
+#more { margin-top: 6px }
+#body { white-space: pre-wrap; font: inherit; line-height: 1.65; margin: 14px 0; max-height: 250px; overflow: auto }
+@media (max-width: 500px) {
+  main { display: block }
+  nav { max-height: 145px }
+  header, article { padding: 12px }
+}
+:root {
+  --green: #0c6b45; --soft-green: #e8f7ef; --soft-warn: #fff4df;
+  --primary: #0566ce;
+}
+:root[data-theme=dark] {
+  --green: #8ed7b1; --soft-green: #16392f; --soft-warn: #3a2a19;
+  --primary: #085bb8;
+}
+.line, #tabs { display: flex; flex-wrap: wrap; align-items: center; gap: 7px }
+#tabs { margin: 12px 16px 0; gap: 3px; padding: 3px; background: var(--panel); border-radius: 10px }
+#tabs button { flex: 1 1 auto; font-size: 13px; padding: 5px 8px; color: var(--dim); background: transparent }
+#tabs [aria-pressed=true] { color: var(--fg); background: var(--bg); box-shadow: 0 1px 5px #0002; font-weight: 600 }
+.toolbar { padding: 9px 16px; border-bottom: 1px solid var(--line); gap: 3px }
+.toolbar button { font-size: 13px; padding: 6px 9px; color: var(--dim); background: transparent }
+.toolbar [aria-pressed=true] { color: var(--blue); background: var(--tint) }
+#dirty { margin-left: auto; color: var(--warn) }
+.notice { padding: 9px 16px; background: var(--soft-warn); color: var(--warn); font-size: 13px }
+#missing button { background: transparent; padding: 0; text-decoration: underline; font-size: inherit; margin-right: 10px }
+.panel { padding: 12px 16px 18px }
+.panel h3 { font-size: 14px; padding: 0; color: var(--fg) }
+.line { margin: 10px 0 }
+.line :is(h2,h3) { flex: 1 }
+.panel p, #delivery { margin: 8px 0; color: var(--dim); font-size: 13px }
+.panel section { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line) }
+.columns { margin: 10px 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px }
+label { display: block; font-size: 13px; color: var(--dim) }
+.check { display: flex; gap: 8px; align-items: center; flex-direction: row-reverse; justify-content: flex-end }
+input, textarea, select {
+  font: inherit; color: var(--fg); width: 100%; min-width: 0;
+  background: var(--bg); border: 1px solid var(--line); border-radius: 7px; padding: 8px 10px
+}
+input[type=checkbox] { width: auto; accent-color: var(--blue) }
+.line > input { flex: 1 1 155px }
+label :is(input,textarea,select) { margin-top: 4px; font-size: 14px }
+textarea { resize: vertical; display: block }
+:is(input,textarea,select):focus-visible { outline: 2px solid var(--blue); outline-offset: -1px }
+#body { margin: 12px 0; max-height: 480px }
+#filter { margin: 0 0 8px; font-size: 13px }
+#tree > div { display: flex; flex-wrap: nowrap; align-items: center }
+#tree button.fold { width: 25px; padding: 0; flex-shrink: 0; font-size: 16px }
+#tree .marked::after { content: ' •'; color: var(--warn) }
+#tree .deep { padding-left: 32px }
+button { font-weight: 500; font-size: 13px }
+button.primary { color: #fff; background: var(--primary); padding: 8px 15px }
+button:disabled { cursor: default }
+details { margin: 8px 0 14px; background: var(--panel); border-radius: 9px; padding: 10px 12px }
+summary { color: var(--blue); font-weight: 550; cursor: pointer }
+pre { font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 280px; overflow: auto }
+#source { margin-top: 10px; white-space: break-spaces }
+.comparison { color: var(--fg) }
+.comparison .columns > div { padding: 9px 12px; background: var(--panel); border-radius: 8px }
+.comparison .columns > div + div { background: var(--soft-green) }
+.comparison pre { margin-top: 3px; font-family: inherit }
+#documents-list { max-height: 300px; overflow: auto }
+.row { display: grid; padding: 10px 0; width: 100%; text-align: left; background: var(--bg);
+  border-radius: 0; border-top: 1px solid var(--line) }
+.row span { color: var(--fg) }
+#validation, #progress { color: var(--fg) }
+#validation.ok, #progress.ok { color: var(--green) }
+#validation.error, #progress.error { color: var(--warn) }
+#files pre, #targets pre { padding: 4px 0 }
+@media (max-width: 500px) {
+  #tabs { margin: 8px 8px 0 }
+  .columns { grid-template-columns: 1fr; gap: 8px }
+  .toolbar { padding: 6px 10px }
+  .toolbar button, #tabs button { padding: 6px; font-size: 12px }
+  .panel { padding: 10px 12px }
+}
+
+#suggested { background: var(--soft-green); padding: 10px 12px; border-radius: 9px }
+#suggested h3 { padding: 0; color: var(--green) }
+#suggested pre { font-family: inherit; margin: 6px 0 10px; max-height: 100px }
+#suggested button { background: var(--bg) }

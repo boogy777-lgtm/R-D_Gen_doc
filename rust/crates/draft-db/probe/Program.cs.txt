@@ -1,0 +1,64 @@
+using AvaloniaApp.Services;
+
+var expected = "Data Source=" + Path.Combine(AppContext.BaseDirectory, "template.db");
+if (AppSettings.DraftsDb != expected)
+{
+    throw new InvalidOperationException("The probe requires an isolated copy.");
+}
+
+if (args is ["defaults"])
+{
+    var data = new ReferenceDataService();
+    Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new
+    {
+        types = data.DefaultDocTypesFull().Select(t => new[] { t.Code, t.LabelRu, t.Description }),
+        departments = data.DefaultDepartmentsFull().Select(d =>
+            new object[] { d.Code, d.IsRoot ? 1 : 0, d.NameRu, d.ParentCode })
+    }));
+    return;
+}
+
+var (metadata, text) = MarkdownService.Parse(await File.ReadAllTextAsync(args[1]));
+var body = DocumentBodyParser.Parse(text);
+if (args[0] == "seed")
+{
+    await DocumentRepository.SaveAsync(metadata, body);
+}
+
+var (reopened, content) = await DocumentRepository.LoadByDocIdAsync(metadata.DocId)
+    ?? throw new InvalidOperationException("Missing draft.");
+
+if ((metadata.DocId is not ("ST-001" or "ST-002" or "ST-003") && metadata.DocId != $"{metadata.DocType}-010")
+    || reopened.DocId != metadata.DocId || reopened.DocType != metadata.DocType
+    || reopened.Title != metadata.Title || reopened.DepartmentName != metadata.DepartmentName
+    || reopened.Status != metadata.Status || reopened.Revision != metadata.Revision
+    || reopened.EffectiveDate != metadata.EffectiveDate || reopened.Author != metadata.Author
+    || reopened.Owner != metadata.Owner || reopened.Approver != metadata.Approver
+    || reopened.ApproverRole != metadata.ApproverRole || reopened.FooterText != metadata.FooterText
+    || content.Purpose != body.Purpose || content.Scope != body.Scope
+    || content.PrimaryTraining != body.PrimaryTraining || content.RecurrentTraining != body.RecurrentTraining
+    || content.ParentDocument != body.ParentDocument
+    || !content.Terms.Select(t => (t.Position, t.Term, t.Definition))
+        .SequenceEqual(body.Terms.Select(t => (t.Position, t.Term, t.Definition)))
+    || !content.Sections.Select(s => (s.Position, s.Title, s.Body))
+        .SequenceEqual(body.Sections.Select(s => (s.Position, s.Title, s.Body)))
+    || !content.RelatedDocuments.Select(d => d.Value).SequenceEqual(body.RelatedDocuments.Select(d => d.Value))
+    || !content.ChangeLog.Select(r => (r.Position, r.Date, r.Revision, r.Author, r.Reviewer, r.Description))
+        .SequenceEqual(body.ChangeLog.Select(r => (r.Position, r.Date, r.Revision, r.Author, r.Reviewer, r.Description))))
+{
+    throw new InvalidOperationException("The reopened C# draft differs from the fixture.");
+}
+
+// ST-001 is the original M0 reference. Only the six database tables are compared.
+if (metadata.DocId == "ST-001" && (content.Terms.Single().Term != "ЛРИ"
+    || content.Sections.Count != 5 || content.ChangeLog.Single().Revision != "1"
+    || content.RelatedDocuments.Count != 1))
+{
+    throw new InvalidOperationException("The M0 reference has changed.");
+}
+
+if (args[0] == "resave")
+{
+    await DocumentRepository.SaveAsync(reopened, content);
+}
+Console.WriteLine($"C# DocumentRepository verified {metadata.DocId}");

@@ -1,0 +1,392 @@
+{
+  "Types": {
+    "Code": [
+      {
+        "Title": "Видение",
+        "Body": ""
+      },
+      {
+        "Title": "Обязательства",
+        "Body": ""
+      },
+      {
+        "Title": "Принципы",
+        "Body": ""
+      },
+      {
+        "Title": "Ответственность",
+        "Body": ""
+      }
+    ],
+    "Policy": [
+      {
+        "Title": "Видение",
+        "Body": ""
+      },
+      {
+        "Title": "Обязательства",
+        "Body": ""
+      },
+      {
+        "Title": "Принципы",
+        "Body": ""
+      },
+      {
+        "Title": "Ответственность",
+        "Body": ""
+      }
+    ],
+    "BP": [
+      {
+        "Title": "Интерфейсы взаимодействия",
+        "Body": ""
+      },
+      {
+        "Title": "Ключевые правила",
+        "Body": ""
+      },
+      {
+        "Title": "Управление отклонениями",
+        "Body": ""
+      }
+    ],
+    "ST": [
+      {
+        "Title": "Нормативные ссылки",
+        "Body": ""
+      },
+      {
+        "Title": "Технические требования",
+        "Body": ""
+      },
+      {
+        "Title": "Требования к материалам",
+        "Body": ""
+      },
+      {
+        "Title": "Требования надежности и безопасности",
+        "Body": ""
+      },
+      {
+        "Title": "Отклонения (Concessions)",
+        "Body": ""
+      }
+    ],
+    "PM": [
+      {
+        "Title": "Входы и выходы",
+        "Body": "**Владелец процесса:** \n\n**Входные условия (Triggers/Inputs):** \n\n**Ожидаемый результат (Outputs):** "
+      },
+      {
+        "Title": "Визуальный алгоритм",
+        "Body": "```mermaid\ngraph TD\n    Start([Старт]) --> Step1[Шаг 1]\n    Step1 --> End([Финиш])\n```"
+      },
+      {
+        "Title": "Матрица ответственности (RACI)",
+        "Body": "| № Шага | Описание шага | Роль А | Роль Б | Записи |\n| :--- | :--- | :---: | :---: | :--- |\n| 1 | | R | A | |"
+      },
+      {
+        "Title": "KPI процесса",
+        "Body": "| Метрика | Целевое значение | Периодичность |\n| :--- | :--- | :--- |\n| | | |"
+      }
+    ],
+    "WM": [
+      {
+        "Title": "Квалификация исполнителя",
+        "Body": ""
+      },
+      {
+        "Title": "Матрица рисков (JSA)",
+        "Body": "| Шаг операции | Возможная опасность (Risk) | Меры защиты / СИЗ (Mitigation) |\n| :--- | :--- | :--- |\n| | | |"
+      },
+      {
+        "Title": "Требуемые ресурсы (Tools & Equipment)",
+        "Body": "- [ ] \n- [ ] "
+      },
+      {
+        "Title": "Пошаговая процедура",
+        "Body": "### Шаг 1. \n**Действие:** \n\n**Критерий приемки:** \n\n### Шаг 2. \n**Действие:** \n\n**Критерий приемки:** "
+      },
+      {
+        "Title": "Действия при нештатных ситуациях",
+        "Body": ""
+      }
+    ],
+    "Basis": [
+      {
+        "Title": "Триггер создания",
+        "Body": ""
+      },
+      {
+        "Title": "Влияние на безопасность (HSE)",
+        "Body": ""
+      },
+      {
+        "Title": "Владелец и код домена",
+        "Body": ""
+      },
+      {
+        "Title": "Чувствительная информация",
+        "Body": ""
+      },
+      {
+        "Title": "Архитектурный уровень и тип",
+        "Body": ""
+      },
+      {
+        "Title": "Целевая аудитория",
+        "Body": ""
+      },
+      {
+        "Title": "Зависимости (Standards)",
+        "Body": ""
+      },
+      {
+        "Title": "Обоснование наименования и границ",
+        "Body": ""
+      },
+      {
+        "Title": "Обоснование обучения",
+        "Body": ""
+      }
+    ]
+  },
+  "Metadata": [
+    {
+      "Key": "DocType",
+      "Permission": "Static",
+      "IsBool": false,
+      "Placeholder": null,
+      "TemplateDefault": "ST"
+    },
+    {
+      "Key": "Title",
+      "Permission": "Mutable",
+      "IsBool": false,
+      "Placeholder": "Полное название документа",
+      "TemplateDefault": null
+    },
+    {
+      "Key": "DocId",
+      "Permission": "Mutable",
+      "IsBool": false,
+      "Placeholder": "например: ST-RUS-BUR-QHSE-001",
+      "TemplateDefault": null
+    },
+    {
+      "Key": "DepartmentName",
+      "Permission": "Mutable",
+      "IsBool": false,
+      "Placeholder": null,
+      "TemplateDefault": "НИОКР"
+    },
+    {
+      "Key": "Revision",
+      "Permission": "Mutable",
+      "IsBool": false,
+      "Placeholder": null,
+      "TemplateDefault": "1"
+    },
+    {
+      "Key": "Status",
+      "Permission": "Mutable",
+      "IsBool": false,
+      "Placeholder": null,
+      "TemplateDefault": "проект"
+    },
+    {
+      "Key": "EffectiveDate",
+      "Permission": "Mutable",
+      "IsBool": false,
+      "Placeholder": "ДД.ММ.ГГГГ",
+      "TemplateDefault": null
+    },
+    {
+      "Key": "Author",
+      "Permission": "Static",
+      "IsBool": false,
+      "Placeholder": "ФИО автора последней редакции",
+      "TemplateDefault": null
+    },
+    {
+      "Key": "Owner",
+      "Permission": "Mutable",
+      "IsBool": false,
+      "Placeholder": null,
+      "TemplateDefault": "НИОКР"
+    },
+    {
+      "Key": "Approver",
+      "Permission": "Mutable",
+      "IsBool": false,
+      "Placeholder": "ФИО утверждающего",
+      "TemplateDefault": null
+    },
+    {
+      "Key": "ApproverRole",
+      "Permission": "Mutable",
+      "IsBool": false,
+      "Placeholder": null,
+      "TemplateDefault": "Директор по качеству, ОТ, ПБ и ООС"
+    },
+    {
+      "Key": "Protocol",
+      "Permission": "Mutable",
+      "IsBool": false,
+      "Placeholder": "например: PR-2026-042",
+      "TemplateDefault": null
+    },
+    {
+      "Key": "FooterText",
+      "Permission": "Mutable",
+      "IsBool": false,
+      "Placeholder": null,
+      "TemplateDefault": "Печатные версии этого документа считаются НЕКОНТРОЛИРУЕМЫМИ"
+    },
+    {
+      "Key": "DivisionEnabled",
+      "Permission": "Mutable",
+      "IsBool": true,
+      "Placeholder": null,
+      "TemplateDefault": null
+    },
+    {
+      "Key": "DivisionCode",
+      "Permission": "Mutable",
+      "IsBool": false,
+      "Placeholder": "напр. SD-NNB",
+      "TemplateDefault": null
+    },
+    {
+      "Key": "DisciplineEnabled",
+      "Permission": "Mutable",
+      "IsBool": true,
+      "Placeholder": null,
+      "TemplateDefault": null
+    },
+    {
+      "Key": "DisciplineCode",
+      "Permission": "Mutable",
+      "IsBool": false,
+      "Placeholder": "напр. PRO",
+      "TemplateDefault": null
+    },
+    {
+      "Key": "IndexEnabled",
+      "Permission": "Mutable",
+      "IsBool": true,
+      "Placeholder": null,
+      "TemplateDefault": null
+    },
+    {
+      "Key": "IndexCode",
+      "Permission": "Mutable",
+      "IsBool": false,
+      "Placeholder": "напр. A или A-1",
+      "TemplateDefault": null
+    },
+    {
+      "Key": "LanguageEnabled",
+      "Permission": "Mutable",
+      "IsBool": true,
+      "Placeholder": null,
+      "TemplateDefault": null
+    },
+    {
+      "Key": "LanguageCode",
+      "Permission": "Mutable",
+      "IsBool": false,
+      "Placeholder": "напр. ENG",
+      "TemplateDefault": null
+    }
+  ],
+  "Fields": [
+    {
+      "Key": "Purpose",
+      "IsRequired": true,
+      "IsEditable": true,
+      "Permission": "Mutable",
+      "Placeholder": "Опишите цель документа"
+    },
+    {
+      "Key": "Scope",
+      "IsRequired": true,
+      "IsEditable": true,
+      "Permission": "Mutable",
+      "Placeholder": "Где и к кому применяется"
+    },
+    {
+      "Key": "Terms",
+      "IsRequired": false,
+      "IsEditable": true,
+      "Permission": "Mutable",
+      "Placeholder": "Термин — кратко; определение — полная формулировка"
+    },
+    {
+      "Key": "Sections",
+      "IsRequired": true,
+      "IsEditable": true,
+      "Permission": "Mutable",
+      "Placeholder": "Опишите содержание раздела"
+    },
+    {
+      "Key": "PrimaryTraining",
+      "IsRequired": false,
+      "IsEditable": true,
+      "Permission": "Mutable",
+      "Placeholder": "Вид и срок первичного обучения"
+    },
+    {
+      "Key": "RecurrentTraining",
+      "IsRequired": false,
+      "IsEditable": true,
+      "Permission": "Mutable",
+      "Placeholder": "Вид и периодичность повторного обучения"
+    },
+    {
+      "Key": "ParentDocument",
+      "IsRequired": false,
+      "IsEditable": true,
+      "Permission": "Mutable",
+      "Placeholder": "BSD-RUS-BUR-QHSE-401"
+    },
+    {
+      "Key": "RelatedDocuments",
+      "IsRequired": false,
+      "IsEditable": true,
+      "Permission": "Mutable",
+      "Placeholder": "ST-RUS-BUR-QHSE-0601"
+    },
+    {
+      "Key": "ChangeLog",
+      "IsRequired": false,
+      "IsEditable": false,
+      "Permission": "Mutable",
+      "Placeholder": "Добавьте строку ЛРИ через вкладку «Настройки»"
+    },
+    {
+      "Key": "Appendices",
+      "IsRequired": false,
+      "IsEditable": true,
+      "Permission": "Mutable",
+      "Placeholder": "Например: «Форма заявки на материалы»"
+    }
+  ],
+  "Before": {
+    "DocId": "ST-001",
+    "Title": "Проверка комплекта документации",
+    "Purpose": "Проверить комплектность перед передачей документации.",
+    "Scope": "Комплекты проектной документации.",
+    "HierarchyPath": "4.1",
+    "ChildTitle": "Сверка",
+    "Body": "Сверить состав комплекта с ведомостью.",
+    "Revision": "1",
+    "Date": "27.12.2026"
+  },
+  "Reopened": {
+    "Children": 0,
+    "ParentText": "### 4.1 Сверка\n\nСверить состав комплекта с ведомостью.",
+    "Section21": 0,
+    "AfterLog": 0
+  }
+}

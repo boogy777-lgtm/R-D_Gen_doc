@@ -1,0 +1,91 @@
+{
+  "v": 1,
+  "request_id": "ST-IMG-release-1",
+  "source": {
+    "new": {
+      "type": "ST",
+      "doc_id": "ST-IMG"
+    }
+  },
+  "ops": [
+    {
+      "op": "set",
+      "field": "meta.title",
+      "value": "Проверка комплекта документации"
+    },
+    {
+      "op": "set",
+      "field": "meta.approver",
+      "value": "Утверждающий стенда"
+    },
+    {
+      "op": "set",
+      "field": "meta.protocol",
+      "value": "TEST-001"
+    },
+    {
+      "op": "set",
+      "field": "body.purpose",
+      "value": "Проверить комплектность перед передачей документации."
+    },
+    {
+      "op": "set",
+      "field": "body.scope",
+      "value": "Комплекты проектной документации."
+    },
+    {
+      "op": "add",
+      "field": "body.terms",
+      "value": {
+        "term": "ЛРИ",
+        "definition": "Лист регистрации изменений"
+      }
+    },
+    {
+      "op": "add",
+      "field": "body.sections",
+      "parent_id": "s4",
+      "value": {
+        "title": "Сверка",
+        "body": "Сверить состав комплекта с ведомостью."
+      }
+    },
+    {
+      "op": "edit",
+      "id": "s4",
+      "value": {
+        "body": "> [!shield] Защита\n> Сверьте номер редакции.\n\n1. Контроль\n   - [x] Сверено\n   - [ ] Подпись\n\n   Дополнительная проверка\n\n[**Реестр**](https://example.org/a?x=3&y=4) и ~~снятая редакция~~.\n\n![Знак](media/Burservis_B.png)\n\n+-----+-----+-----+\n| Сводка    | №   |\n+=====+=====+=====+\n| А   | В   | 1   |\n+     +-----+-----+\n| Б   | Г   | 2   |\n+-----+-----+-----+"
+      }
+    },
+    {
+      "op": "add",
+      "field": "body.appendices",
+      "value": {
+        "title": "Проверки",
+        "tables": [
+          {
+            "title": "Результат",
+            "body": "| Знак | Итог |\n|---|---|\n| ![Логотип](media/Burservis_B.png) | [Принято](https://example.org/b) |"
+          }
+        ]
+      }
+    },
+    {
+      "op": "revision.append",
+      "value": {
+        "date": "27.12.2026",
+        "author": "Автор стенда",
+        "reviewer": "Проверяющий стенда",
+        "description": "Первый выпуск"
+      }
+    }
+  ],
+  "output": {
+    "mode": "release",
+    "dir": "out/ST-IMG-r1",
+    "formats": [
+      "md",
+      "docx"
+    ]
+  }
+}
