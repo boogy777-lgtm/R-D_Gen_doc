@@ -1,8 +1,7 @@
-import { call, type Open } from './bridge';
+import { call, type Open, type OpenArgs } from './bridge';
 import { action, button, el, input, select, tag } from './dom';
 import type { Catalog } from './model';
 
-type OpenArgs = {document: string; type?: string; template?: string};
 export type Work = (message: string, task: () => Promise<void>) => void;
 
 export function catalog(work: Work, dirty: () => boolean, open: (value: Open, isNew: boolean) => Promise<void>) {
@@ -50,8 +49,9 @@ export function catalog(work: Work, dirty: () => boolean, open: (value: Open, is
       if (!cursor) list.replaceChildren();
       for (const doc of data.documents) {
         const file = doc.path.replace(/^docs[\\/]/, '').replace(/\.md$/i, '');
-        const row = action('', () => choose({ document: file }), 'row');
-        row.append(tag('strong', file === doc.doc_id ? file : doc.doc_id + ' · ' + doc.path), tag('span', doc.title || 'Без названия'),
+        const extension = doc.path.slice(-2);
+        const row = action('', () => choose({ document: file, extension }), 'row');
+        row.append(tag('strong', file === doc.doc_id && extension === 'md' ? file : doc.doc_id + ' · ' + doc.path), tag('span', doc.title || 'Без названия'),
           tag('small', [doc.type, 'Ред. ' + doc.revision, doc.department, doc.status].filter(Boolean).join(' · ')));
         row.disabled = doc.valid === false;
         list.append(row);

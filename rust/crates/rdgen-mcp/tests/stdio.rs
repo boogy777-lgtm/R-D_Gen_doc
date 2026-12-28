@@ -146,6 +146,12 @@ fn proposals_and_dry_run_never_write_or_grant_consent() {
     let edits = json!([{"id":"s4.1","value":"Изменённый пункт"},{"id":"meta.title","value":"Частичная приёмка"}]);
     let offer = c.read("rdgen_propose", json!({"session":session,"changes":edits}));
     assert_eq!(offer["proposed"], 2);
+    // A rejected replacement must leave the last valid proposals intact.
+    let duplicate = c.call(
+        "rdgen_propose",
+        json!({"session":session,"changes":[edits[0],edits[0]]}),
+    );
+    assert_eq!(duplicate["result"]["isError"], true);
     let params = json!({"session":session,"section":"4.1"});
     let page = c.call("rdgen_view", params);
     assert_eq!(page["result"]["structuredContent"]["proposals"], edits);
@@ -181,6 +187,39 @@ fn proposals_and_dry_run_never_write_or_grant_consent() {
         ST
     );
     assert!(!dir.path().join("out").exists());
+}
+
+#[test]
+fn catalog_selection_preserves_the_extension_and_never_accepts_paths() {
+    let dir = workspace();
+    let mut c = Client::start(dir.path(), Some(MIME));
+    let path = dir.path().join("docs/ST-001.MD");
+    fs::write(&path, ST.replace("Сверить состав", "Верхний регистр")).unwrap();
+    let args = json!({"document":"ST-001","extension":"MD"});
+    let opened = c.read("rdgen_open", args.clone());
+    assert_eq!(opened["extension"], "MD");
+    let session = &opened["session"];
+    let result = c.call("rdgen_view", json!({"session":session,"section":"4.1"}));
+    assert!(
+        result["result"]["structuredContent"]["node"]["body"]
+            .as_str()
+            .unwrap()
+            .starts_with("Верхний регистр")
+    );
+    let preview = c.call(
+        "rdgen_preview",
+        json!({"session":session,"mode":"save","changes":[]}),
+    );
+    assert_eq!(
+        preview["result"]["structuredContent"]["files"]["md"]["path"],
+        "docs/ST-001.MD"
+    );
+    fs::remove_file(path).unwrap();
+    assert_eq!(c.call("rdgen_open", args)["result"]["isError"], true);
+    for ext in ["txt", "md/../x.md", "Md:stream", ""] {
+        let reply = c.call("rdgen_open", json!({"document":"ST-001","extension":ext}));
+        assert_eq!(reply["result"]["isError"], true);
+    }
 }
 
 #[test]

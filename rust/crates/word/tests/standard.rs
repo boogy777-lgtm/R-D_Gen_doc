@@ -45,6 +45,8 @@ fn st_release_is_repeatable_and_keeps_real_word_fields() {
     let doc = release();
     let exporter = DocxExporter::new("ST", TEMPLATE).unwrap();
     let bytes = exporter.export(&doc).unwrap();
+    let md = markdown::encode(&doc).unwrap();
+    assert_eq!(bytes, exporter.export_markdown(&doc, &md).unwrap());
     assert!(
         bytes == exporter.export(&doc).unwrap(),
         "different bytes for identical ST"

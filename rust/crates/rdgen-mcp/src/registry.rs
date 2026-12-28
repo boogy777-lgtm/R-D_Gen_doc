@@ -46,11 +46,11 @@ pub fn tools(apps: bool) -> Vec<Tool> {
         "id":{"type":"string","description":"e.g. s4.1 (body), meta.title, body.purpose"},
         "value":{"type":["string","boolean","object"]}},"required":["id","value"],"additionalProperties":false}});
     let mode = json!({"type":"string","enum":["save","release"]});
-    let document = json!({"document":string,"section":string});
+    let document = json!({"document":string,"section":string,"extension":string});
     add(
         "rdgen_open",
-        "Open workspace document by filename stem (ST-001). Optional section number (4.1).",
-        json!({"document":string,"section":string,"type":{"type":"string","description":"Only to create a new draft"},"template":string}),
+        "Open by stem (ST-001), extension (default md) and optional section (4.1).",
+        json!({"document":string,"section":string,"extension":string,"type":{"type":"string","description":"Only to create a new draft"},"template":string}),
         &["document"],
     );
     add(

@@ -1,7 +1,8 @@
 import { App } from '@modelcontextprotocol/ext-apps/app-with-deps';
 
 export const app = new App({ name: 'R-D Gen Doc', version: '0.1.0' }, {}, { webMcpBridge: false });
-export type Open = { document: string; section?: string; is_new?: boolean; session: string; etag: string };
+export type OpenArgs = { document: string; extension?: string; section?: string; type?: string; template?: string };
+export type Open = Pick<OpenArgs, 'document' | 'extension' | 'section'> & { is_new?: boolean; session: string; etag: string };
 type Result = Awaited<ReturnType<App['callServerTool']>>;
 
 export class ToolError extends Error {
@@ -37,7 +38,7 @@ export async function start(open: (value: Open) => Promise<void>, error: (e: unk
   const theme = (value?: string) => {
     document.documentElement.dataset.theme = value || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
   };
-  let input: { document: string; section?: string; type?: string; template?: string } | undefined;
+  let input: OpenArgs | undefined;
   let received = false;
   let fallback: number | undefined;
   const retry = async () => {
@@ -58,6 +59,7 @@ export async function start(open: (value: Open) => Promise<void>, error: (e: unk
   app.ontoolinput = ({ arguments: args }) => {
     if (received || typeof args?.document !== 'string') return;
     input = { document: args.document, section: typeof args.section === 'string' ? args.section : undefined,
+      extension: typeof args.extension === 'string' ? args.extension : undefined,
       type: typeof args.type === 'string' ? args.type : undefined,
       template: typeof args.template === 'string' ? args.template : undefined };
     button.hidden = false;
@@ -70,7 +72,7 @@ export async function start(open: (value: Open) => Promise<void>, error: (e: unk
     try {
       const value = decode<Open>(result);
       if (!value.session) throw new Error('Не удалось получить сеанс. Откройте документ ещё раз.');
-      if (!input && value.document) input = { document: value.document, section: value.section };
+      if (!input && value.document) input = { document: value.document, extension: value.extension, section: value.section };
       button.hidden = !input;
       received = true;
       open(value).catch(e => { received = false; error(e); });
