@@ -1,6 +1,9 @@
 """Exercise C# and Rust SQLite draft operations on isolated copies of the smoke database."""
 import argparse
 import hashlib
+import json
+from contextlib import closing
+import sqlite3
 import os
 from pathlib import Path
 import shutil
@@ -13,10 +16,40 @@ def digest(path):
         return hashlib.file_digest(stream, "sha256").digest()
 
 
+CATALOGS = {
+    "types": ("doc_type_registry", "code, label_ru, description"),
+    "departments": ("org_structure", "domain, is_root, position, comps"),
+}
+
+
+def seed_sql(table, columns, rows):
+    # Quote using SQLite. The only input here is the built-in ReferenceData
+    # returned by the isolated .NET probe, never the contents of a user DB.
+    literals = []
+    with closing(sqlite3.connect(":memory:")) as db:
+        for row in rows:
+            values = [db.execute("SELECT quote(?)", (cell,)).fetchone()[0] for cell in row]
+            literals.append("    (" + ", ".join(values) + ")")
+    return ("-- Generated from Services/Defaults/ReferenceData.cs by probe/verify.py --refresh.\n"
+            f"INSERT INTO {table} ({columns}) VALUES\n"
+            + ",\n".join(literals)
+            + f"\nON CONFLICT({columns.split(',')[0]}) DO NOTHING;\n")
+
+
+def catalogs(path):
+    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
+        if db.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
+            raise RuntimeError("SQLite integrity check failed")
+        return {name: db.execute(f"SELECT * FROM {table} ORDER BY id").fetchall()
+                for name, (table, _) in CATALOGS.items()}
+
+
 def main():
     here = Path(__file__).resolve().parent
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo", type=Path)
+    parser.add_argument("--refresh", action="store_true",
+                        help="Regenerate SQL snapshots from C# ReferenceData")
     args = parser.parse_args()
     root = (args.repo or here.parents[3]).resolve()
     assemblies = root / "bin/Debug/net10.0"
@@ -41,7 +74,23 @@ def main():
             raise RuntimeError("Probe output directory is not empty")
         cargo = ["cargo", "run", "--locked", "--manifest-path", here.parent / "Cargo.toml",
                  "--example", "check_drafts", "--"]
-        subprocess.run([*cargo, database, local], cwd=work, check=True)
+        defaults = json.loads(subprocess.check_output(["dotnet", executable, "defaults"], cwd=work))
+        for name, (table, columns) in CATALOGS.items():
+            snapshot = here.parent / "src" / f"seed_{name}.sql"
+            expected = seed_sql(table, columns, defaults[name])
+            if args.refresh:
+                snapshot.write_text(expected, encoding="utf-8", newline="\n")
+            if snapshot.read_text(encoding="utf-8") != expected:
+                raise RuntimeError(f"Review C# ReferenceData changes and refresh {snapshot.name}")
+
+        # Keep the original smoke snapshot test. Use the actual rdgen init DB
+        # for every C# repository operation below, including all seven resaves.
+        subprocess.run([*cargo, database, work / "smoke-copy.db"], cwd=work, check=True)
+        subprocess.run(["cargo", "run", "--locked", "--manifest-path", root / "rust/Cargo.toml",
+                        "-p", "rdgen", "--", "init", "--json"], cwd=local.parent, check=True)
+        if catalogs(local) != catalogs(database):
+            raise RuntimeError("Rust seed differs from ReferenceDataService.SeedIfEmptyAsync")
+        print("Rust bootstrap and C# smoke catalogs match, including IDs, order and NULLs.")
         subprocess.run(["dotnet", executable, "seed", fixture], cwd=work, check=True)
         subprocess.run([*cargo, local, backup], cwd=work, check=True)
         local.rename(work / "seed.db")
@@ -113,6 +162,8 @@ def main():
             publish(kind + "-reopen", example, example)
             subprocess.run(["dotnet", executable, "read", example], cwd=work, check=True)
 
+        if catalogs(local) != catalogs(database):
+            raise RuntimeError("Document exchange changed reference catalogs")
     if digest(database) != before:
         raise RuntimeError("Smoke database changed during verification")
     print("Snapshot, C# -> Rust update -> C# resave -> Rust, Rust insert -> C# passed. Original smoke database unchanged.")

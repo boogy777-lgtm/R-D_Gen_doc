@@ -163,10 +163,13 @@ jobs:
         run: |
           set -o pipefail
           python3 rust/crates/storage/probe/publication.py rust/target/debug/rdgen | tee publication.json
+          python3 -B Migration/bootstrap_probe.py rust/target/debug/rdgen | tee bootstrap.json
       - uses: actions/upload-artifact@v4
         with:
           name: linux-io
-          path: publication.json
+          path: |
+            publication.json
+            bootstrap.json
           if-no-files-found: error
 
   pages:

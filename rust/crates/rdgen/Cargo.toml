@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+bootstrap = { path = "../bootstrap" }
 document-core = { path = "../document-core" }
 editor = { path = "../editor" }
 document-io = { path = "../document-io" }

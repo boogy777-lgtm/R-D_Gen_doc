@@ -287,14 +287,25 @@ impl Writer {
     /// Each create is atomic and refuses to replace an unexpected file.
     /// On interruption, scan again and resume only the missing files.
     pub fn sync_index(&self, if_match: &str) -> Result<Report> {
+        let snapshot = scan()?;
+        if snapshot.report.etag != if_match {
+            return Err(Error::Conflict);
+        }
+        self.publish_missing(snapshot)
+    }
+
+    /// Bootstrap already holds the workspace lock. Use one scan for the
+    /// common no-op case, retaining create-only writes and verification.
+    pub fn provision_index(&self) -> Result<Report> {
+        self.publish_missing(scan()?)
+    }
+
+    fn publish_missing(&self, snapshot: Snapshot) -> Result<Report> {
         let Snapshot {
             report,
             missing,
             mut hashes,
-        } = scan()?;
-        if report.etag != if_match {
-            return Err(Error::Conflict);
-        }
+        } = snapshot;
         let created = missing.len();
         if created == 0 {
             return Ok(report);

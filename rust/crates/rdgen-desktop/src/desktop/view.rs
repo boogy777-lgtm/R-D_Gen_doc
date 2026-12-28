@@ -121,6 +121,23 @@ fn discard(s: &State, k: &Kit, layer: &mut Vec<El>) {
 pub(super) fn render(s: &State, cx: &mut Cx<State>) -> El {
     let dark = s.override_dark.unwrap_or_else(|| cx.system_dark());
     let k = if dark { &s.dark } else { &s.light };
+    if let Some(state) = &s.startup {
+        let (heading, description) = match state {
+            Ok(()) => (
+                "Подготовка рабочей папки",
+                "Проверяем базы данных и справочники…",
+            ),
+            Err(detail) => ("Не удалось открыть рабочую папку", detail.as_str()),
+        };
+        return ui::root(
+            col().w_full().h_full().padding(36.).gap(12.).fill(k.c.page)
+            .child(s.brand.logo(160.))
+            .child(text(heading).font(k.ty.ui_medium).color(k.c.text_base))
+            .child(text(description).wrap().w_full().role(if state.is_err() { "alert" } else { "status" }).color(k.c.text_base))
+            .child(text(if state.is_err() { "Устраните причину и перезапустите редактор. Для выбора другой папки укажите --workspace." } else { "" }).wrap().color(k.c.text_muted)),
+            Vec::new(),
+        );
+    }
     let doc = s.workspace.document();
     let mut layer = Vec::new();
     discard(s, k, &mut layer);

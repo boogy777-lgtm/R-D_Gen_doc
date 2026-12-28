@@ -1,0 +1,10 @@
+[package]
+name = "bootstrap"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+draft-db = { path = "../draft-db" }
+storage = { path = "../storage" }
+thiserror = "2"

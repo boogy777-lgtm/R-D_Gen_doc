@@ -202,21 +202,7 @@ pub fn save_copy(
 
 fn write(db: &mut Connection, document: &Document, update: bool) -> Result<Report, Error> {
     let tx = db.transaction()?;
-    // Unknown triggers and dependent tables could mutate unrelated records.
-    {
-        let mut schema = tx.prepare(
-            "SELECT type,name FROM sqlite_schema WHERE type IN ('trigger','table','view')
-             AND name NOT GLOB 'sqlite_*'",
-        )?;
-        let mut objects = schema.query([])?;
-        while let Some(row) = objects.next()? {
-            let object_type: String = row.get(0)?;
-            let name: String = row.get(1)?;
-            if object_type != "table" || !TABLES.contains(&name.as_str()) {
-                return Err(Error::Schema("sqlite_schema"));
-            }
-        }
-    }
+    super::check_objects(&tx)?;
     let old = read(&tx, document.doc_id())?;
     if old.is_some() != update {
         return Err(Error::Conflict);

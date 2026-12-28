@@ -5,6 +5,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
+bootstrap = { path = "../bootstrap" }
 draft-db = { path = "../draft-db" }
 storage = { path = "../storage" }
 document-core = { path = "../document-core" }

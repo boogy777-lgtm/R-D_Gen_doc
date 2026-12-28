@@ -6,6 +6,18 @@ if (AppSettings.DraftsDb != expected)
     throw new InvalidOperationException("The probe requires an isolated copy.");
 }
 
+if (args is ["defaults"])
+{
+    var data = new ReferenceDataService();
+    Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new
+    {
+        types = data.DefaultDocTypesFull().Select(t => new[] { t.Code, t.LabelRu, t.Description }),
+        departments = data.DefaultDepartmentsFull().Select(d =>
+            new object[] { d.Code, d.IsRoot ? 1 : 0, d.NameRu, d.ParentCode })
+    }));
+    return;
+}
+
 var (metadata, text) = MarkdownService.Parse(await File.ReadAllTextAsync(args[1]));
 var body = DocumentBodyParser.Parse(text);
 if (args[0] == "seed")

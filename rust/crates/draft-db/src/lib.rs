@@ -1,5 +1,8 @@
 //! Offline verification and editing of isolated copies of the C# draft database.
-//! This adapter never seeds or migrates a source and never writes Markdown.
+//! Only explicit bootstrap initializes a workspace. Snapshot and draft APIs
+//! always open the source read-only and never write Markdown.
+mod bootstrap;
+pub use bootstrap::{SeedReport, bootstrap};
 mod drafts;
 pub mod recovery;
 pub use drafts::{Draft, load, save_copy};
@@ -27,12 +30,18 @@ const TABLES: [&str; 8] = [
 pub enum Error {
     #[error("Не удалось открыть, проверить или скопировать базу SQLite")]
     Database(#[from] rusqlite::Error),
+    #[error("База занята. Завершите запись в другом окне и повторите попытку")]
+    Busy,
+    #[error("Проверьте права на запись в базу и рабочую папку")]
+    Access,
     #[error("Не удалось подготовить файл снимка")]
     File(#[from] io::Error),
     #[error("Путь снимка занят или зарезервирован для журнала SQLite")]
     Occupied,
     #[error("Схема таблицы {0} отличается от схемы C#")]
     Schema(&'static str),
+    #[error("Неизвестный формат или версия базы. Проверьте template.db в рабочей папке")]
+    Version,
     #[error("Нарушена целостность базы")]
     Integrity,
     #[error("Обнаружены нарушенные внешние ключи")]
@@ -107,16 +116,36 @@ fn fingerprint(db: &Connection, sql: &str) -> Result<Fingerprint, Error> {
     })
 }
 
-fn audit(db: &Connection) -> Result<Report, Error> {
+fn check_objects(db: &Connection) -> Result<(), Error> {
+    // Unknown triggers and dependent tables could mutate unrelated records.
+    let mut schema = db.prepare(
+        "SELECT type,name FROM sqlite_schema WHERE type IN ('trigger','table','view')
+             AND name NOT GLOB 'sqlite_*'",
+    )?;
+    let mut objects = schema.query([])?;
+    while let Some(row) = objects.next()? {
+        let object_type: String = row.get(0)?;
+        let name: String = row.get(1)?;
+        if object_type != "table" || !TABLES.contains(&name.as_str()) {
+            return Err(Error::Schema("sqlite_schema"));
+        }
+    }
+    Ok(())
+}
+
+fn check_integrity(db: &Connection) -> Result<(), Error> {
     if db.query_row("PRAGMA integrity_check", [], |row| row.get::<_, String>(0))? != "ok" {
         return Err(Error::Integrity);
     }
     if db.prepare("PRAGMA foreign_key_check")?.exists([])? {
         return Err(Error::ForeignKey);
     }
+    Ok(())
+}
+
+fn check_schema(db: &Connection) -> Result<(), Error> {
     let reference = Connection::open_in_memory()?;
     reference.execute_batch(include_str!("schema.sql"))?;
-    let mut result = Report::new();
     for table in TABLES {
         // Constant identifiers only. Compare declared columns, constraints,
         // foreign key actions and ordered index keys, not DDL whitespace.
@@ -135,6 +164,15 @@ fn audit(db: &Connection) -> Result<Report, Error> {
                 return Err(Error::Schema(table));
             }
         }
+    }
+    Ok(())
+}
+
+fn audit(db: &Connection) -> Result<Report, Error> {
+    check_integrity(db)?;
+    check_schema(db)?;
+    let mut result = Report::new();
+    for table in TABLES {
         let order = match table {
             "document_bodies" => "document_id",
             "document_terms"
@@ -203,5 +241,13 @@ fn publish(tmp: NamedTempFile, destination: &Path) -> Result<(), Error> {
     tmp.as_file().sync_all()?;
     ensure_available(destination)?;
     tmp.persist_noclobber(destination).map_err(|e| e.error)?;
+    #[cfg(unix)]
+    {
+        let dir = destination
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        std::fs::File::open(dir)?.sync_all()?;
+    }
     Ok(())
 }

@@ -38,7 +38,7 @@ impl State {
         match result {
             Ok((settings, profiles)) => {
                 let root = settings.references.clone();
-                if self.config.current.references != root || self.references.rows.is_empty() {
+                if self.config.current.references != root || !self.references.watching() {
                     self.references.start(self.wake.clone(), root);
                 }
                 self.config.current = settings;

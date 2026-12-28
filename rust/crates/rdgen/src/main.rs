@@ -20,11 +20,16 @@ const MAX_RESPONSE: usize = 256 * 1024;
 struct Cli {
     #[arg(long, global = true, help = "Вывод JSON v1 (по умолчанию)")]
     json: bool,
+    /// Рабочая папка. Только init создаёт отсутствующий каталог
+    #[arg(long, global = true)]
+    workspace: Option<std::path::PathBuf>,
     #[command(subcommand)]
     command: Action,
 }
 #[derive(Subcommand)]
 enum Action {
+    /// Подготовить SQLite и недостающие файлы Obsidian в рабочей папке
+    Init,
     /// Типы, поля и контракт JSON
     Schema {
         #[arg(long = "type", conflicts_with = "protocol")]
@@ -188,7 +193,30 @@ fn job(path: &str, request_id: &mut Option<String>) -> Result<Request> {
 }
 
 fn execute(cli: Cli, id: &mut Option<String>) -> Result<Value> {
+    let startup_error = |error| {
+        Failure::new(
+            5,
+            "STORAGE_ERROR",
+            error,
+            "Проверьте рабочую папку, права и сохранность данных. После исправления повторите команду",
+        )
+    };
+    if let Some(root) = cli.workspace {
+        bootstrap::select(&root, matches!(cli.command, Action::Init)).map_err(startup_error)?;
+    }
     match cli.command {
+        Action::Init => {
+            let report = bootstrap::initialize().map_err(startup_error)?;
+            Ok(json!({"ok":true,"state":"completed",
+                "database":{"created":report.seed.created,"doc_types":report.seed.doc_types,
+                "departments":report.seed.departments},
+                "recovery_created": report.recovery_created, "obsidian": {
+                  "created":report.vault.created, "pending":report.vault.pending,
+                  "customized":report.vault.customized.len(), "counts":report.vault.counts,
+                  "etag":report.vault.etag
+                }
+            }))
+        }
         Action::Schema { doc_type, protocol } => {
             if protocol {
                 return Ok(json!({"ok":true,"protocol":protocol::protocol()}));
