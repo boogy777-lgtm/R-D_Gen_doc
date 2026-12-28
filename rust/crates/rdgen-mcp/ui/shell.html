@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<!--platform-->
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Редактор · R-D Gen Doc</title>
+</head>
+<body>
+<header>
+  <svg width="32" height="36" viewBox="0 0 32 36" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">
+    <path d="M5 6 Q5 3 8 3 H20 L28 11 V30 Q28 33 25 33 H8 Q5 33 5 30Z M20 3 V11 H28 M11 17 H22 M11 22 H22 M11 27 H16"/>
+  </svg>
+  <div><small id="meta">R-D Gen Doc</small><h1 id="title">Редактор документов</h1></div>
+  <button id="open" hidden>Открыть</button>
+</header>
+<p id="status" role="status">Подключение к хосту…</p>
+<main id="viewer" hidden>
+  <nav aria-label="Содержание">
+    <h3>Разделы</h3>
+    <div id="tree"></div>
+    <button id="more" hidden>Ещё разделы</button>
+  </nav>
+  <article>
+    <h2 id="heading"></h2>
+    <pre id="body"></pre>
+    <p id="missing"></p>
+  </article>
+</main>
+<!--bundle-->
+</body>
+</html>

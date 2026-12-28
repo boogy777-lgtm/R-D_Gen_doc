@@ -4,8 +4,8 @@ pub use document::export_copy;
 pub mod obsidian;
 mod paths;
 pub use paths::{
-    checked, external_checked, external_read, is_markdown, output, read, read_limited, safe_name,
-    source,
+    checked, external_checked, external_read, is_markdown, output, read, read_limited,
+    restrict_workspace, safe_name, source, workspace_only,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
