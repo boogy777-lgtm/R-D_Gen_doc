@@ -71,10 +71,15 @@ fn same_release_and_six_edits() {
     isolated("same_release_and_six_edits", || {
         let job: Value = serde_json::from_str(RELEASE).unwrap();
         let mut form = fill(&job);
+        let copy = std::env::current_dir().unwrap().join("Копия.docx");
+        form.export_copy(&copy, true).unwrap();
+        assert!(!Path::new("out").exists());
+        assert!(form.export_copy(&copy, true).is_err());
         let original = cli(&job);
         let (first, synthetic) = form.export_form().unwrap();
         assert!(synthetic);
         assert_pair(&first, &original);
+        assert_eq!(fs::read(copy).unwrap(), fs::read(&first).unwrap());
         assert!(form.dirty());
         let path = form.save().unwrap();
         assert_eq!(path, "docs/ST-001.md");
@@ -145,6 +150,9 @@ fn conflicts_keep_the_form_and_the_original() {
         fs::write(&path, "Внешняя правка").unwrap();
         assert!(form.save().is_err());
         assert!(form.export_form().is_err());
+        let copy = std::env::current_dir().unwrap().join("Конфликт.docx");
+        assert!(form.export_copy(&copy, true).is_err());
+        assert!(!copy.exists());
         assert!(form.open(&path).is_err());
         assert!(form.export_saved(&path).is_err());
         assert!(form.dirty());
