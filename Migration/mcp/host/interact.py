@@ -31,10 +31,10 @@ def locate(path, keyword):
 
 
 assert any(r.get("section") == "4.1" for r in reads())
-assert all("demo_rdgen_view" not in r["rdgen_tools"] and not any(
+assert all(not {"demo_rdgen_view", "demo_rdgen_documents", "demo_rdgen_preview", "demo_rdgen_submit"}.intersection(r["rdgen_tools"]) and not any(
     r[k] for k in ("has_body", "has_html", "has_uri", "has_meta")) for r in rows("provider.jsonl"))
 baseline = len(rows("provider.jsonl"))
-targets = [("1", locate(proof / "01-open.png", "цель")), ("4.1", locate(proof / "01-open.png", "сверка"))]
+targets = [("4", locate(proof / "01-open.png", "норматив")), ("4.1", locate(proof / "01-open.png", "сверка"))]
 for index, (section, (x, y)) in enumerate(targets * 5):
     count = len(reads())
     subprocess.run(["xdotool", "mousemove", "--sync", str(x), str(y), "click", "1"], check=True)
