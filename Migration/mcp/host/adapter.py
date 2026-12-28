@@ -32,7 +32,10 @@ def forward(trace, binary, workspace):
                         apps=params["capabilities"].get("extensions", {}).get("io.modelcontextprotocol/ui"),
                     )
                 if method == "tools/call":
-                    fields.update(tool=params["name"], section=params.get("arguments", {}).get("section"))
+                    args = params.get("arguments", {})
+                    fields.update(tool=params["name"], section=args.get("section"), server_pid=child.pid)
+                    if params["name"] in ("rdgen_propose", "rdgen_preview", "rdgen_submit"):
+                        fields.update(mode=args.get("mode"), change_ids=[c["id"] for c in args["changes"]])
                 if method == "resources/read":
                     fields.update(uri=params.get("uri"))
                 if "id" in data:
@@ -43,6 +46,12 @@ def forward(trace, binary, workspace):
                 fields = pending.pop(data["id"], {})
                 result = data.get("result") or {}
                 fields.update(response_bytes=len(line), error="error" in data or bool(result.get("isError")))
+                if fields.get("tool") in ("rdgen_view", "rdgen_preview", "rdgen_submit", "rdgen_status") and not fields["error"]:
+                    payload = result.get("structuredContent") or json.loads(result["content"][0]["text"])
+                    if fields["tool"] == "rdgen_view":
+                        fields["proposal_ids"] = [c["id"] for c in payload.get("proposals", [])]
+                    else:
+                        fields.update(state=payload.get("state"), phase=payload.get("phase"))
                 if "tools" in result:
                     fields["tools"] = [t["name"] for t in result["tools"]]
                 if "contents" in result:

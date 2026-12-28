@@ -71,3 +71,7 @@ if ! grep -q '"tool": "rdgen_view".*"error": false' "$proof/stdio.jsonl"; then
   exit 1
 fi
 python3 "$here/interact.py" "$proof"
+
+if [[ "${RDGEN_PUBLISH_TEST:-}" == 1 ]]; then
+  python3 "$here/publish.py" "$proof" "$(dirname "$server")/rdgen-desktop"
+fi
