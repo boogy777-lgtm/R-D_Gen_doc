@@ -18,7 +18,7 @@ def summary(data):
                 "p90": ordered[math.ceil(0.90 * len(rows))-1],
                 "p95": ordered[math.ceil(0.95 * len(rows))-1]}
 
-    return {"first_frame_us": data["first_frame_us"], "n": len(rows),
+    return {"input_sha256": data["input_sha256"], "first_frame_us": data["first_frame_us"], "n": len(rows),
             "peak_kib": data.get("win_peak_kib") or max((r["peak_kib"] or 0) for r in rows),
             "stats": {key: quantiles(key) for key in rows[0]
                       if key != "peak_kib" and all(row[key] is not None for row in rows)}}
@@ -38,10 +38,10 @@ def windows_peak(proc):
     return data.peak // 1024
 
 
-def probe(exe, output, iterations):
+def probe(exe, output, iterations, sizes=(0, 200, 1000, 5000)):
     output.mkdir(parents=True, exist_ok=False)
     report = {}
-    for count in (0, 200, 1000, 5000):
+    for count in sizes:
         env = dict(os.environ, RDGEN_BENCH_CHILDREN=str(count), RDGEN_SAMPLES=str(iterations))
         with tempfile.TemporaryDirectory() as work, (output / f"{count}.log").open("wb") as log:
             with subprocess.Popen([exe, "--ignored", "rune_session", "--nocapture"],

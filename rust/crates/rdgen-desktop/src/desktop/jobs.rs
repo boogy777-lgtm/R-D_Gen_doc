@@ -12,8 +12,22 @@ pub(super) enum Read {
     List(Vec<Saved>),
 }
 
+enum Source {
+    Form(Box<Workspace>),
+    Row(Saved),
+}
+
+impl Source {
+    fn load(self) -> Result<Workspace> {
+        match self {
+            Self::Form(form) => Ok(*form),
+            Self::Row(row) => Workspace::from_selection(&row),
+        }
+    }
+}
+
 enum Done {
-    Open(Box<Workspace>, Option<String>),
+    Open(Box<Workspace>, Option<(String, bool)>),
     Save(Box<Workspace>),
     Export(String, bool),
     Copy(String),
@@ -103,16 +117,26 @@ impl State {
         });
     }
 
-    pub(super) fn import_copy(&mut self, path: std::path::PathBuf) {
+    pub(super) fn import_copy(&mut self, request: super::picker::Import) {
         self.task("Открывается копия Markdown…", move || {
-            Ok(Done::Open(Box::new(Workspace::from_picker(&path)?), None))
+            let workspace = if request.with_images {
+                Workspace::import_bundle(&request.path)?
+            } else {
+                Workspace::from_picker(&request.path)?
+            };
+            Ok(Done::Open(Box::new(workspace), None))
         });
     }
 
-    pub(super) fn export_copy(&mut self, path: std::path::PathBuf, word: bool) {
-        let snapshot = self.workspace.clone();
+    pub(super) fn export_copy(
+        &mut self,
+        path: std::path::PathBuf,
+        word: bool,
+        selected: Option<Saved>,
+    ) {
+        let source = self.export_source(selected);
         self.task("Сохраняется копия…", move || {
-            snapshot.export_copy(&path, word)?;
+            source.load()?.export_copy(&path, word)?;
             Ok(Done::Copy(path.display().to_string()))
         });
     }
@@ -134,11 +158,16 @@ impl State {
     }
 
     pub(super) fn new_file(&mut self, kind: String, id: String) {
+        let proposal = self.proposed_fields(&kind, &id);
         self.task(
             "Проверяется код документа…",
             move || {
                 let mut workspace = Workspace::default();
                 workspace.create_typed(&kind, &id)?;
+                let automatic = proposal.is_some();
+                for command in proposal.unwrap_or_default() {
+                    workspace.apply(command)?;
+                }
                 if let Some(profile) = document_io::templates::list()
                     .map_err(|e| e.to_string())?
                     .into_iter()
@@ -153,7 +182,7 @@ impl State {
                         value: profile.approver_role.into(),
                     })?;
                 }
-                Ok(Done::Open(Box::new(workspace), Some(id)))
+                Ok(Done::Open(Box::new(workspace), Some((id, automatic))))
             },
         );
     }
@@ -190,6 +219,13 @@ impl State {
         });
     }
 
+    fn export_source(&self, selected: Option<Saved>) -> Source {
+        match selected {
+            None => Source::Form(Box::new(self.workspace.clone())),
+            Some(row) => Source::Row(row),
+        }
+    }
+
     pub(super) fn export(&mut self, source: Option<Saved>) {
         if source.is_none()
             && let Err(error) = self.ready()
@@ -197,21 +233,11 @@ impl State {
             self.message = Err(error);
             return;
         }
-        enum Source {
-            Form(Box<Workspace>),
-            Row(Saved),
-        }
-        let source = match source {
-            None => Source::Form(Box::new(self.workspace.clone())),
-            Some(row) => Source::Row(row),
-        };
+        let source = self.export_source(source);
         self.task(
             "Создаётся выпуск из выбранной версии…",
             move || {
-                let (path, synthetic) = match source {
-                    Source::Form(form) => form.export_form()?,
-                    Source::Row(row) => Workspace::from_selection(&row)?.export_form()?,
-                };
+                let (path, synthetic) = source.load()?.export_form()?;
                 Ok(Done::Export(path, synthetic))
             },
         );
@@ -230,12 +256,16 @@ impl State {
             .into()),
             Done::Validate(_) if edited => Err("Форма изменилась. Повторите проверку.".into()),
             Done::Open(workspace, created) => {
-                if created.as_deref() == Some(self.files.code.text.trim()) {
-                    self.files.code = TextEdit::default();
+                if created
+                    .as_ref()
+                    .is_some_and(|(id, _)| id == self.files.code.text.trim())
+                {
+                    self.files.reset_code();
                 }
                 let imported = created.is_none() && workspace.path().is_none();
                 self.workspace = *workspace;
                 self.loaded(tx);
+                self.automatic_code = created.is_some_and(|(_, automatic)| automatic);
                 Ok(if imported {
                     "Открыта копия. Оригинал останется без изменений.".into()
                 } else {

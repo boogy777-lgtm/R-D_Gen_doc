@@ -56,6 +56,7 @@ fn rune_session() {
     let offset = source.find("## 5 ").unwrap();
     let mut seeded = source;
     seeded.insert_str(offset, &extra);
+    let input_sha256 = storage::digest(seeded.as_bytes());
     fs::write(&file, seeded).unwrap();
     let sections = ws.document().sections().len() + count;
     drop(ws);
@@ -84,10 +85,30 @@ fn rune_session() {
         });
         let event = us(start);
         let event_alloc = reg.change().allocations;
-        settle(&mut rt);
+        // Preserve the settle() sequence while profiling its phases separately.
+        rt.frame(0.);
+        let first_frame = us(start);
+        let frame_alloc = reg.change().allocations - event_alloc;
+        let cache = rt.frame_cache_counts();
+        rt.settle_all();
+        let settled = us(start);
+        rt.frame(1. / 60.);
         let input = us(start);
         let input_stats = reg.change();
         assert!(rt.state.workspace.document().title().contains('Я'));
+        // Normal continuous input doesn't call settle_all() between frames.
+        let start = Instant::now();
+        let reg = Region::new(ALLOC);
+        for letter in ["у", "з", "е", "л"] {
+            rt.key(KeyEvent {
+                mods: Mods::default(),
+                key: Key::Text(letter.into()),
+            });
+            rt.frame(1. / 60.);
+        }
+        let burst = us(start);
+        let burst_alloc = reg.change().allocations;
+        assert!(rt.state.workspace.document().title().contains("Яузел"));
         let start = Instant::now();
         let reg = Region::new(ALLOC);
         tab(&mut rt, 3);
@@ -110,11 +131,23 @@ fn rune_session() {
             md
         );
         if i > 0 {
-            samples.push(json!({"open":open,"input":input,"preview":preview,"markdown":markdown,"release":release,"rss":memory_kib("VmRSS:"),"peak_kib":memory_kib("VmHWM:"),"event":event,"event_alloc":event_alloc,"input_alloc":input_stats.allocations,"input_realloc":input_stats.reallocations,"input_bytes":input_stats.bytes_allocated,"open_alloc":open_alloc,"preview_alloc":preview_alloc,"markdown_alloc":markdown_alloc,"release_alloc":release_alloc}));
+            samples.push(json!({
+                "open": open, "input": input, "event": event, "frame": first_frame - event,
+                "burst4": burst, "burst4_alloc": burst_alloc,
+                "settle": settled - first_frame, "next_frame": input - settled,
+                "memo_hits": cache.memo_hits, "memo_misses": cache.memo_misses,
+                "paint_hits": cache.paint_hits, "paint_misses": cache.paint_misses,
+                "event_alloc": event_alloc, "frame_alloc": frame_alloc,
+                "input_alloc": input_stats.allocations, "input_realloc": input_stats.reallocations,
+                "input_bytes": input_stats.bytes_allocated, "open_alloc": open_alloc,
+                "preview": preview, "preview_alloc": preview_alloc, "markdown": markdown,
+                "markdown_alloc": markdown_alloc, "release": release, "release_alloc": release_alloc,
+                "rss": memory_kib("VmRSS:"), "peak_kib": memory_kib("VmHWM:")
+            }));
         }
     }
     println!(
         "RDGEN_TIMING {}",
-        json!({"extra_children":count,"first_frame_us":first,"sample_us":samples})
+        json!({"input_sha256":input_sha256,"extra_children":count,"first_frame_us":first,"sample_us":samples})
     );
 }

@@ -224,12 +224,21 @@ fn editor_controls_visible_at_four_scales_and_both_appearances() {
                         "suggest-id",
                     ],
                 ),
-                (3, &["preview"]),
+                (3, &["preview", "copy-all"]),
                 (4, &["remove-a1.t1", "up-a1.t1", "field-a1.t1.title"]),
                 (5, &["append", "delete-revision", "field-last.description"]),
                 (6, &["sheet-ok"]),
                 (7, &["copy-release", "folder", "sheet-ok"]),
-                (8, &["pick-md", "copy-docx", "copy-md", "pick-template"]),
+                (
+                    8,
+                    &[
+                        "pick-md",
+                        "pick-bundle",
+                        "copy-docx",
+                        "copy-md",
+                        "pick-template",
+                    ],
+                ),
                 (
                     9,
                     &[
@@ -585,4 +594,41 @@ fn tab_and_shift_tab_return_to_the_same_control() {
             .iter()
             .any(|e| e.focused && e.key.as_deref() == Some("file"))
     );
+}
+
+#[test]
+fn unchanged_panels_reuse_rune_elements_but_edits_and_tree_toggles_remain_visible() {
+    let mut rt = runtime();
+    rt.verify_memos(rune::memo::MemoVerifyMode::STRICT);
+    click(&mut rt, "field-meta.title");
+    let revision = rt.state.tree_revision;
+    rt.key(KeyEvent {
+        mods: Mods::default(),
+        key: Key::Text("Контроль".into()),
+    });
+    rt.frame(0.);
+    assert!(rt.frame_cache_counts().memo_hits >= 3);
+    settle(&mut rt);
+    assert_eq!(rt.state.tree_revision, revision);
+    assert_eq!(rt.state.workspace.document().title(), "Контроль");
+
+    navigate(&mut rt, Key::Down, SCOPE);
+    navigate(&mut rt, Key::Down, TERMS);
+    navigate(&mut rt, Key::Down, "s4");
+    click(&mut rt, "add-child");
+    fill(&mut rt, "s4.1.title", "Канал");
+    let shows_child = |rt: &Runtime<State>| {
+        rt.elements()
+            .iter()
+            .any(|element| element.text.as_deref() == Some("4.1. Канал"))
+    };
+    assert!(shows_child(&rt));
+    navigate(&mut rt, Key::Left, "s4");
+    navigate(&mut rt, Key::Left, "s4");
+    assert!(!shows_child(&rt));
+    navigate(&mut rt, Key::Right, "s4");
+    assert!(shows_child(&rt));
+    click(&mut rt, "dark");
+    assert!(shows_child(&rt));
+    assert!(rt.stale_memo_reuses().is_empty());
 }

@@ -7,7 +7,11 @@ impl Document {
     /// When no card matches, allow the legacy short code used by Avalonia.
     pub fn proposed_id(&self, kind: &str, department: Option<&str>, sequence: u32) -> String {
         if kind.eq_ignore_ascii_case("Basis") {
-            let year = time::OffsetDateTime::now_utc().year();
+            // Avalonia uses DateTime.Now. Keep UTC as a fallback on systems
+            // that cannot report their offset at the current instant.
+            let year = time::OffsetDateTime::now_local()
+                .unwrap_or_else(|_| time::OffsetDateTime::now_utc())
+                .year();
             return format!("BC-{year}-{sequence:03}");
         }
         let department = department

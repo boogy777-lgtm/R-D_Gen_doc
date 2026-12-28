@@ -17,6 +17,7 @@ jobs:
       CARGO_PROFILE_TEST_DEBUG: "0"
       CARGO_INCREMENTAL: "0"
       PYTHONUTF8: "1"
+      RDGEN_PILOT_VERSION: "0.1.0.${{ github.run_number }}"
     defaults:
       run:
         shell: pwsh
@@ -41,6 +42,8 @@ jobs:
           New-Item -ItemType Directory -Force "$env:RUNNER_TEMP/evidence" | Out-Null
           cargo test --locked --workspace | Tee-Object "$env:RUNNER_TEMP/evidence/rust-tests.log"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Send Unicode between Rune and the Windows clipboard
+        run: cargo test --locked -p rdgen-desktop --test clipboard -- --ignored --nocapture
       - run: cargo build --locked --release --target x86_64-pc-windows-msvc
         env:
           CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: "-C target-feature=+crt-static"
@@ -199,4 +202,75 @@ jobs:
           name: libreoffice-pages
           path: visual/
           if-no-files-found: error
+          retention-days: 14
+
+  obsidian:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            rust/target
+          key: vault-linux-${{ hashFiles('rust/Cargo.lock') }}-${{ github.sha }}
+          restore-keys: |
+            vault-linux-${{ hashFiles('rust/Cargo.lock') }}-
+            pilot-io-Linux-${{ hashFiles('rust/Cargo.lock') }}-
+      - run: cargo build --locked --manifest-path rust/Cargo.toml -p rdgen
+        env:
+          CARGO_PROFILE_DEV_DEBUG: "0"
+      - name: Install pinned Obsidian on the disposable runner
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -o obsidian.deb https://github.com/obsidianmd/obsidian-releases/releases/download/v1.16.2/obsidian_1.16.2_amd64.deb
+          echo "e9423adc37eda5fd60abb335a4c3b5e008c204ec90dfb59b7ab68dc557bcaeaf  obsidian.deb" | sha256sum --check
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ./obsidian.deb python3-yaml xvfb xauth dbus-x11 imagemagick fonts-liberation
+      - name: Open a fresh vault and query six views in Obsidian
+        run: |
+          xvfb-run -a -s '-screen 0 1680x1050x24 -nolisten tcp' dbus-run-session -- python3 Migration/obsidian/verify.py rust/target/debug/rdgen "$RUNNER_TEMP/obsidian-evidence"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: obsidian-evidence
+          path: ${{ runner.temp }}/obsidian-evidence/
+          if-no-files-found: warn
+          retention-days: 14
+
+  compare-rune:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      CARGO_BUILD_JOBS: "2"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            rust/target
+          key: rune-compare-v1-${{ runner.os }}-${{ hashFiles('rust/Cargo.lock') }}-${{ github.sha }}
+          restore-keys: |
+            rune-compare-v1-${{ runner.os }}-
+      - name: Compare one identical Rune harness on all four commits
+        run: python3 -B Migration/compare_rune.py "$RUNNER_TEMP/versions"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rune-versions
+          path: ${{ runner.temp }}/versions/
           retention-days: 14

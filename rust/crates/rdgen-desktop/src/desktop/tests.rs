@@ -1,3 +1,4 @@
+mod parity;
 mod sessions;
 mod timing;
 use super::*;

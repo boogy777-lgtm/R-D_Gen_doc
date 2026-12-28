@@ -1,4 +1,4 @@
-//! SQLite runs on one worker. The UI sends only a notification on each edit.
+//! SQLite runs on one worker. Only the first edit per interval wakes it.
 //! A timer requests a snapshot on the UI thread, bounded even during typing.
 use super::{Action, State};
 use crate::workspace::{Checkpoint, Workspace};
@@ -19,6 +19,7 @@ type Version = [u8; 32];
 pub(super) struct Drafts {
     worker: Option<Sender<Job>>,
     epoch: u64,
+    timer_pending: bool,
     pub(super) generation: u64,
     pub(super) entries: Vec<Entry>,
     selected: usize,
@@ -197,15 +198,7 @@ fn work(app: &AppHandle<State>, receiver: Receiver<Job>) {
                 Err(RecvTimeoutError::Disconnected) => break,
                 Err(RecvTimeoutError::Timeout) => {
                     timer = None;
-                    app.update(move |s, _| {
-                        if s.drafts.epoch == epoch {
-                            if s.dirty() {
-                                s.write_draft(false);
-                            } else {
-                                s.reset_draft(None, false);
-                            }
-                        }
-                    });
+                    app.update(move |s, _| s.capture_draft(epoch));
                     continue;
                 }
             }
@@ -332,7 +325,29 @@ impl State {
     pub(super) fn schedule_draft(&mut self) {
         self.drafts.generation += 1;
         self.drafts.status.clear();
-        self.queue(Job::Edit(self.drafts.epoch));
+        // Preserve the generation per keystroke for stale job and quit checks.
+        // Never postpone the first deadline when typing continuously.
+        if !self.drafts.timer_pending
+            && let Some(worker) = &self.drafts.worker
+        {
+            if worker.send(Job::Edit(self.drafts.epoch)).is_ok() {
+                self.drafts.timer_pending = true;
+            } else {
+                self.message = Err("Сбой автосохранения. Сохраните Markdown.".into());
+            }
+        }
+    }
+
+    fn capture_draft(&mut self, epoch: u64) {
+        if self.drafts.epoch != epoch {
+            return;
+        }
+        self.drafts.timer_pending = false;
+        if self.dirty() {
+            self.write_draft(false);
+        } else {
+            self.reset_draft(None, false);
+        }
     }
 
     fn write_draft(&mut self, quit: bool) {
@@ -377,6 +392,7 @@ impl State {
 
     pub(super) fn reset_draft(&mut self, entry: Option<Entry>, quit: bool) {
         self.drafts.epoch += 1;
+        self.drafts.timer_pending = false;
         self.drafts.generation += 1;
         self.drafts.status.clear();
         self.queue(Job::Switch(entry, quit.then_some(self.drafts.generation)));
@@ -513,6 +529,40 @@ pub(super) fn controls(s: &State, k: &Kit) -> El {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn typing_coalesces_wakes_but_keeps_latest_input_and_ignores_old_deadlines() {
+        let mut state = State::default();
+        let (sender, receiver) = mpsc::channel();
+        state.drafts.worker = Some(sender);
+        for ch in "Проверка".chars() {
+            state.inputs.get_mut("term").unwrap().text.push(ch);
+            state.changed("term");
+        }
+        let Job::Edit(first) = receiver.try_recv().unwrap() else {
+            panic!("expected an autosave notification");
+        };
+        assert!(receiver.try_recv().is_err());
+        assert_eq!(state.drafts.generation, 8);
+        state.capture_draft(first);
+        let Job::Write(snapshot, _, 8, false) = receiver.try_recv().unwrap() else {
+            panic!("expected the latest draft");
+        };
+        assert_eq!(snapshot.form.buffers["term"], "Проверка");
+        state.schedule_draft();
+        assert!(matches!(receiver.try_recv(), Ok(Job::Edit(_))));
+        state.reset_draft(None, false);
+        assert!(matches!(receiver.try_recv(), Ok(Job::Switch(..))));
+        state.schedule_draft();
+        let Job::Edit(next) = receiver.try_recv().unwrap() else {
+            panic!("expected a fresh deadline");
+        };
+        state.capture_draft(first);
+        state.schedule_draft();
+        assert!(receiver.try_recv().is_err());
+        state.capture_draft(next);
+        assert!(matches!(receiver.try_recv(), Ok(Job::Write(..))));
+    }
 
     #[test]
     fn typing_after_discard_revokes_delayed_quit() {

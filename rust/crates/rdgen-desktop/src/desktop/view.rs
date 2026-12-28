@@ -150,7 +150,7 @@ pub(super) fn render(s: &State, cx: &mut Cx<State>) -> El {
         "сохранён"
     };
     let title = format!("{}   ·   Ред. {}", doc.doc_id(), doc.revision());
-    let mut toolbar = ui::toolbar("Документ")
+    let toolbar = ui::toolbar("Документ")
         .h(34.)
         .child(s.brand.logo(160.))
         .child(
@@ -163,86 +163,11 @@ pub(super) fn render(s: &State, cx: &mut Cx<State>) -> El {
                 .grow(1.),
         )
         .child(text(status).color(k.c.text_muted).font(k.ty.text_small));
-    toolbar = toolbar.child(
-        Button::new("Файл")
-            .help("Открыть Markdown или экспортировать копию")
-            .disabled(s.job.is_some())
-            .on_press(|s: &mut State| s.dialog = Some(super::dialogs::Sheet::File))
-            .build(k)
-            .key("file"),
-    );
-    toolbar = toolbar.child(
-        Button::new("О программе")
-            .variant(ButtonVariant::Ghost)
-            .shortcut("F1")
-            .on_press(|s: &mut State| s.dialog = Some(super::dialogs::Sheet::About))
-            .build(k)
-            .key("about"),
-    );
-    if s.release.is_some() {
-        toolbar = toolbar.child(
-            Button::new("Выпуск")
-                .help("Путь к последнему выпуску и папка с файлами")
-                .on_press(|s: &mut State| s.dialog = Some(super::dialogs::Sheet::Release))
-                .build(k)
-                .key("release"),
-        );
-    }
-    if s.tab != 2 {
-        toolbar = toolbar
-            .child(
-                Button::new("Сохранить")
-                    .help("Сохранить Markdown")
-                    .shortcut("mod+s")
-                    .disabled(s.job.is_some())
-                    .on_press(State::save)
-                    .build(k)
-                    .key("save"),
-            )
-            .child(
-                Button::new("Word из формы")
-                    .help("Создать выпуск из текущей формы")
-                    .shortcut("mod+e")
-                    .variant(ButtonVariant::Submit)
-                    .disabled(s.job.is_some())
-                    .on_press(|s: &mut State| s.export(None))
-                    .build(k)
-                    .key("export-form"),
-            );
-    }
-    let check = if s.tab == 2 {
-        text("Список файлов")
-            .font(k.ty.text_small)
-            .color(k.c.text_muted)
-            .w(133.)
-    } else {
-        Button::new("Проверить поля")
-            .disabled(s.job.is_some())
-            .on_press(State::validate)
-            .build(k)
-            .key("validate")
-    };
-    let tabs = row()
-        .gap(12.)
-        .w_full()
-        .center_y()
-        .child(
-            ui::tabs(k, &TABS, s.tab, "content", |s: &mut State, i, _| {
-                s.set_tab(i)
-            })
-            .key("tabs")
-            .grow(1.)
-            .min_w(0.)
-            .flex_basis(0.),
-        )
-        .child(check)
-        .child(
-            Switch::new(dark)
-                .label("Тёмная тема")
-                .on_toggle(move |s: &mut State| s.override_dark = Some(!dark))
-                .build(k)
-                .key("dark"),
-        );
+    let controls = (dark, s.tab == 2, s.job.is_some(), s.release.is_some());
+    let toolbar = toolbar.child(rune::memo("editor-buttons", controls, || buttons(s, k)));
+    let tabs = rune::memo("editor-tabs", (dark, s.tab, s.job.is_some()), || {
+        tab_strip(s, k, dark)
+    });
     let page = match s.tab {
         0 => form::document(s, k),
         1 => form::settings(s, k, &mut layer),
@@ -301,4 +226,91 @@ pub(super) fn render(s: &State, cx: &mut Cx<State>) -> El {
                 .color(if error { k.c.danger.fg } else { k.c.text_muted }),
         );
     ui::root(body, layer)
+}
+
+fn buttons(s: &State, k: &Kit) -> El {
+    let mut group = row().gap(12.).center_y().child(
+        Button::new("Файл")
+            .help("Открыть Markdown или экспортировать копию")
+            .disabled(s.job.is_some())
+            .on_press(|s: &mut State| s.dialog = Some(super::dialogs::Sheet::File))
+            .build(k)
+            .key("file"),
+    );
+    group = group.child(
+        Button::new("О программе")
+            .variant(ButtonVariant::Ghost)
+            .shortcut("F1")
+            .on_press(|s: &mut State| s.dialog = Some(super::dialogs::Sheet::About))
+            .build(k)
+            .key("about"),
+    );
+    if s.release.is_some() {
+        group = group.child(
+            Button::new("Выпуск")
+                .help("Путь к последнему выпуску и папка с файлами")
+                .on_press(|s: &mut State| s.dialog = Some(super::dialogs::Sheet::Release))
+                .build(k)
+                .key("release"),
+        );
+    }
+    if s.tab != 2 {
+        group = group
+            .child(
+                Button::new("Сохранить")
+                    .help("Сохранить Markdown")
+                    .shortcut("mod+s")
+                    .disabled(s.job.is_some())
+                    .on_press(State::save)
+                    .build(k)
+                    .key("save"),
+            )
+            .child(
+                Button::new("Word из формы")
+                    .help("Создать выпуск из текущей формы")
+                    .shortcut("mod+e")
+                    .variant(ButtonVariant::Submit)
+                    .disabled(s.job.is_some())
+                    .on_press(|s: &mut State| s.export(None))
+                    .build(k)
+                    .key("export-form"),
+            );
+    }
+    group
+}
+
+fn tab_strip(s: &State, k: &Kit, dark: bool) -> El {
+    let check = if s.tab == 2 {
+        text("Список файлов")
+            .font(k.ty.text_small)
+            .color(k.c.text_muted)
+            .w(133.)
+    } else {
+        Button::new("Проверить поля")
+            .disabled(s.job.is_some())
+            .on_press(State::validate)
+            .build(k)
+            .key("validate")
+    };
+    row()
+        .gap(12.)
+        .w_full()
+        .center_y()
+        .child(
+            ui::tabs(k, &TABS, s.tab, "content", |s: &mut State, i, _| {
+                s.set_tab(i)
+            })
+            .key("tabs")
+            .grow(1.)
+            .min_w(0.)
+            .flex_basis(0.),
+        )
+        .child(check)
+        .child(
+            Switch::new(dark)
+                .label("Тёмная тема")
+                .on_toggle(move |s: &mut State| s.override_dark = Some(!dark))
+                .build(k)
+                .key("dark"),
+        )
 }

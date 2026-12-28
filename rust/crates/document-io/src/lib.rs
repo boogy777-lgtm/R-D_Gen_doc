@@ -134,13 +134,7 @@ impl Prepared<'_> {
     }
 }
 
-/// Only workspace-local, relative links. Resolve relative to the Markdown
-/// source so an exported package can be moved and re-opened independently.
-fn load_image(
-    url: &str,
-    input: Option<&Artifact>,
-    images: &mut BTreeMap<String, Artifact>,
-) -> std::result::Result<Vec<u8>, String> {
+fn image_path(url: &str) -> std::result::Result<String, String> {
     let invalid = "Укажите относительный путь к PNG или JPEG рядом с документом, без переходов .. и внешних адресов.";
     let relative = percent_encoding::percent_decode_str(url)
         .decode_utf8()
@@ -156,6 +150,17 @@ fn load_image(
     {
         return Err(invalid.into());
     }
+    Ok(relative.to_owned())
+}
+
+/// Only workspace-local, relative links. Resolve relative to the Markdown
+/// source so an exported package can be moved and re-opened independently.
+fn load_image(
+    url: &str,
+    input: Option<&Artifact>,
+    images: &mut BTreeMap<String, Artifact>,
+) -> std::result::Result<Vec<u8>, String> {
+    let relative = image_path(url)?;
     let base = input
         .and_then(|i| i.path.rsplit_once('/'))
         .map_or("docs", |(directory, _)| directory);
@@ -167,12 +172,12 @@ fn load_image(
     }
     let artifact = Artifact::new(path, &bytes);
     if images
-        .get(relative)
+        .get(&relative)
         .is_some_and(|previous| previous != &artifact)
     {
         return Err("Изображение изменилось. Повторите выпуск.".into());
     }
-    images.insert(relative.to_owned(), artifact);
+    images.insert(relative, artifact);
     Ok(bytes)
 }
 

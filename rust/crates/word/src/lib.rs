@@ -8,7 +8,7 @@ mod media;
 mod package;
 mod template;
 
-pub use media::{is_raster, visit_images};
+pub use media::{is_raster, validate_raster, visit_images};
 pub use template::{expand_template, resolve_template, template_metadata};
 
 use document_core::{Document, TYPES};
