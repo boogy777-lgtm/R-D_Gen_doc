@@ -101,11 +101,19 @@ impl DocxExporter {
 
 impl WordExporter for DocxExporter {
     fn export(&self, document: &Document) -> Result<Vec<u8>, String> {
+        let md = markdown::encode(document).map_err(|e| e.to_string())?;
+        self.export_markdown(document, &md)
+    }
+}
+
+impl DocxExporter {
+    /// Render the checked Markdown of this same document snapshot. The release
+    /// path also uses these exact bytes for its .md file and image lookups.
+    pub fn export_markdown(&self, document: &Document, md: &str) -> Result<Vec<u8>, String> {
         if document.doc_type() != self.doc_type {
             return Err("Профиль Word и тип документа не совпадают".into());
         }
-        let md = markdown::encode(document).map_err(|e| e.to_string())?;
-        let (_, body) = split_frontmatter(&md)?;
+        let (_, body) = split_frontmatter(md)?;
         if md.chars().any(|c| matches!(c, '\0'..='\u{8}' | '\u{b}' | '\u{c}' | '\u{e}'..='\u{1f}' | '\u{fffe}' | '\u{ffff}')) {
             return Err("Invalid XML character".into());
         }

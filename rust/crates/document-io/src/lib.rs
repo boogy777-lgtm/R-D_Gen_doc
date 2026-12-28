@@ -48,13 +48,15 @@ use templates::Catalog;
 pub use templates::load as template;
 
 pub fn etag(data: &[u8], template: &Catalog) -> String {
-    let fields = serde_json::to_vec(catalog()).expect("field catalogue");
-    let key = format!(
-        "rdgen-md-v1:{}:{}:{}",
-        storage::digest(&fields),
-        template.digest,
-        storage::digest(data)
-    );
+    etag_from_hash(&storage::digest(data), template)
+}
+
+fn etag_from_hash(content: &str, template: &Catalog) -> String {
+    // The field catalogue is compiled into the binary. The template is live.
+    static FIELDS: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+        storage::digest(&serde_json::to_vec(catalog()).expect("field catalogue"))
+    });
+    let key = format!("rdgen-md-v1:{}:{}:{content}", *FIELDS, template.digest);
     storage::digest(key.as_bytes())
 }
 
@@ -62,11 +64,8 @@ pub fn open(input: &str, template: &Catalog) -> Result<(Document, String, storag
     let bytes = storage::source(input)?;
     let source = std::str::from_utf8(&bytes).map_err(|_| Error::Codec("Ожидается UTF-8".into()))?;
     let doc = Editor::new(Codec).open(source).map_err(Error::Codec)?;
-    Ok((
-        doc,
-        etag(&bytes, template),
-        storage::Artifact::new(input.into(), &bytes),
-    ))
+    let file = Artifact::new(input.into(), &bytes);
+    Ok((doc, etag_from_hash(&file.sha256, template), file))
 }
 
 pub fn preview(doc: &Document) -> Result<String> {
@@ -198,26 +197,21 @@ pub fn prepare<'a>(
     if !storage::safe_name(doc.doc_id()) {
         return Err(storage::Error::Path.into());
     }
-    let mut missing = doc.missing();
-    let release = matches!(target, Target::Release(_));
     let draft = matches!(target, Target::Draft(_));
     let dir = match target {
         Target::Draft(dir) | Target::Release(dir) => Some(dir),
         Target::Update | Target::Create => None,
     };
-    let mut label = String::new();
-    let mut exporter = if release {
-        let (profile, name) = profile.exporter(doc)?;
-        label = name;
-        missing = release_missing(doc, &profile);
+    let (mut exporter, label, missing) = if matches!(target, Target::Release(_)) {
+        let (exporter, name) = profile.exporter(doc)?;
+        let missing = release_missing(doc, &exporter);
         if !missing.is_empty() {
             return Err(Error::Missing(missing));
         }
-        Some(profile)
+        (Some(exporter), name, missing)
     } else {
-        None
+        (None, "draft".into(), doc.missing())
     };
-    let editor = Editor::new(Codec);
     let text = preview(doc)?;
     let (path, backup) = if let Some(dir) = dir {
         storage::output(dir)?;
@@ -253,20 +247,22 @@ pub fn prepare<'a>(
     if let Some(dir) = dir {
         storage::checked(&format!("{dir}/manifest.json"))?;
     }
-    let mut files = BTreeMap::from([("md".into(), Artifact::new(path, text.as_bytes()))]);
+    let md = Artifact::new(path, text.as_bytes());
+    let etag = etag_from_hash(&md.sha256, profile);
+    let mut files = BTreeMap::from([("md".into(), md)]);
     let mut images = BTreeMap::new();
     if draft {
         // Preserve unresolved links during editing. Only release treats an
         // incomplete image as a blocking error. Bound reads even for repeats.
-        let mut reads = 0;
         let mut remaining = 32_usize * 1024 * 1024;
         let mut visited = std::collections::BTreeSet::new();
         word::visit_images(&text, |url| {
-            if reads < 128 && remaining > 0 && visited.insert(url.to_owned()) {
-                reads += 1;
-                if let Ok(bytes) = load_image(url, input, &mut images) {
-                    remaining = remaining.saturating_sub(bytes.len());
-                }
+            if visited.len() < 128
+                && remaining > 0
+                && visited.insert(url.to_owned())
+                && let Ok(bytes) = load_image(url, input, &mut images)
+            {
+                remaining = remaining.saturating_sub(bytes.len());
             }
             Ok(())
         })
@@ -278,7 +274,7 @@ pub fn prepare<'a>(
         exporter
             .load_images(&text, |url| load_image(url, input, &mut images))
             .map_err(Error::Word)?;
-        let bytes = editor.export_form(doc, exporter).map_err(Error::Word)?;
+        let bytes = exporter.export_markdown(doc, &text).map_err(Error::Word)?;
         if bytes.len() > 64 * 1024 * 1024 {
             return Err(storage::Error::Limit.into());
         }
@@ -288,12 +284,12 @@ pub fn prepare<'a>(
         None
     };
     let manifest = Manifest {
-        template: if release { label } else { "draft".into() },
+        template: label,
         request_id: id.to_owned(),
         fingerprint,
         doc_id: doc.doc_id().into(),
         revision: doc.revision().into(),
-        etag: etag(text.as_bytes(), profile),
+        etag,
         template_sha256: profile.digest.clone(),
         missing: missing.iter().copied().map(String::from).collect(),
         files,

@@ -45,7 +45,7 @@ def rendered(section):
     if os.getenv("RDGEN_PUBLISH_TEST") != "1":
         return
     path = proof / "transition.png"
-    for _ in range(25):
+    for attempt in range(25):
         subprocess.run(["import", "-window", "root", str(path)], check=True)
         raw = subprocess.check_output(["convert", str(path), "-crop", "520x480+890+436", "+repage",
                                        "-depth", "8", "rgb:-"])
@@ -53,6 +53,10 @@ def rendered(section):
         if visible == (section == "4.1"):
             path.unlink()
             return
+        # Xvfb can retain the previous frame until Desktop sees pointer motion.
+        # Hover over the known outline rows without replaying the click.
+        x, y = (child, parent)[attempt % 2]
+        subprocess.run(["xdotool", "mousemove", str(x), str(y)], check=True, timeout=5)
         time.sleep(0.2)
     raise RuntimeError(f"No rendered transition to {section}")
 
@@ -80,7 +84,8 @@ for index, (section, (x, y)) in enumerate(targets * 5):
     click(x, y)
     for attempt in range(50):
         time.sleep(0.1)
-        if len(reads()) > count and reads()[-1].get("section") == section:
+        replies = reads()
+        if len(replies) > count and replies[-1].get("section") == section:
             break
     else:
         subprocess.run(["import", "-window", "root", str(proof / "click-error.png")], check=True)

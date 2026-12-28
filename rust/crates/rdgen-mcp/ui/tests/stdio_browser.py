@@ -160,6 +160,11 @@ def exercise(browser, conn, source, out):
     expect(q("#submit")).to_have_text("Выпустить Markdown и DOCX")
     screenshot(page, q, out / "04-test-release-preview.png")
 
+    if source.with_suffix(".MD").exists() and not source.with_suffix(".MD").samefile(source):
+        q("#tab-documents").click()
+        q("#documents-list").get_by_text("docs/ST-001.MD", exact=False).click()
+        expect(q("#title")).to_have_text("Другой файл")
+
     for kind in TYPES:
         q("#tab-documents").click()
         expect(q("#documents-list")).to_contain_text("ST-001")
@@ -221,6 +226,10 @@ def main():
         source = Path(tmp) / "docs/ST-001.md"
         source.parent.mkdir()
         source.write_bytes(args.fixture.read_bytes())
+        upper = source.with_suffix(".MD")
+        if not upper.exists():
+            upper.write_text(source.read_text(encoding="utf-8").replace(
+                "title: Проверка комплекта документации", "title: Другой файл"), encoding="utf-8")
         browser = pw.chromium.launch(executable_path=os.environ.get("RDGEN_CHROMIUM"))
         with subprocess.Popen([str(args.server.resolve()), "--workspace", tmp], stdin=subprocess.PIPE,
                               stdout=subprocess.PIPE) as process:

@@ -49,7 +49,7 @@ const dirty = () => isNew || changes.size > 0;
 const edits = () => [...changes].map(([id, value]) => ({ id, value }));
 const docs = catalog(work, dirty, open);
 const publicationUI = publication(work, () => ({ session: current.session, document: view.doc_id }), edits, async () => {
-  const fresh = await call<Open>('rdgen_open', { document: current.document, section: node?.number });
+  const fresh = await call<Open>('rdgen_open', { document: current.document, extension: current.extension, section: node?.number });
   await open(fresh);
   show('checks');
   await publicationUI.status();
@@ -283,7 +283,7 @@ async function open(data: Open, draft = data.is_new ?? false) {
 }
 
 button('compare').onclick = () => work('Чтение версии с диска…', async () => {
-  const fresh = await call<Open>('rdgen_open', { document: current.document });
+  const fresh = await call<Open>('rdgen_open', { document: current.document, extension: current.extension });
   const latest = await read(fresh.session);
   const local = new Map(changes);
   if (node && !local.has(node.id)) local.set(node.id, node.body);

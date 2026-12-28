@@ -12,6 +12,7 @@ pub type Reply = Result<Value, Value>;
 #[serde(deny_unknown_fields)]
 struct Open {
     document: String,
+    extension: Option<String>,
     section: Option<String>,
     r#type: Option<String>,
     template: Option<String>,
@@ -98,18 +99,23 @@ fn node(section: Option<&str>) -> Result<Option<String>, Value> {
 pub fn failure(e: rdgen::Failure) -> Value {
     json!({"code":e.problem.code,"message":e.problem.message,"action":e.problem.action,"missing":e.missing})
 }
-fn path(document: &str) -> Result<String, Value> {
-    if !storage::safe_name(document) || document.starts_with('_') || document.len() > 160 {
+fn path(document: &str, extension: &str) -> Result<String, Value> {
+    if !extension.eq_ignore_ascii_case("md")
+        || !storage::safe_name(document)
+        || document.starts_with('_')
+        || document.len() > 160
+    {
         return Err(invalid());
     }
-    Ok(format!("docs/{document}.md"))
+    Ok(format!("docs/{document}.{extension}"))
 }
 fn validate(changes: &Value) -> Result<(), Value> {
-    if changes.as_array().is_none_or(|a| a.len() > 128) || changes.to_string().len() > 128 * 1024 {
+    let rows = changes.as_array().ok_or_else(invalid)?;
+    if rows.len() > 128 || changes.to_string().len() > 128 * 1024 {
         return Err(invalid());
     }
     let mut ids = std::collections::BTreeSet::new();
-    for change in changes.as_array().ok_or_else(invalid)? {
+    for change in rows {
         let id = change["id"].as_str().ok_or_else(invalid)?;
         let value = &change["value"];
         if !ids.insert(id)
@@ -147,14 +153,16 @@ impl Editor {
     fn open(&mut self, args: Open, inspect: bool) -> Reply {
         let Open {
             document,
+            extension,
             section,
             r#type,
             template,
         } = args;
-        let file = path(&document)?;
+        let ext = extension.as_deref().unwrap_or("md");
+        let file = path(&document, ext)?;
         let target = node(section.as_deref())?;
         let (mut source, record) = if let Some(kind) = r#type {
-            if inspect || storage::checked(&file).map_err(|_| invalid())?.exists() {
+            if inspect || ext != "md" || storage::checked(&file).map_err(|_| invalid())?.exists() {
                 return Err(invalid());
             }
             let new = json!({"new":{"doc_id":document,"type":kind}});
@@ -190,7 +198,10 @@ impl Editor {
         source["if_match"] = record["etag"].clone();
         let doc_id = record["doc_id"].as_str().ok_or_else(invalid)?.to_owned();
         let handle = Uuid::new_v4().simple().to_string();
-        let result = json!({"session":handle,"is_new":source.get("new").is_some(),"document":document,"doc_id":doc_id,"section":section,"revision":record["revision"],"etag":record["etag"],"missing":record["missing"]});
+        let mut result = json!({"session":handle,"is_new":source.get("new").is_some(),"document":document,"doc_id":doc_id,"section":section,"revision":record["revision"],"etag":record["etag"],"missing":record["missing"]});
+        if ext != "md" {
+            result["extension"] = json!(ext);
+        }
         if self.sessions.len() >= 32 {
             self.sessions.pop_front();
         }
@@ -235,10 +246,10 @@ impl Editor {
             "rdgen_propose" => {
                 let Propose { session, changes } = parse(args)?;
                 let s = self.session(&session)?;
-                validate(&changes)?;
-                let diff = rdgen::diff(&s.source, &changes).map_err(failure)?;
-                let preview = s.request(changes.clone(), "save".into())?.preview(0)?;
-                s.proposals = changes;
+                let job = s.request(changes, "save".into())?;
+                let diff = rdgen::diff(&job.source, &job.changes).map_err(failure)?;
+                let preview = job.preview(0)?;
+                s.proposals = job.changes;
                 Ok(
                     json!({"session":session,"proposed":diff.as_array().map_or(0,Vec::len),"md_sha256":preview["files"]["md"]["sha256"]}),
                 )
@@ -252,8 +263,9 @@ impl Editor {
                 } = parse(args)?;
                 let s = self.session(&session)?;
                 let job = s.request(changes, mode)?;
-                let result = job.preview(offset.unwrap_or(0))?;
-                if offset.unwrap_or(0) == 0 && result["state"] == "dry_run" {
+                let offset = offset.unwrap_or(0);
+                let result = job.preview(offset)?;
+                if offset == 0 && result["state"] == "dry_run" {
                     s.preview = Some((job.id, result["files"].clone()));
                 }
                 Ok(result)
