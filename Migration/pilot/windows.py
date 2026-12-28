@@ -1,4 +1,5 @@
 """Windows-only release probes. No dependency on Python on the target machine."""
+import hashlib
 import sqlite3
 from contextlib import closing
 import ctypes
@@ -84,7 +85,7 @@ def verify_workspace(work):
     return results
 
 
-def native_window(binary: Path, work: Path, capture=None):
+def native_window(binary: Path, work: Path, capture=None, *, old=False, selected=False):
     user = ctypes.WinDLL("user32", use_last_error=True)
     callback = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
     user.EnumWindows.argtypes = [callback, wintypes.LPARAM]
@@ -100,7 +101,8 @@ def native_window(binary: Path, work: Path, capture=None):
     found = []
     observed = set()
     started = time.monotonic()
-    process = subprocess.Popen([binary], cwd=work, env=runtime_env())
+    args = [binary, "--workspace", work] if selected else [binary]
+    process = subprocess.Popen(args, cwd=binary.parent if selected else work, env=runtime_env())
 
     def editor_visible(handle):
         pid = wintypes.DWORD()
@@ -136,9 +138,14 @@ def native_window(binary: Path, work: Path, capture=None):
             response = ctypes.c_size_t()
             if not user.SendMessageTimeoutW(found[0], 0, 0, 0, 2, 10000, ctypes.byref(response)):
                 raise RuntimeError("Editor did not respond to WM_NULL")
-        while not (work / "docs/documents.base").is_file() and time.monotonic() - started < 45:
-            time.sleep(0.05)
-        workspace = verify_workspace(work)
+        workspace = None
+        if not old:
+            ready = ("docs/documents.base", ".rdgen-state/recovery.db", "template.db",
+                     "docs/_справочники/типы_документов.base", "docs/_справочники/подразделения.base")
+            while not all((work / f).is_file() for f in ready) and time.monotonic() - started < 45:
+                time.sleep(0.05)
+            workspace = verify_workspace(work)
+            workspace["observedMs"] = round(1000 * (time.monotonic() - started))
         if capture is not None:
             subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-File",
                             Path(__file__).with_name("capture.ps1"), str(found[0]), str(process.pid), capture],
@@ -188,7 +195,7 @@ def installed_version():
 
 def await_uninstall_log(log: Path, timeout=30):
     """Inno's temporary worker can still own its log after the launcher exits."""
-    closed = log.with_name("uninstall-complete.log")
+    closed = log.with_suffix(".closed.log")
     start = time.monotonic()
     while True:
         try:
@@ -203,58 +210,107 @@ def await_uninstall_log(log: Path, timeout=30):
             time.sleep(0.1)
 
 
-def install_cycle(stage, previous, current, previous_version, version, run_cli, verify):
+def digest(path):
+    with path.open("rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
+
+
+def snapshot(root):
+    return {f.relative_to(root).as_posix(): digest(f) for f in root.rglob("*") if f.is_file()}
+
+
+def preserved(work, before):
+    after = snapshot(work)
+    changed = [p for p, sha in before.items() if after.get(p) != sha]
+    if changed:
+        raise RuntimeError(f"Workspace files changed or lost: {changed}")
+
+
+def install_cycle(stage, previous, current, version, run_cli, verify, invoke, csharp):
+    """Clean install plus optional verified upgrade. GitHub-hosted runner only."""
     if installed_version() is not None:
         raise RuntimeError("Use a fresh Windows test account with no installed Rust pilot")
-    home = stage / "Pilot test"
     legacy = stage / "CSharp"
     legacy.mkdir()
     baseline = legacy / "template.db"
-    baseline.write_bytes(b"synthetic sentinel for the parallel installation test")
-    original = baseline.read_bytes()
+    shutil.copyfile(csharp, baseline)
+    original = digest(baseline)
     options = ["/VERYSILENT", "/NORESTART", "/SUPPRESSMSGBOXES"]
-    evidence = {}
-    work = home / "Workspace"
-    for label, installer, expected in (("install", previous, previous_version), ("update", current, version)):
+
+    def install(installer, home, label, expected):
         subprocess.run([installer, *options, "/SP-", f"/DIR={home}", f"/LOG={stage / (label + '.log')}"],
                        check=True, timeout=180)
         recorded = json.loads((home / "pilot-version.json").read_bytes())["version"]
         if recorded != expected or installed_version() != expected:
             raise RuntimeError(f"{label} registration mismatch, expected {expected}")
-        if label == "update":
+        if expected == version:
             verify(home)
-            if not (work / ".rdgen-state").is_dir():
-                raise RuntimeError("Update removed the request journal")
-            for name, saved_bytes in published.items():
-                if (work / name).read_bytes() != saved_bytes:
-                    raise RuntimeError("Update changed a published file")
-        else:
-            (work / "docs").mkdir(exist_ok=True)
-            saved = work / "docs/KEEP.md"
-            shutil.copyfile(next((home / "examples/documents").rglob("*.md")), saved)
-            before = saved.read_bytes()
-        if saved.read_bytes() != before:
-            raise RuntimeError("Update changed user data")
-        cli = run_cli(home, work)
-        if label == "install":
-            published = {entry["path"]: (work / entry["path"]).read_bytes() for entry in cli.values()}
-        elif cli != evidence["install"]["cli"]:
-            raise RuntimeError("Installed CLI changed the previous result on retry")
-        if baseline.read_bytes() != original:
-            raise RuntimeError("Parallel C# directory changed")
-        evidence[label] = {"version": expected, "cli": cli, "gui": native_window(home / EXES[1], work)}
-    subprocess.run([home / "unins000.exe", *options, f"/LOG={stage / 'uninstall.log'}"],
-                   check=True, timeout=180)
-    close_ms = await_uninstall_log(stage / "uninstall.log")
-    if installed_version() is not None or any((home / name).exists() for name in EXES):
-        raise RuntimeError("Uninstall left program files or registration")
-    if saved.read_bytes() != before or not (work / ".rdgen-state").is_dir():
-        raise RuntimeError("Uninstall changed or removed working data")
-    for name, saved_bytes in published.items():
-        if (work / name).read_bytes() != saved_bytes:
-            raise RuntimeError("Uninstall changed a published file")
-    if baseline.read_bytes() != original:
-        raise RuntimeError("Uninstall changed the parallel C# sentinel")
-    evidence["uninstall"] = {"binariesRemoved": True, "workspacePreserved": True, "siblingSentinelPreserved": True,
-                             "uninstallLogClosedMs": close_ms}
+
+    def remove(home, label):
+        work = home / "Workspace"
+        before = snapshot(work)
+        log = stage / (label + "-uninstall.log")
+        subprocess.run([home / "unins000.exe", *options, f"/LOG={log}"], check=True, timeout=180)
+        close_ms = await_uninstall_log(log)
+        if installed_version() is not None or any((home / name).exists() for name in EXES):
+            raise RuntimeError("Uninstall left program files or registration")
+        preserved(work, before)
+        if digest(baseline) != original:
+            raise RuntimeError("Parallel C# installation changed")
+        return {"binariesRemoved": True, "workspaceFilesPreserved": len(before),
+                "siblingDatabasePreserved": True, "uninstallLogClosedMs": close_ms}
+
+    home = stage / "Clean install"
+    work = home / "Workspace"
+    install(current, home, "clean", version)
+    if list(work.iterdir()):
+        raise RuntimeError("First GUI launch must start with an empty workspace")
+    first = native_window(home / EXES[1], work)
+    if len(list((work / "docs").rglob("*.md"))) != 110:
+        raise RuntimeError("Missing or unexpected reference cards")
+    cli = run_cli(home, work)
+    state = snapshot(work)
+    restarted = native_window(home / EXES[1], work)
+    preserved(work, state)
+    evidence = {"clean": {"version": version, "gui": first, "restart": restarted,
+                          "cli": cli, "uninstall": remove(home, "clean")}}
+    if previous is None:
+        return evidence
+
+    expected_sha = "0f160d89001d1d8f1e8c98d2d84de36a5c83a32c3c0739791527b1263fdaa251"
+    if digest(previous) != expected_sha:
+        raise RuntimeError("Expected the archived, unmodified PR 22 Inno installer")
+    home = stage / "Pilot update"
+    work = home / "Workspace"
+    install(previous, home, "previous", "0.1.0.28")
+    old_exes = {exe: digest(home / exe) for exe in EXES}
+    old_gui = native_window(home / EXES[1], work, old=True)
+    old_cli = run_cli(home, work)
+    plan = invoke(home, work, "index")
+    invoke(home, work, "index", "--if-match", plan["etag"])
+    shutil.copyfile(baseline, work / "template.db")
+    # Include real customizations not present in the stock release.
+    with closing(sqlite3.connect(work / "template.db")) as db:
+        db.execute("UPDATE doc_type_registry SET label_ru='Мой стандарт' WHERE code='ST'")
+        db.commit()
+    docs = work / "docs"
+    shutil.copyfile(next((home / "examples/documents").rglob("*.md")), docs / "KEEP.md")
+    for item in ("documents.base", "_справочники/типы_документов/ST.md"):
+        with (docs / item).open("a", encoding="utf-8") as f:
+            f.write("\n# Проверено в 0.1.0.28\n")
+    missing = docs / "_справочники/подразделения.base"
+    missing.unlink()
+    before = snapshot(work)
+    install(current, home, "upgrade", version)
+    preserved(work, before)
+    if any(digest(home / name) == sha for name, sha in old_exes.items()):
+        raise RuntimeError("Upgrade did not replace both executable files")
+    updated = native_window(home / EXES[1], work)
+    if not missing.is_file() or run_cli(home, work) != old_cli:
+        raise RuntimeError("Missing restored Base or different result on CLI replay")
+    preserved(work, before)
+    evidence["upgrade"] = {"from": "0.1.0.28", "to": version, "sourceSHA256": expected_sha,
+                           "previousExecutables": old_exes, "previousGUI": old_gui, "gui": updated,
+                           "previousFilesPreserved": len(before), "restoredBase": missing.name,
+                           "cliReplay": old_cli, "uninstall": remove(home, "upgrade")}
     return evidence

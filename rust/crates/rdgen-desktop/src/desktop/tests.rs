@@ -1,3 +1,4 @@
+mod acceptance;
 mod parity;
 mod sessions;
 mod timing;

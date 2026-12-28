@@ -162,7 +162,7 @@ try {
     }
     const compact=JSON.stringify(result.value)
     const tokens=tokenizer.encode(compact).length
-    assert(tokens<=123)
+    assert(tokens<=40, "Compact result exceeded the 0.1.0.28 budget")
     console.log(JSON.stringify({scenario:stock?"edit-paths":lost?"stdin-recover":"stdin-edit",execute:1,calls,
       ms:Math.round((performance.now()-started)*10)/10,responseBytes,
       responseTokensO200k:responseTokens(),returnedBytes:Buffer.byteLength(compact),returnedTokensO200k:tokens,retries:0}))
