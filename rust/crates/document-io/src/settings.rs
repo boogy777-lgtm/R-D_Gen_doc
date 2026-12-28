@@ -88,6 +88,18 @@ impl Settings {
                 "Укажите обе папки и проверьте, нет ли переноса строки в настройках.".into(),
             );
         }
+        // Test a newly selected source before persisting its path. Keep the
+        // working configuration usable when a share contains conflicting cards.
+        let current = load()?;
+        if self.factory.trim() != current.factory {
+            crate::templates::validate_root(self.factory.trim())
+                .map_err(|e| format!("Проверьте папку шаблонов. {e}"))?;
+        }
+        let root = self.references.trim();
+        if root != current.references && root != "docs/_справочники" {
+            storage::obsidian::inspect_read_only(std::path::Path::new(root))
+                .map_err(|e| format!("Проверьте папку справочников. {e}"))?;
+        }
         let writer = storage::Writer::acquire().map_err(|e| e.to_string())?;
         if load()?.versions != self.versions {
             return Err("Настройки изменились в другом окне. Перечитайте их и повторите.".into());

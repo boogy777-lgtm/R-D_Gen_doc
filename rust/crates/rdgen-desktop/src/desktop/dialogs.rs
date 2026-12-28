@@ -50,12 +50,24 @@ pub(super) fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
             s.preview_revision = None;
             s.set_tab(s.tab);
         }
+        Key::Command('c') if s.tab == 2 && tx.focus_within("saved") && !tx.text_focused() => {
+            s.copy_selected(tx)
+        }
         Key::Delete if s.tab == 2 && tx.focus_within("saved") && !tx.text_focused() => {
             s.trash_selected(tx)
         }
         _ => return false,
     }
     true
+}
+
+pub(super) fn copy(tx: &mut Tx, text: String) {
+    tx.copy_then(text, |s: &mut State, result, _| {
+        if let Err(rune::CopyError::Failed(_)) = result {
+            s.message =
+                Err("Буфер обмена недоступен. Освободите его и повторите копирование.".into());
+        }
+    });
 }
 
 fn dismiss(s: &mut State, tx: &mut Tx) {
@@ -76,9 +88,21 @@ fn link(k: &Kit, label: &str, url: &'static str) -> El {
         .variant(ButtonVariant::Ghost)
         .help(url)
         .on_press(move |s: &mut State, tx: &mut Tx| {
-            if tx.open_url(url).is_err() {
+            let failed = move |s: &mut State, tx: &mut Tx| {
                 s.message = Err(format!("Откройте ссылку в браузере · {url}"));
-                dismiss(s, tx);
+                if matches!(s.dialog, Some(Sheet::About)) {
+                    dismiss(s, tx);
+                }
+            };
+            if tx
+                .open_url_then(url, move |s: &mut State, outcome, tx| {
+                    if outcome.is_err() {
+                        failed(s, tx);
+                    }
+                })
+                .is_err()
+            {
+                failed(s, tx);
             }
         })
         .build(k)
@@ -152,18 +176,23 @@ pub(super) fn show(s: &State, k: &Kit, layer: &mut Vec<El>) {
                         .child(s.brand.logo(200.)),
                 )
                 .child(
-                    text(concat!(
-                        "R-D Gen Doc  ",
-                        env!("CARGO_PKG_VERSION"),
-                        "   ·   Rust + Rune"
+                    text(format!(
+                        "R-D Gen Doc  {}   ·   Rust + Rune",
+                        option_env!("RDGEN_PILOT_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"))
                     ))
                     .font(k.ty.ui_medium)
                     .color(k.c.text_base),
                 )
                 .child(
+                    text("Семенишин Руслан · НИОКР БурСервис")
+                        .font(k.ty.text_small)
+                        .color(k.c.text_muted),
+                )
+                .child(
                     text(concat!(
                         "Ctrl+1…4 — вкладки   ·   Ctrl+O — поиск   ·   Ctrl+N — создание\n",
-                        "Ctrl+S — сохранить   ·   Ctrl+E — выпуск Word   ·   F5 — обновить"
+                        "Ctrl+S — сохранить   ·   Ctrl+E — выпуск Word   ·   F5 — обновить\n",
+                        "В списке документов Ctrl+C копирует код, Shift+F10 открывает меню."
                     ))
                     .font(k.ty.text_small)
                     .color(k.c.text_muted)
@@ -205,7 +234,7 @@ pub(super) fn show(s: &State, k: &Kit, layer: &mut Vec<El>) {
                             if let Some(path) = &s.release
                                 && let Ok(root) = std::env::current_dir()
                             {
-                                tx.copy(root.join(path).to_string_lossy());
+                                copy(tx, root.join(path).to_string_lossy().into_owned());
                             }
                         })
                         .build(k)

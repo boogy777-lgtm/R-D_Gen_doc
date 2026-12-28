@@ -70,3 +70,54 @@ pub fn export_copy(path: &std::path::Path, bytes: &[u8]) -> Result<()> {
     }
     atomic(path, bytes, false)
 }
+
+impl Writer {
+    /// Preflight the entire bundle under the writer lock. Publish Markdown
+    /// last so a crash can leave reusable images but no broken document.
+    pub fn import_document(
+        &self,
+        id: &str,
+        data: &[u8],
+        images: &std::collections::BTreeMap<String, Vec<u8>>,
+    ) -> Result<Artifact> {
+        if !safe_name(id) || !safe_name(&format!("{id}.docx")) {
+            return Err(Error::Path);
+        }
+        if checked(&format!("docs/{id}.md"))?.try_exists()? {
+            return Err(Error::Conflict);
+        }
+        let mut files = Vec::new();
+        for (relative, bytes) in images {
+            if !relative
+                .split('/')
+                .all(|segment| safe_name(segment) && !crate::is_markdown(segment))
+                || !relative.rsplit_once('.').is_some_and(|(_, ext)| {
+                    matches!(ext.to_ascii_lowercase().as_str(), "jpg" | "jpeg" | "png")
+                })
+                || relative.split('/').next().is_some_and(|dir| {
+                    matches!(dir.to_lowercase().as_str(), "_справочники" | "_шаблоны")
+                })
+            {
+                return Err(Error::Path);
+            }
+            let path = format!("docs/{relative}");
+            if checked(&path)?.try_exists()? && crate::read(&path, crate::MAX_IMAGE)? != *bytes {
+                return Err(Error::Conflict);
+            }
+            files.push((path, bytes));
+        }
+        for (path, bytes) in &files {
+            let target = checked(path)?;
+            if !target.try_exists()? {
+                fs::create_dir_all(target.parent().ok_or(Error::Path)?)?;
+                atomic(&checked(path)?, bytes, false)?;
+            }
+        }
+        for (path, bytes) in files {
+            if crate::read(&path, crate::MAX_IMAGE)? != *bytes {
+                return Err(Error::Conflict);
+            }
+        }
+        self.create_document(id, data)
+    }
+}

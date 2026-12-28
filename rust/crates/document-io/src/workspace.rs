@@ -17,6 +17,7 @@ pub struct Saved {
     pub title: String,
     pub revision: String,
     pub date: String,
+    pub updated: String,
 }
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
@@ -44,6 +45,20 @@ impl Default for Workspace {
 
 fn message(err: impl std::fmt::Display) -> String {
     err.to_string()
+}
+
+// Match MdFileStore's LastWriteTimeUtc. A missing timestamp must never
+// suppress a damaged file or bypass the content fingerprint on open.
+fn updated_utc(time: SystemTime) -> Option<String> {
+    let seconds = i64::try_from(time.duration_since(UNIX_EPOCH).ok()?.as_secs()).ok()?;
+    let utc = time::OffsetDateTime::from_unix_timestamp(seconds).ok()?;
+    Some(format!(
+        "{} {:02}:{:02}:{:02}",
+        utc.date(),
+        utc.hour(),
+        utc.minute(),
+        utc.second()
+    ))
 }
 
 fn next_id() -> String {
@@ -158,11 +173,14 @@ impl Workspace {
         let mut files = Vec::new();
         let profile = template().map_err(message)?;
         for entry in fs::read_dir(dir).map_err(message)? {
-            let name = entry.map_err(message)?.file_name();
+            let entry = entry.map_err(message)?;
+            let name = entry.file_name();
             let Some(name) = name.to_str().filter(|n| storage::is_markdown(n)) else {
                 continue;
             };
             let path = format!("docs/{name}");
+            let modified = entry.metadata().and_then(|m| m.modified()).ok();
+            let updated = modified.and_then(updated_utc).unwrap_or_default();
             let entry = match open(&path, &profile) {
                 Ok((doc, _, file)) => Saved {
                     sha256: Some(file.sha256),
@@ -170,6 +188,7 @@ impl Workspace {
                     title: doc.title().into(),
                     revision: doc.revision().into(),
                     date: doc.meta("effective_date").into(),
+                    updated,
                     path,
                 },
                 // A damaged neighbour must neither disappear silently nor hide other files.
@@ -179,13 +198,14 @@ impl Workspace {
                     title: format!("Ошибка чтения · {err}"),
                     revision: String::new(),
                     date: String::new(),
+                    updated,
                     path,
                 },
             };
-            files.push(entry);
+            files.push((modified, entry));
         }
-        files.sort_by(|a, b| a.path.cmp(&b.path));
-        Ok(files)
+        files.sort_by(|(a, x), (b, y)| b.cmp(a).then_with(|| x.path.cmp(&y.path)));
+        Ok(files.into_iter().map(|(_, row)| row).collect())
     }
 
     fn check_origin(&self, profile: &crate::Catalog) -> Result<Option<&Artifact>> {
@@ -205,7 +225,7 @@ impl Workspace {
     fn ensure_images_bound(&self) -> Result<()> {
         if self.origin.is_none() && self.doc.imported_source().is_some() {
             word::visit_images(&self.preview()?, |_| {
-                Err("У копии есть ссылки на изображения. Чтобы не подставить одноимённый файл, перенесите Markdown вместе с изображениями в docs и откройте из списка. Текущие правки можно экспортировать в Markdown.".into())
+                Err("У копии есть ссылки на изображения. Чтобы не подставить одноимённый файл, выберите «Файл» → «Импортировать с изображениями…». Текущие правки можно экспортировать в Markdown.".into())
             })?;
         }
         Ok(())
@@ -430,6 +450,44 @@ impl Workspace {
         let doc = markdown::decode(source)
             .map_err(|e| format!("Проверьте заголовок YAML и разделы документа. {e}"))?;
         Ok(Self::imported(doc))
+    }
+
+    /// The explicit import action may read *only* images relative to the selected
+    /// Markdown. Validate all attachments before creating anything in the vault.
+    pub fn import_bundle(path: &std::path::Path) -> Result<Self> {
+        let copy = Self::from_picker(path)?;
+        let base = path.parent().ok_or("Укажите файл Markdown.")?;
+        let source = copy.doc.original().ok_or("Проверьте исходный Markdown.")?;
+        let mut images = std::collections::BTreeMap::new();
+        let mut remaining = 32_usize * 1024 * 1024;
+        word::visit_images(source, |url| {
+            let relative = crate::image_path(url)?;
+            if images.contains_key(&relative) {
+                return Ok(());
+            }
+            if images.len() >= 128 {
+                return Err("Для импорта выберите не более 128 изображений.".into());
+            }
+            let bytes = storage::external_read(&base.join(&relative), storage::MAX_IMAGE)
+                .map_err(|e| format!("Проверьте файл {relative} рядом с исходным Markdown. {e}"))?;
+            remaining = remaining
+                .checked_sub(bytes.len())
+                .ok_or("Суммарный размер изображений превышает 32 МиБ.")?;
+            word::validate_raster(&bytes).map_err(|e| format!("{relative} — {e}"))?;
+            images.insert(relative, bytes);
+            Ok(())
+        })?;
+        let writer = Writer::acquire().map_err(message)?;
+        let file = writer
+            .import_document(copy.doc.doc_id(), source.as_bytes(), &images)
+            .map_err(|e| {
+                format!("Проверьте доступ к docs, код документа и совпадения имён вложений. {e}")
+            })?;
+        let saved = Self::from_disk(&file.path)?;
+        if saved.origin.as_ref().is_none_or(|o| o.file != file) {
+            return Err("После импорта файл изменился. Обновите список документов.".into());
+        }
+        Ok(saved)
     }
 
     /// The OS Save dialog returns a single destination. Markdown keeps its

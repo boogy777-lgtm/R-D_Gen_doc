@@ -55,8 +55,16 @@ fn entry(path: &Path, root: &Path, name: String) -> Result<Entry> {
 }
 
 pub fn load() -> Result<Catalog> {
-    let factory = crate::settings::load().map_err(Error::Codec)?.factory;
-    let root = Path::new(&factory);
+    let settings = crate::settings::load().map_err(Error::Codec)?;
+    load_from(&settings.factory)
+}
+
+pub(crate) fn validate_root(factory: &str) -> Result<()> {
+    load_from(factory)?.definitions().map(|_| ())
+}
+
+fn load_from(factory: &str) -> Result<Catalog> {
+    let root = Path::new(factory);
     let mut entries = Vec::new();
     if factory != DEFAULT_ROOT
         || storage::checked(DEFAULT_ROOT)?

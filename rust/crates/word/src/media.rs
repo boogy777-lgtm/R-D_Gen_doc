@@ -108,6 +108,12 @@ pub fn is_raster(bytes: &[u8]) -> bool {
     bytes.starts_with(PNG) || bytes.starts_with(&[0xff, 0xd8, 0xff])
 }
 
+/// Validate an incoming attachment with the same decoder and pixel budget as Word.
+/// Import preserves the original JPEG or PNG bytes, including its original name.
+pub fn validate_raster(bytes: &[u8]) -> Result<(), String> {
+    Picture::decode(bytes.to_vec()).map(|_| ())
+}
+
 impl DocxExporter {
     pub fn load_images(
         &mut self,

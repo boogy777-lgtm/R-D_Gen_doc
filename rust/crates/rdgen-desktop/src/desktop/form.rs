@@ -4,16 +4,32 @@ use document_core::Command;
 use rune::{El, Tx, col, el, row, text};
 
 pub(super) fn input(s: &State, k: &Kit, key: &str, label: &str, rows: usize) -> El {
+    // TextEdit hashes the caret, selection, focus and IME preedit as well
+    // as the text. An unchanged field can retain its Rune subtree.
+    let version = (
+        k.dark,
+        &s.inputs[key],
+        s.rejected.get(key),
+        label,
+        rows,
+        (key == "author").then_some(&s.config.current.author),
+    );
+    rune::memo(format!("entry-{key}"), version, || {
+        field(s, k, key, label, rows)
+    })
+}
+
+fn field(s: &State, k: &Kit, key: &str, label: &str, rows: usize) -> El {
     let buffer = &s.inputs[key];
-    let focus_key = key.to_owned();
-    let bind = key.to_owned();
-    let update = key.to_owned();
+    let bind = std::rc::Rc::<str>::from(key);
+    let focus_key = bind.clone();
+    let update = bind.clone();
     let field = if rows > 1 {
         ui::text_editor(buffer, label)
             .rows(rows)
             .max_height(225.)
             .placeholder("Введите текст")
-            .on_edit(move |s: &mut State| s.inputs.get_mut(&bind).expect("bound field"))
+            .on_edit(move |s: &mut State| s.inputs.get_mut(bind.as_ref()).expect("bound field"))
             .on_change(move |s: &mut State, _| s.changed(&update))
             .build(k)
     } else {
@@ -23,7 +39,7 @@ pub(super) fn input(s: &State, k: &Kit, key: &str, label: &str, rows: usize) -> 
             } else {
                 label
             })
-            .on_edit(move |s: &mut State| s.inputs.get_mut(&bind).expect("bound field"))
+            .on_edit(move |s: &mut State| s.inputs.get_mut(bind.as_ref()).expect("bound field"))
             .on_change(move |s: &mut State, _| s.changed(&update))
             .build(k)
     };
@@ -35,7 +51,11 @@ pub(super) fn input(s: &State, k: &Kit, key: &str, label: &str, rows: usize) -> 
             .key(format!("field-{key}"))
             .chain_on_focus_within_change(move |s: &mut State, focused, _| {
                 if focused {
-                    s.last_field = Some(focus_key.clone());
+                    // Match SettingsTab.GotFocus even before the first key.
+                    if focus_key.as_ref() == super::CODE {
+                        s.automatic_code = false;
+                    }
+                    s.last_field = Some(focus_key.to_string());
                 }
             }),
     )
@@ -100,7 +120,7 @@ fn collection(s: &State, k: &Kit, log: bool) -> El {
     fields
 }
 
-pub(super) fn document(s: &State, k: &Kit) -> El {
+fn sidebar(s: &State, k: &Kit) -> El {
     let nav = Tree::new(
         |s: &State| &s.tree,
         |s: &mut State| &mut s.tree,
@@ -112,11 +132,12 @@ pub(super) fn document(s: &State, k: &Kit) -> El {
         s.select_section(id);
         s.message = Ok(String::new());
     })
+    .on_toggle(|s: &mut State, _, _, _| s.tree_revision += 1)
     .scroll_bar(true)
     .build(s, k)
     .grow(1.)
     .min_h(0.);
-    let sidebar = ui::form_panel(k)
+    ui::form_panel(k)
         .w(278.)
         .child(
             text("Содержание")
@@ -129,7 +150,19 @@ pub(super) fn document(s: &State, k: &Kit) -> El {
                 .on_press(|s: &mut State, tx: &mut Tx| s.add_section(false, tx))
                 .build(k)
                 .key("add-section"),
-        );
+        )
+}
+
+pub(super) fn document(s: &State, k: &Kit) -> El {
+    // Don't walk or hash every section on typing. Labels and topology
+    // advance the revision, selection and programmatic reveals are separate.
+    let outline = (
+        k.dark,
+        s.tree_revision,
+        s.tree.cursor(),
+        s.tree.visible_len(),
+    );
+    let sidebar = rune::memo("outline", outline, || sidebar(s, k));
     let fields = match s.active.as_str() {
         TERMS | LOG => collection(s, k, s.active == LOG),
         PURPOSE | SCOPE => input(
@@ -315,7 +348,7 @@ pub(super) fn settings(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         fields = fields.child(pair(
             input(s, k, super::CODE, mode, 1),
             Button::new("Сформировать код")
-                .help("До первой записи. Ручной ввод отключает автоматическое обновление.")
+                .help("До первой записи. Переход в поле кода отключает автоматическое обновление.")
                 .on_press(State::regenerate)
                 .build(k)
                 .key("regenerate"),

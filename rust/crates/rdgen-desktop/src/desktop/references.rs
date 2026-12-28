@@ -65,6 +65,9 @@ fn worker(requests: Receiver<String>, updates: Sender<Update>, wake: Waker, root
             || change
             || (timer.since.is_none() && verified.elapsed() >= Duration::from_secs(5))
         {
+            // The initial scan already reads this stamp. Don't scan 113 cards
+            // again after 500 ms unless a later sample actually changes.
+            timer.since = None;
             let update = external.map_or_else(read, |root| {
                 obsidian::inspect_read_only(root).map_err(|e| e.to_string())
             });
@@ -130,6 +133,17 @@ impl References {
         }
     }
 
+    /// Use the same parent code for the dependent picker and the document number.
+    /// A saved department can be a Russian label or a legacy short code.
+    pub(super) fn department_code(&self, name: &str) -> Option<&str> {
+        let name = name.trim().to_uppercase();
+        self.rows
+            .get("departments")?
+            .iter()
+            .find(|r| r.label.to_uppercase() == name || r.code.to_uppercase() == name)
+            .map(|r| r.parent.as_deref().unwrap_or(&r.code))
+    }
+
     pub(super) fn sync(&mut self) {
         if let Some(watch) = &self.watch
             && !self.busy
@@ -181,26 +195,37 @@ fn options<'a>(s: &'a State, field: &str) -> Vec<&'a Row> {
     let Some(rows) = s.references.rows.get(group) else {
         return vec![];
     };
-    let dept = &s.inputs["meta.department"].text;
-    let parent = rows
-        .iter()
-        .find(|r| r.parent.is_none() && (&r.label == dept || &r.code == dept));
+    let parent = if field == "meta.division_code" {
+        s.references
+            .department_code(&s.inputs["meta.department"].text)
+    } else {
+        None
+    };
     rows.iter()
         .filter(|r| match field {
             "meta.department" => r.parent.is_none(),
-            "meta.division_code" => {
-                r.parent.is_some() && parent.is_none_or(|p| r.parent.as_deref() == Some(&p.code))
-            }
+            "meta.division_code" => r
+                .parent
+                .as_deref()
+                .zip(parent)
+                .is_some_and(|(code, p)| code.eq_ignore_ascii_case(p)),
             _ => true,
         })
         .collect()
 }
 
 fn value<'a>(row: &'a Row, field: &str) -> &'a str {
-    if field == "meta.department" {
-        &row.label
-    } else {
-        &row.code
+    match field {
+        "meta.department" => &row.label,
+        // ObservableCollectionExtensions.GetChildId keeps the prefix on the
+        // catalogue card only. C# uses the short segment in DivisionCode.
+        "meta.division_code" => row
+            .parent
+            .as_deref()
+            .and_then(|parent| row.code.strip_prefix(parent))
+            .and_then(|suffix| suffix.strip_prefix('-'))
+            .unwrap_or(&row.code),
+        _ => &row.code,
     }
 }
 
@@ -229,7 +254,7 @@ pub(super) fn picker(
     let current = &s.inputs[field].text;
     let selected = opts
         .iter()
-        .find(|r| value(r, field) == current)
+        .find(|r| value(r, field) == current || &r.code == current)
         .map(|r| r.code.as_str());
     let missing = !current.is_empty() && selected.is_none() && !s.references.rows.is_empty();
     let select = Select::options(

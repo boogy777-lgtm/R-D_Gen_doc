@@ -32,7 +32,7 @@ const LOG: &str = "body.change_log";
 enum Action {
     Recover(Box<drafts::Resumed>),
     Open(crate::workspace::Saved),
-    Import(std::path::PathBuf),
+    Import(picker::Import),
     Trash(crate::workspace::Saved),
     New(String, String),
     Remove(NodeId),
@@ -53,6 +53,7 @@ struct State {
     brand: Brand,
     tab: usize,
     tree: TreeModel<String>,
+    tree_revision: u64,
     active: String,
     section_moves: [bool; 4],
     automatic_code: bool,
@@ -87,6 +88,7 @@ impl Default for State {
             brand: Brand::default(),
             tab: 0,
             tree: TreeModel::new(),
+            tree_revision: 0,
             active: PURPOSE.into(),
             section_moves: [false; 4],
             automatic_code: false,
@@ -172,6 +174,7 @@ impl State {
     }
 
     fn fill_tree(&mut self) {
+        self.tree_revision += 1;
         self.tree.clear();
         for (id, label) in [
             (PURPOSE, "1. Цель"),
@@ -247,8 +250,11 @@ impl State {
         if key.starts_with("last.") {
             return self.edit_revision(key);
         }
-        let value = self.inputs[key].text.clone();
-        let cmd = if let Some((node, part)) = blocks::address(key) {
+        // The text buffer stays owned by Rune. Borrow it for JSON patches so
+        // serializing a section body doesn't first duplicate the whole string.
+        let value = self.inputs[key].text.as_str();
+        let address = blocks::address(key);
+        let cmd = if let Some((node, part)) = address {
             Command::Edit {
                 id: node.to_string(),
                 value: if matches!(node, NodeId::Link(_)) {
@@ -284,13 +290,15 @@ impl State {
                 {
                     self.regenerate();
                 }
-                if let Some((node, "title")) = blocks::address(key) {
+                if let Some((node, "title")) = address {
                     self.update_label(node);
+                    self.tree_revision += 1;
                 }
                 if let Some(id) = key.strip_suffix(".title").filter(|id| id.starts_with('s')) {
                     let number = id.trim_start_matches('s');
                     if let Some(label) = self.tree.get_mut(id) {
                         *label = format!("{number}. {}", self.inputs[key].text);
+                        self.tree_revision += 1;
                     }
                 }
             }
@@ -508,6 +516,7 @@ fn scene(state: &mut State, tab: usize) {
             path: format!("docs/{}.md", doc.doc_id()),
             revision: doc.revision().into(),
             date: doc.meta("effective_date").into(),
+            updated: "2026-12-27 12:00:00".into(),
         }]);
         state.tab = tab;
     } else if tab == 3 {

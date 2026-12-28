@@ -4,7 +4,14 @@ use apple_kit::{self as ui, Button, Cell, Kit, SortDir, Table, TableColumn, Tabl
 use rune::{El, PointerPress, TextEdit, Tx, row, text};
 use std::borrow::Cow;
 
-const COLUMNS: [&str; 5] = ["Код", "Название", "Редакция", "Введён", "Путь"];
+const COLUMNS: [&str; 6] = [
+    "Код",
+    "Название",
+    "Редакция",
+    "Введён",
+    "Обновлён (UTC)",
+    "Путь",
+];
 
 fn cell<'a>(row: &'a Saved, column: &str) -> &'a str {
     match column {
@@ -12,6 +19,7 @@ fn cell<'a>(row: &'a Saved, column: &str) -> &'a str {
         "Название" => &row.title,
         "Редакция" => &row.revision,
         "Введён" => &row.date,
+        "Обновлён (UTC)" => &row.updated,
         _ => &row.path,
     }
 }
@@ -21,6 +29,7 @@ pub(super) struct Files {
     pub(super) code: TextEdit,
     pub(super) menu: Option<PointerPress>,
     kind: Option<String>,
+    proposed: Option<(String, Vec<document_core::Command>)>,
     search: TextEdit,
     table: TableState,
     list: Vec<Saved>,
@@ -28,6 +37,11 @@ pub(super) struct Files {
 }
 
 impl Files {
+    pub(super) fn reset_code(&mut self) {
+        self.code = TextEdit::default();
+        self.proposed = None;
+    }
+
     pub(super) fn replace(&mut self, list: Vec<Saved>) {
         self.list = list;
         self.filter();
@@ -68,12 +82,7 @@ impl Files {
 impl State {
     fn suggestion(&self, kind: &str, reserve_current: bool) -> String {
         let doc = self.workspace.document();
-        let name = doc.meta("department");
-        let department = self.references.rows.get("departments").and_then(|rows| {
-            rows.iter()
-                .find(|r| r.label == name || r.code == name)
-                .map(|r| r.parent.as_deref().unwrap_or(&r.code))
-        });
+        let department = self.references.department_code(doc.meta("department"));
         let mut taken = std::collections::BTreeSet::new();
         if reserve_current {
             taken.insert(doc.doc_id().to_uppercase());
@@ -138,6 +147,7 @@ impl State {
 
     fn propose(&mut self, tx: &mut Tx) {
         let suggestion = self.suggestion(self.files.kind.as_deref().unwrap_or("ST"), true);
+        self.files.proposed = Some((suggestion.clone(), self.numbering_fields()));
         self.files.code = TextEdit::new(suggestion);
         tx.focus("new-id", true);
         tx.select_all_text("new-id");
@@ -145,9 +155,64 @@ impl State {
             Ok("Предложен код по реквизитам формы. Перед созданием его можно изменить.".into());
     }
 
+    /// Only numbering fields follow an accepted suggestion. Never copy a
+    /// previous document's approval, author, history or contents to a new form.
+    pub(super) fn proposed_fields(
+        &self,
+        kind: &str,
+        id: &str,
+    ) -> Option<Vec<document_core::Command>> {
+        let (proposed, fields) = self.files.proposed.as_ref()?;
+        (proposed == id && self.files.kind.as_deref().unwrap_or("ST") == kind)
+            .then(|| fields.clone())
+    }
+
+    fn numbering_fields(&self) -> Vec<document_core::Command> {
+        let doc = self.workspace.document();
+        [
+            "meta.department",
+            "meta.division_enabled",
+            "meta.division_code",
+            "meta.discipline_enabled",
+            "meta.discipline_code",
+            "meta.index_enabled",
+            "meta.index_code",
+            "meta.language_enabled",
+            "meta.language_code",
+        ]
+        .into_iter()
+        .filter_map(|field| {
+            Some(document_core::Command::Set {
+                field: field.into(),
+                value: doc.field(field)?,
+            })
+        })
+        .collect()
+    }
+
+    fn create_selected_type(&mut self, tx: &mut Tx) {
+        let id = self.files.code.text.trim();
+        if self.job.is_none() && !id.is_empty() {
+            self.request(
+                Action::New(
+                    self.files.kind.clone().unwrap_or_else(|| "ST".into()),
+                    id.into(),
+                ),
+                tx,
+            );
+        }
+    }
+
     fn selected_file(&self) -> Option<&Saved> {
         let path = self.files.table.selected().next()?;
         self.files.list.iter().find(|row| row.path == path)
+    }
+
+    pub(super) fn copy_selected(&mut self, tx: &mut Tx) {
+        self.files.menu = None;
+        if let Some(row) = self.selected_file() {
+            super::dialogs::copy(tx, row.id.clone());
+        }
     }
 
     fn may_trash(&self) -> bool {
@@ -161,6 +226,13 @@ impl State {
         self.files.menu = None;
         if let Some(row) = self.selected_file() {
             self.request(Action::Open(row.clone()), tx);
+        }
+    }
+
+    fn export_selected_as(&mut self, tx: &mut Tx) {
+        self.files.menu = None;
+        if let Some(row) = self.selected_file().cloned() {
+            super::picker::save(self, tx, true, Some(row));
         }
     }
 
@@ -206,9 +278,12 @@ pub(super) fn render(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         s.references.open = (s.references.open != Some("kind")).then_some("kind")
     })
     .on_close(|s: &mut State| s.references.open = None)
-    .on_choose(|s: &mut State, id: &str, _: &mut Tx| {
+    .on_choose(|s: &mut State, id: &str, tx: &mut Tx| {
         s.files.kind = Some(id.into());
         s.references.open = None;
+        if s.files.proposed.is_some() {
+            s.propose(tx);
+        }
     })
     .build(k, layer);
     let search = ui::search_field(k, &files.search, "Код или название")
@@ -228,11 +303,11 @@ pub(super) fn render(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     .key("saved")
     .name("Документы в docs");
     for (i, key) in COLUMNS.into_iter().enumerate() {
-        let column = TableColumn::new(key, key).sortable();
-        table = table.column(if matches!(i, 1 | 4) {
-            column.flex(if i == 1 { 2. } else { 1. }).min(116.)
+        let column = TableColumn::new(key, key).row_header(i == 0).sortable();
+        table = table.column(if matches!(i, 1 | 5) {
+            column.flex(if i == 1 { 2. } else { 1. }).min(110.)
         } else {
-            column.width([126., 0., 114., 124., 0.][i]).min(90.)
+            column.width([126., 0., 104., 106., 162., 0.][i]).min(90.)
         });
     }
     let table = table
@@ -244,6 +319,15 @@ pub(super) fn render(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
                 s.files.menu = Some(p);
             })
         })
+        .keyboard_resize(true)
+        .fit_on_double_click(true)
+        .on_reorder(|s, from, to, _| {
+            s.message = Ok(format!(
+                "Столбец {} перемещён на позицию {}.",
+                from + 1,
+                to + 1
+            ));
+        })
         .on_sort(|s, key, dir, _| s.files.sort(key, dir))
         .on_open(|s, path, tx| {
             if let Some(row) = s.files.list.iter().find(|r| r.path == path) {
@@ -253,6 +337,11 @@ pub(super) fn render(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         .scroll_bar(true)
         .zebra(true)
         .build(s, k)
+        .on_secondary_press(|s: &mut State, p, _| {
+            if s.selected_file().is_some() {
+                s.files.menu = Some(p);
+            }
+        })
         .grow(1.)
         .min_h(0.);
     let selected = files.table.selected().next();
@@ -324,6 +413,8 @@ pub(super) fn render(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
                     ui::text_field(&files.code, "Код нового документа")
                         .placeholder(format!("Например, {kind}-002"))
                         .on_edit(|s: &mut State| &mut s.files.code)
+                        .on_change(|s: &mut State, _| s.files.proposed = None)
+                        .on_submit(State::create_selected_type)
                         .build(k)
                         .key("new-id")
                         .w(235.),
@@ -331,20 +422,14 @@ pub(super) fn render(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
                 .child(
                     Button::new("Создать")
                         .disabled(s.job.is_some() || files.code.text.trim().is_empty())
-                        .on_press(|s: &mut State, tx: &mut Tx| {
-                            s.request(
-                                Action::New(
-                                    s.files.kind.clone().unwrap_or_else(|| "ST".into()),
-                                    s.files.code.text.trim().into(),
-                                ),
-                                tx,
-                            )
-                        })
+                        .on_press(State::create_selected_type)
                         .build(k)
                         .key("new"),
                 ),
         );
     ui::context_menu("file-actions", panel, files.menu)
+        .label("Действия с выбранным документом")
+        .focus_return("saved")
         .item(
             ui::MenuItem::new("Открыть")
                 .aria_disabled(disabled)
@@ -356,13 +441,11 @@ pub(super) fn render(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
                 .on_select(State::export_selected),
         )
         .item(
-            ui::MenuItem::new("Копировать код").on_select_tx(|s: &mut State, tx| {
-                if let Some(row) = s.selected_file() {
-                    tx.copy(&row.id);
-                }
-                s.files.menu = None;
-            }),
+            ui::MenuItem::new("Сохранить DOCX как…")
+                .aria_disabled(disabled)
+                .on_select_tx(State::export_selected_as),
         )
+        .item(ui::MenuItem::new("Копировать код").on_select_tx(State::copy_selected))
         .item(
             ui::MenuItem::new("Удалить")
                 .danger(true)

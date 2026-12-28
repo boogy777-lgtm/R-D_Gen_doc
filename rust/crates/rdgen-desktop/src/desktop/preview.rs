@@ -79,15 +79,22 @@ pub(super) fn controls(s: &State, k: &Kit) -> El {
                     .on_press(move |s: &mut State| s.page(i + 1))
                     .build(k)
                     .key("next-page"),
-            )
-            .child(
-                Button::new("Копировать всё")
-                    .on_press(|s: &mut State, tx: &mut Tx| tx.copy(&s.pages.source))
-                    .build(k)
-                    .key("copy-all"),
             );
     }
-    controls
+    controls.child(
+        Button::new("Копировать всё")
+            .disabled(s.preview.text.is_empty() || s.read.is_busy())
+            .on_press(|s: &mut State, tx: &mut Tx| {
+                let content = if s.pages.ranges.is_empty() {
+                    &s.preview.text
+                } else {
+                    &s.pages.source
+                };
+                super::dialogs::copy(tx, content.clone());
+            })
+            .build(k)
+            .key("copy-all"),
+    )
 }
 
 #[cfg(test)]
