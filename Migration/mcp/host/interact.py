@@ -2,6 +2,7 @@
 import csv
 import io
 import json
+import os
 import subprocess
 import sys
 import time
@@ -37,6 +38,24 @@ def click(x, y):
     subprocess.run(["xdotool", "mousemove", str(x), str(y), "sleep", "0.15", "click", "1"], check=True, timeout=5)
 
 
+def rendered(section):
+    # The stdio response can precede the browser repaint. While work() owns
+    # the editor, clicks are inert. In the publication fixture only 4.1 has
+    # an inline suggestion. Check its panel colour in either application theme.
+    if os.getenv("RDGEN_PUBLISH_TEST") != "1":
+        return
+    path = proof / "transition.png"
+    for _ in range(25):
+        subprocess.run(["import", "-window", "root", str(path)], check=True)
+        raw = subprocess.check_output(["convert", str(path), "-crop", "520x480+890+436", "+repage",
+                                       "-depth", "8", "rgb:-"])
+        visible = any(raw.count(bytes.fromhex(tint)) > 5000 for tint in ("e8f7ef", "16392f"))
+        if visible == (section == "4.1"):
+            path.unlink()
+            return
+        time.sleep(0.2)
+    raise RuntimeError(f"No rendered transition to {section}")
+
 
 assert any(r.get("section") == "4.1" for r in reads())
 assert all(not {"demo_rdgen_view", "demo_rdgen_documents", "demo_rdgen_preview", "demo_rdgen_submit"}.intersection(r["rdgen_tools"]) and not any(
@@ -55,6 +74,7 @@ child = locate(panel, "сверка")
 if abs(child[0] - parent[0]) > 120 or child[1] <= parent[1]:
     child = (parent[0], parent[1] + 33)
 targets = [("4", parent), ("4.1", child)]
+rendered("4.1")
 for index, (section, (x, y)) in enumerate(targets * 5):
     count = len(reads())
     click(x, y)
@@ -66,6 +86,7 @@ for index, (section, (x, y)) in enumerate(targets * 5):
         subprocess.run(["import", "-window", "root", str(proof / "click-error.png")], check=True)
         raise RuntimeError(f"No confirmed click on {section} at {x},{y}")
     time.sleep(0.35)
+    rendered(section)
     if index in (0, 9):
         subprocess.run(["import", "-window", "root", str(proof / f"{index+2:02}-section-{section}.png")], check=True)
 
