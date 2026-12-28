@@ -315,8 +315,16 @@ fn live_vault_preserves_partial_input_and_recovers_after_conflict() {
 }
 
 fn with_drafts() -> Runtime<State> {
-    let mut rt = app().headless_runtime_with_on_ready((900., 600.), Env::new(false, 1.));
-    settle(&mut rt);
+    let mut rt = app()
+        .with_state(State {
+            startup: Some(Ok(())),
+            ..State::default()
+        })
+        .headless_runtime_with_on_ready((900., 600.), Env::new(false, 1.));
+    until(&mut rt, |s| !matches!(s.startup, Some(Ok(()))));
+    assert_eq!(rt.state.startup, None);
+    assert!(Path::new("docs/documents.base").is_file());
+    assert!(Path::new(bootstrap::RECOVERY).is_file());
     rt
 }
 
@@ -391,7 +399,7 @@ fn autosave_restores_tree_invalid_input_and_checks_source_version() {
     assert!(rt.state.dirty());
     assert!(rt.state.message.as_ref().unwrap_err().contains("изменён"));
     assert_eq!(fs::read_to_string(path).unwrap(), modified);
-    assert!(!Path::new("template.db").exists());
+    assert!(Path::new("template.db").is_file());
 }
 
 #[test]

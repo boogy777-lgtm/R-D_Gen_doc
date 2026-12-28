@@ -111,6 +111,10 @@ pub(super) struct References {
 }
 
 impl References {
+    pub(super) fn watching(&self) -> bool {
+        self.watch.is_some()
+    }
+
     pub(super) fn start(&mut self, wake: Waker, root: String) {
         self.pending = 0;
         self.busy = false;

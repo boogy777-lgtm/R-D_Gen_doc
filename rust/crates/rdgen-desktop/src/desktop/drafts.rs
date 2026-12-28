@@ -11,8 +11,7 @@ use std::collections::BTreeMap;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-const DB: &str = ".rdgen-state/recovery.db";
-const INPUT: &str = "template.db";
+use bootstrap::{RECOVERY as DB, TEMPLATE as INPUT};
 const INTERVAL: Duration = Duration::from_millis(500);
 type Version = [u8; 32];
 
@@ -291,17 +290,28 @@ pub(super) fn attach(app: App<State>) -> App<State> {
         let (sender, receiver) = mpsc::channel();
         let result = std::thread::Builder::new()
             .name("rdgen-drafts".into())
-            .spawn(move || work(&app, receiver));
-        handle.update(move |s, _| match result {
-            Ok(_) => {
-                s.drafts.worker = Some(sender);
-                s.queue(Job::Refresh);
-                if s.dirty() {
-                    s.schedule_draft();
+            .spawn(move || match bootstrap::initialize() {
+                Ok(report) => {
+                    app.update(move |s, _| {
+                        if s.startup.take().is_some() {
+                            s.reload_config();
+                        }
+                        if s.config.current.references == "docs/_справочники" {
+                            s.references.install(Ok(report.vault));
+                        }
+                        s.drafts.worker = Some(sender);
+                        s.queue(Job::Refresh);
+                        if s.dirty() {
+                            s.schedule_draft();
+                        }
+                    });
+                    work(&app, receiver);
                 }
-            }
-            Err(err) => s.message = Err(format!("Автосохранение недоступно · {err}")),
-        });
+                Err(err) => app.update(move |s, _| s.startup = Some(Err(err.to_string()))),
+            });
+        if let Err(err) = result {
+            handle.update(move |s, _| s.startup = Some(Err(err.to_string())));
+        }
     })
 }
 

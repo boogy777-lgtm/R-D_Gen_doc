@@ -95,3 +95,9 @@ rdgen index --catalog types --json
 После `dotnet build AvaloniaApp.slnx` из корня репозитория запустите `python rust/crates/storage/probe/verify.py`. Нужны Python 3.11+, .NET 10 и Rust. Скрипт создаёт временное хранилище, проверяет байты 113 файлов и читает их через C# ReferenceDataService. В Linux он формирует эталон заново через DocumentsBaseGenerator и проверяет восстановление после SIGXFSZ. В Windows он берёт эталон из встроенного снимка и проверяет строки справочников по текущему ReferenceData.
 
 Источники стандартных значений и представлений — `Services/Defaults/ReferenceData.cs` и `Services/DocumentsBaseGenerator.cs`. После их изменения пересоберите C# и запустите эту же проверку в Linux с `--refresh`. Перед включением в поставку изучите изменения в [obsidian-v1.json](crates/storage/src/obsidian-v1.json).
+
+## Первый запуск
+
+`rdgen init --workspace "D:\RD\Копия"` создаёт рабочую папку, совместимую с C# базу template.db, отдельную .rdgen-state/recovery.db и недостающие представления и карточки Obsidian в docs. Команда `rdgen init` без пути работает в текущей папке. Откройте docs как хранилище Obsidian. После прерывания запустите ту же команду ещё раз. В ответе database указано количество добавленных строк, в obsidian.created — число новых файлов.
+
+Укажите ту же папку в `--workspace` для остальных команд или перейдите в неё. Режимы чтения, index без --if-match и run --dry-run не запускают инициализацию. Сохраняйте копию всей папки вместе с журналами SQLite. При сообщении о повреждении не удаляйте БД.

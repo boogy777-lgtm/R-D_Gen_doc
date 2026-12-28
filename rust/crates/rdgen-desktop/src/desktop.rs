@@ -42,6 +42,7 @@ enum Action {
 }
 
 struct State {
+    startup: Option<Result<(), String>>,
     drafts: drafts::Drafts,
     workspace: Workspace,
     references: references::References,
@@ -75,6 +76,7 @@ struct State {
 impl Default for State {
     fn default() -> Self {
         let mut s = Self {
+            startup: None,
             drafts: drafts::Drafts::default(),
             workspace: Workspace::default(),
             references: references::References::default(),
@@ -456,6 +458,7 @@ impl State {
 
 #[cfg(any(feature = "tooling", test))]
 fn scene(state: &mut State, tab: usize) {
+    state.startup = None;
     // A capture is independent of the working directory.
     state.references = references::References::default();
     state.references.rows = storage::obsidian::defaults().expect("reference snapshot");
@@ -547,7 +550,9 @@ fn app() -> App<State> {
         setup: Some(|s: &mut State, wake| {
             if s.references.rows.is_empty() {
                 s.config.loading.set_waker(wake.clone());
-                s.reload_config();
+                if s.startup.is_none() {
+                    s.reload_config();
+                }
             }
             s.read.set_waker(wake.clone());
             s.wake = wake;
@@ -579,8 +584,56 @@ fn app() -> App<State> {
     })
 }
 
+fn select_workspace() -> Result<(), String> {
+    let mut args = std::env::args_os().skip(1);
+    let root = if let Some(flag) = args
+        .find(|flag| flag == "--workspace" || flag.to_string_lossy().starts_with("--workspace="))
+    {
+        let path = if flag == "--workspace" {
+            args.next().map(std::path::PathBuf::from)
+        } else {
+            flag.to_str()
+                .and_then(|s| s.strip_prefix("--workspace="))
+                .map(std::path::PathBuf::from)
+        };
+        path.filter(|p| !p.as_os_str().is_empty())
+            .ok_or("Укажите папку после --workspace.")?
+    } else {
+        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        let home = exe.parent().ok_or("Не найден каталог программы.")?;
+        if !home
+            .join("pilot-version.json")
+            .try_exists()
+            .map_err(|e| e.to_string())?
+        {
+            return Ok(());
+        }
+        home.join("Workspace")
+    };
+    bootstrap::select(&root, true).map_err(|e| format!("{} · {e}", root.display()))
+}
+
 pub fn run() {
-    app().run();
+    if let Err(message) = select_workspace() {
+        return AppSpec::new(
+            "Рабочая папка",
+            (680., 240.),
+            String::new,
+            |error: &String, _| {
+                rune::col()
+                    .padding(24.)
+                    .child(rune::text(error.as_str()).wrap().role("alert"))
+            },
+        )
+        .with_state(message)
+        .run();
+    }
+    app()
+        .with_state(State {
+            startup: Some(Ok(())),
+            ..State::default()
+        })
+        .run();
 }
 
 #[cfg(test)]

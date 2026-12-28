@@ -16,15 +16,15 @@ import tempfile
 FIXTURES = Path(__file__).resolve().parents[4] / "Migration" / "fixtures"
 
 
-def limit_file(kill):
+def limit_file(kill, limit=4096):
     signal.signal(signal.SIGXFSZ, signal.SIG_DFL if kill else signal.SIG_IGN)
-    resource.setrlimit(resource.RLIMIT_FSIZE, (4096, 4096))
+    resource.setrlimit(resource.RLIMIT_FSIZE, (limit, limit))
 
 
-def invoke(binary, root, *args, fault=None):
+def invoke(binary, root, *args, fault=None, limit=4096):
     before = None
     if fault in ("kill", "limit"):
-        before = lambda: limit_file(fault == "kill")
+        before = lambda: limit_file(fault == "kill", limit)
     return subprocess.run([binary, *args, "--json"], cwd=root, preexec_fn=before,
                           capture_output=True, timeout=30)
 

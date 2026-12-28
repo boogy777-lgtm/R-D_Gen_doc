@@ -15,7 +15,8 @@ pub(super) enum Sheet {
 }
 
 pub(super) fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
-    if s.pending.is_some()
+    if s.startup.is_some()
+        || s.pending.is_some()
         || s.dialog.is_some()
         || s.files.menu.is_some()
         || s.references.open.is_some()

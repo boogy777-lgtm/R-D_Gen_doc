@@ -63,6 +63,24 @@ fn open(path: &Path, create: bool) -> Result<Connection, Error> {
     Ok(db)
 }
 
+/// Publish a fully initialized private DB without replacing a pre-existing
+/// file, including a zero-length or damaged one. The caller holds Writer.
+pub fn initialize(path: &Path) -> Result<bool, Error> {
+    if path.try_exists()? {
+        let db = open(path, false)?;
+        if db.query_row("PRAGMA integrity_check", [], |row| row.get::<_, String>(0))? != "ok" {
+            return Err(Error::Integrity);
+        }
+        return Ok(false);
+    }
+    super::ensure_available(path)?;
+    let dir = path.parent().ok_or(Error::Occupied)?;
+    let temp = tempfile::NamedTempFile::new_in(dir)?;
+    drop(open(temp.path(), true)?);
+    super::publish(temp, path)?;
+    Ok(true)
+}
+
 pub fn list(path: &Path) -> Result<Vec<Entry>, Error> {
     if !path.try_exists()? {
         return Ok(Vec::new());

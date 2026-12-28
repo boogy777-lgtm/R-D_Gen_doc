@@ -1,4 +1,6 @@
 """Windows-only release probes. No dependency on Python on the target machine."""
+import sqlite3
+from contextlib import closing
 import ctypes
 from ctypes import wintypes
 import json
@@ -62,6 +64,26 @@ def runtime_env():
     return env
 
 
+def verify_workspace(work):
+    results = {}
+    for name in ("template.db", ".rdgen-state/recovery.db"):
+        with closing(sqlite3.connect((work / name).as_uri() + "?mode=ro", uri=True)) as db:
+            if db.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
+                raise RuntimeError(f"Corrupt {name}")
+            results[name] = "ok"
+            if name == "template.db":
+                tables = db.execute("SELECT COUNT(*) FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%'").fetchone()[0]
+                counts = [db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+                          for table in ("doc_type_registry", "org_structure")]
+                if tables != 8 or counts != [34, 45]:
+                    raise RuntimeError(f"Unexpected C# catalogs {tables}, {counts}")
+                results["counts"] = counts
+    for filename in ("documents.base", "_справочники/типы_документов.base", "_справочники/подразделения.base"):
+        if not (work / "docs" / filename).is_file():
+            raise RuntimeError(f"Missing {filename}")
+    return results
+
+
 def native_window(binary: Path, work: Path, capture=None):
     user = ctypes.WinDLL("user32", use_last_error=True)
     callback = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
@@ -114,6 +136,9 @@ def native_window(binary: Path, work: Path, capture=None):
             response = ctypes.c_size_t()
             if not user.SendMessageTimeoutW(found[0], 0, 0, 0, 2, 10000, ctypes.byref(response)):
                 raise RuntimeError("Editor did not respond to WM_NULL")
+        while not (work / "docs/documents.base").is_file() and time.monotonic() - started < 45:
+            time.sleep(0.05)
+        workspace = verify_workspace(work)
         if capture is not None:
             subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-File",
                             Path(__file__).with_name("capture.ps1"), str(found[0]), str(process.pid), capture],
@@ -124,9 +149,7 @@ def native_window(binary: Path, work: Path, capture=None):
             raise RuntimeError("Editor exited before WM_CLOSE")
         if not user.PostMessageW(found[0], 0x0010, 0, 0) or process.wait(timeout=20):
             raise RuntimeError("Editor did not close normally")
-        if (work / "template.db").exists():
-            raise RuntimeError("Unexpected C# database")
-        return {"windowHandleMs": elapsed, "observed": sorted(observed), "exitCode": process.returncode}
+        return {"workspace": workspace, "windowHandleMs": elapsed, "observed": sorted(observed), "exitCode": process.returncode}
     finally:
         if process.poll() is None:
             process.kill()
