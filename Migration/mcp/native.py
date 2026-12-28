@@ -134,6 +134,16 @@ def exercise(root, output, work):
     finally:
         mcp.close()
     reports["after"] = verify_workspace(work)
+    # Retain only the synthetic release, never the temporary project or its databases.
+    release = output / "ST-001"
+    release.mkdir()
+    for file in reports["release"]["files"].values():
+        path = (work / file["path"]).resolve()
+        assert path.is_relative_to(work / "out") and path.suffix in {".md", ".docx"}
+        shutil.copyfile(path, release / path.name)
+    manifest = (work / reports["release"]["manifest"]).resolve()
+    assert manifest.is_relative_to(work / "out") and manifest.name == "manifest.json"
+    shutil.copyfile(manifest, release / manifest.name)
     (output / "native.json").write_text(json.dumps(reports, indent=2, ensure_ascii=False), encoding="utf-8")
 
 

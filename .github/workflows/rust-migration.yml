@@ -346,7 +346,7 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/playwright"
           . "$RUNNER_TEMP/playwright/bin/activate"
           pip install playwright==1.62.0
-          export RDGEN_CHROMIUM=$(command -v google-chrome)
+          python -m playwright install --only-shell chromium
           python -B crates/rdgen-mcp/ui/tests/sandbox.py
           python -B crates/rdgen-mcp/ui/tests/stdio_browser.py --server target/release/rdgen-mcp --out "$RUNNER_TEMP/measurements/frame"
       - uses: actions/upload-artifact@v4

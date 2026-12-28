@@ -166,11 +166,15 @@ assert len((proof / "provider.jsonl").read_text().splitlines()) == json.loads(
 manifests = list((workspace / "out").rglob("manifest.json"))
 assert len(manifests) == 1
 manifest = json.loads(manifests[0].read_text())
+output = proof / "ST-001"
+output.mkdir()
+(output / "manifest.json").write_bytes(manifests[0].read_bytes())
 for kind in ["md", "docx"]:
     item = manifest["files"][kind]
     path = (workspace / item["path"]).resolve()
     assert path.is_relative_to(workspace / "out")
     assert hashlib.sha256(path.read_bytes()).hexdigest() == item["sha256"]
+    (output / path.name).write_bytes(path.read_bytes())
     if kind == "docx":
         with ZipFile(path) as archive:
             assert "комплектность" in archive.read("word/document.xml").decode()

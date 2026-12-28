@@ -96,9 +96,16 @@ def mount(browser, fixture, caps=None, *, reject=False, width=790, fallback=Fals
     errors = []
     page.on("pageerror", lambda e: errors.append(str(e)))
     page.on("console", lambda m: errors.append(m.text))
+    # Chromium site isolation needs a committed top-level site before
+    # navigating a sandboxed srcdoc frame. Intercept it in memory. Block
+    # everything else and record even unsuccessful network attempts.
+    origin = "https://rdgen.test/"
+    frame_html = f'<body style="margin:0"><iframe width="{width}" height="880" sandbox="allow-scripts"></iframe>'
+    page.route("**/*", lambda route: route.abort())
+    page.route(origin, lambda route: route.fulfill(content_type="text/html", body=frame_html), times=1)
+    page.goto(origin)
     page.on("request", lambda r: errors.append(r.url))
     page.expose_function("rpc", fixture.call)
-    page.set_content(f'<body style="margin:0"><iframe width="{width}" height="880" sandbox="allow-scripts"></iframe>')
     page.evaluate("""({html, opened, caps, reject, fallback, raw, theme}) => {
       const frame = document.querySelector("iframe");
       const send = msg => frame.contentWindow.postMessage({jsonrpc:'2.0', ...msg}, '*');

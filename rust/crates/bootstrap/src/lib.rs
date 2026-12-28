@@ -61,7 +61,7 @@ fn database(name: &'static str) -> Result<std::path::PathBuf, Error> {
 /// Serialize the complete sequence with all publishers. No completion flag:
 /// following interruption the next scan derives missing work from durable data.
 pub fn initialize() -> Result<Report, Error> {
-    let writer = Writer::acquire()?;
+    let writer = Writer::acquire_for_initialization()?;
     let template = database(TEMPLATE)?;
     let recovery = database(RECOVERY)?;
     let seed = draft_db::bootstrap(&template).map_err(|e| Error::Database(TEMPLATE, e))?;
