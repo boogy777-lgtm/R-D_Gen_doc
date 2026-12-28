@@ -198,24 +198,20 @@ pub fn prepare<'a>(
     if !storage::safe_name(doc.doc_id()) {
         return Err(storage::Error::Path.into());
     }
-    let mut missing = doc.missing();
-    let release = matches!(target, Target::Release(_));
     let draft = matches!(target, Target::Draft(_));
     let dir = match target {
         Target::Draft(dir) | Target::Release(dir) => Some(dir),
         Target::Update | Target::Create => None,
     };
-    let mut label = String::new();
-    let mut exporter = if release {
-        let (profile, name) = profile.exporter(doc)?;
-        label = name;
-        missing = release_missing(doc, &profile);
+    let (mut exporter, label, missing) = if matches!(target, Target::Release(_)) {
+        let (exporter, name) = profile.exporter(doc)?;
+        let missing = release_missing(doc, &exporter);
         if !missing.is_empty() {
             return Err(Error::Missing(missing));
         }
-        Some(profile)
+        (Some(exporter), name, missing)
     } else {
-        None
+        (None, "draft".into(), doc.missing())
     };
     let editor = Editor::new(Codec);
     let text = preview(doc)?;
@@ -288,7 +284,7 @@ pub fn prepare<'a>(
         None
     };
     let manifest = Manifest {
-        template: if release { label } else { "draft".into() },
+        template: label,
         request_id: id.to_owned(),
         fingerprint,
         doc_id: doc.doc_id().into(),

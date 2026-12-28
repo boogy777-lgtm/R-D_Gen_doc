@@ -1,6 +1,6 @@
 //! One live form, tied to the version the user opened. An export worker owns a
 //! clone. Its result never replaces the live document or clears its dirty flag.
-use crate::{Target, open, prepare, preview, template};
+use crate::{Prepared, Target, open, prepare, preview, template};
 use document_core::{ChangeSet, Command, Document};
 use std::fs;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -336,7 +336,11 @@ impl Workspace {
         Ok(())
     }
 
-    pub fn export_form(&self) -> Result<(String, bool)> {
+    // Render before locking. Each destination rechecks its inputs under the writer lock.
+    fn with_release<T>(
+        &self,
+        finish: impl FnOnce(Prepared<'_>, &Writer) -> Result<T>,
+    ) -> Result<T> {
         self.ensure_images_bound()?;
         let profile = template().map_err(message)?;
         let input = self.check_origin(&profile)?;
@@ -352,11 +356,17 @@ impl Workspace {
         )
         .map_err(message)?;
         let writer = Writer::acquire().map_err(message)?;
-        job.publish(&writer).map_err(message)?;
-        Ok((
-            job.manifest.files["docx"].path.clone(),
-            matches!(job.manifest.template.as_str(), "minimal" | "synthetic"),
-        ))
+        finish(job, &writer)
+    }
+
+    pub fn export_form(&self) -> Result<(String, bool)> {
+        self.with_release(|job, writer| {
+            job.publish(writer).map_err(message)?;
+            Ok((
+                job.manifest.files["docx"].path.clone(),
+                matches!(job.manifest.template.as_str(), "minimal" | "synthetic"),
+            ))
+        })
     }
 
     pub fn export_saved(&self, path: &str) -> Result<(String, bool)> {
@@ -552,34 +562,21 @@ impl Workspace {
             return Err("Файл уже существует. Выберите другое имя или папку.".into());
         }
         let bytes = if word {
-            self.ensure_images_bound()?;
-            let profile = template().map_err(message)?;
-            let input = self.check_origin(&profile)?;
-            let id = next_id();
-            let dir = format!("out/{id}");
-            let job = prepare(
-                &id,
-                digest(id.as_bytes()),
-                &self.doc,
-                input,
-                &profile,
-                Target::Release(&dir),
-            )
-            .map_err(message)?;
-            let _guard = Writer::acquire().map_err(message)?;
-            let current = template().map_err(message)?;
-            if current != profile {
-                return Err("Шаблон изменился. Повторите выпуск.".into());
-            }
-            self.check_origin(&current)?;
-            for image in job.images.values() {
-                if digest(&storage::read(&image.path, storage::MAX_IMAGE).map_err(message)?)
-                    != image.sha256
-                {
-                    return Err("Изображение изменилось. Повторите выпуск.".into());
+            self.with_release(|job, _| {
+                let current = template().map_err(message)?;
+                if &current != job.profile {
+                    return Err("Шаблон изменился. Повторите выпуск.".into());
                 }
-            }
-            job.binary.ok_or("Проверьте настройки Word.")?
+                self.check_origin(&current)?;
+                for image in job.images.values() {
+                    if digest(&storage::read(&image.path, storage::MAX_IMAGE).map_err(message)?)
+                        != image.sha256
+                    {
+                        return Err("Изображение изменилось. Повторите выпуск.".into());
+                    }
+                }
+                job.binary.ok_or_else(|| "Проверьте настройки Word.".into())
+            })?
         } else {
             self.preview()?.into_bytes()
         };
