@@ -18,6 +18,8 @@ jobs:
       CARGO_PROFILE_TEST_DEBUG: "0"
       CARGO_INCREMENTAL: "0"
       PYTHONUTF8: "1"
+      AVALONIA_TELEMETRY_OPTOUT: "1"
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
       RDGEN_PILOT_VERSION: "0.1.0.${{ github.run_number }}"
     defaults:
       run:
