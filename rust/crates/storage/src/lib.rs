@@ -128,6 +128,63 @@ pub enum Status {
     Completed(Box<Manifest>),
 }
 
+/// Locate the last journal entry for a card, including a job whose response
+/// was lost. Do not trust a recorded success without checking its artifacts.
+/// Direct lookups remain constant-time even in a long-lived workspace.
+pub fn document_status(doc_id: &str, request_id: Option<&str>) -> Result<Option<(String, Status)>> {
+    let root = checked(ROOT)?;
+    if !root.try_exists()? {
+        return Ok(None);
+    }
+    let mut candidates = Vec::new();
+    if let Some(id) = request_id {
+        let path = journal(id);
+        if checked(&path)?.try_exists()? {
+            candidates.push((None, path));
+        }
+    } else {
+        for entry in fs::read_dir(root)? {
+            let item = entry?;
+            let name = item.file_name();
+            let Some(name) = name.to_str().filter(|name| {
+                name.strip_suffix(".json").is_some_and(|stem| {
+                    stem.len() == 64 && stem.bytes().all(|b| b.is_ascii_hexdigit())
+                })
+            }) else {
+                continue;
+            };
+            if candidates.len() >= 8192 {
+                return Err(Error::Limit);
+            }
+            let path = format!("{ROOT}/{name}");
+            let time = checked(&path)?.metadata()?.modified()?;
+            candidates.push((Some(time), path));
+        }
+        candidates.sort_unstable();
+    }
+    let mut budget = 32 * 1024 * 1024_usize;
+    for (_, path) in candidates.into_iter().rev() {
+        let bytes = read(&path, 1024 * 1024)?;
+        budget = budget.checked_sub(bytes.len()).ok_or(Error::Limit)?;
+        let rec: Record = serde_json::from_slice(&bytes)?;
+        let m = rec.manifest;
+        if m.doc_id != doc_id {
+            continue;
+        }
+        if journal(&m.request_id) != path || request_id.is_some_and(|id| id != m.request_id) {
+            return Err(Error::Damaged);
+        }
+        let state = status(&m.request_id, &m.fingerprint)?;
+        if let Status::Completed(ref verified) = state
+            && verified.doc_id != doc_id
+        {
+            return Err(Error::Damaged);
+        }
+        return Ok(Some((m.request_id, state)));
+    }
+    Ok(None)
+}
+
 pub fn status(id: &str, fingerprint: &str) -> Result<Status> {
     let file = journal(id);
     if !checked(&file)?.try_exists()? {
@@ -153,6 +210,14 @@ pub fn status(id: &str, fingerprint: &str) -> Result<Status> {
             return Ok(Status::Pending);
         }
         old.verify()?;
+    } else if md.path.starts_with("docs/") {
+        // First save has neither a previous version nor a release folder.
+        // A crash after the no-clobber rename is recoverable by checking
+        // the Markdown digest already present in the pending journal.
+        check_first_save(&m, md)?;
+        if rec.state == "pending" && !checked(&md.path)?.try_exists()? {
+            return Ok(Status::Pending);
+        }
     } else {
         let (dir, _) = md.path.rsplit_once('/').ok_or(Error::Damaged)?;
         if !checked(dir)?.try_exists()? && rec.state == "pending" {
@@ -171,6 +236,18 @@ pub fn status(id: &str, fingerprint: &str) -> Result<Status> {
     Ok(Status::Completed(Box::new(m)))
 }
 
+fn check_first_save(m: &Manifest, md: &Artifact) -> Result<()> {
+    if !safe_name(&m.doc_id)
+        || md.path != format!("docs/{}.md", m.doc_id)
+        || m.files.len() != 1
+        || !m.images.is_empty()
+        || m.template != "draft"
+    {
+        return Err(Error::Damaged);
+    }
+    Ok(())
+}
+
 pub fn backup_path(id: &str) -> String {
     format!("{ROOT}/{}.before.md", digest(id.as_bytes()))
 }
@@ -187,6 +264,17 @@ pub struct Publication<'a> {
 
 impl Writer {
     pub fn acquire() -> Result<Self> {
+        Self::acquire_for(Duration::from_secs(5))
+    }
+
+    /// The first process seeds two databases and 113 Obsidian files while it
+    /// owns this lock. Allow a concurrent initializer to wait for that work
+    /// without extending the wait for interactive publishers.
+    pub fn acquire_for_initialization() -> Result<Self> {
+        Self::acquire_for(Duration::from_secs(20))
+    }
+
+    fn acquire_for(wait: Duration) -> Result<Self> {
         fs::create_dir_all(checked(ROOT)?)?;
         let lock = File::options()
             .create(true)
@@ -196,7 +284,7 @@ impl Writer {
             .open(checked(&format!("{ROOT}/writer.lock"))?)?;
         // Never block a GUI worker indefinitely behind another editor.
         // This bounds advisory contention, not the OS network driver's I/O.
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + wait;
         loop {
             match lock.try_lock() {
                 Ok(()) => return Ok(Self { _lock: lock }),
@@ -228,6 +316,12 @@ impl Writer {
         record("pending", m)?;
         let result = if let Some(old) = &m.backup {
             self.update(&job, old, md, recheck)
+        } else if md.path.starts_with("docs/") {
+            check_first_save(m, md)?;
+            if job.input.is_some() {
+                return Err(Error::Path);
+            }
+            recheck().and_then(|()| self.create_document(&m.doc_id, job.md).map(|_| ()))
         } else {
             self.create(&job, md, recheck)
         };

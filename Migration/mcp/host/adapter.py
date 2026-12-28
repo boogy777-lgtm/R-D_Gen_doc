@@ -1,6 +1,7 @@
 """Line-preserving stdio tap and deterministic loopback provider. Only synthetic pilot data."""
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -31,7 +32,10 @@ def forward(trace, binary, workspace):
                         apps=params["capabilities"].get("extensions", {}).get("io.modelcontextprotocol/ui"),
                     )
                 if method == "tools/call":
-                    fields.update(tool=params["name"], section=params.get("arguments", {}).get("section"))
+                    args = params.get("arguments", {})
+                    fields.update(tool=params["name"], section=args.get("section"), server_pid=child.pid)
+                    if params["name"] in ("rdgen_propose", "rdgen_preview", "rdgen_submit"):
+                        fields.update(mode=args.get("mode"), change_ids=[c["id"] for c in args["changes"]])
                 if method == "resources/read":
                     fields.update(uri=params.get("uri"))
                 if "id" in data:
@@ -42,6 +46,12 @@ def forward(trace, binary, workspace):
                 fields = pending.pop(data["id"], {})
                 result = data.get("result") or {}
                 fields.update(response_bytes=len(line), error="error" in data or bool(result.get("isError")))
+                if fields.get("tool") in ("rdgen_view", "rdgen_preview", "rdgen_submit", "rdgen_status") and not fields["error"]:
+                    payload = result.get("structuredContent") or json.loads(result["content"][0]["text"])
+                    if fields["tool"] == "rdgen_view":
+                        fields["proposal_ids"] = [c["id"] for c in payload.get("proposals", [])]
+                    else:
+                        fields.update(state=payload.get("state"), phase=payload.get("phase"))
                 if "tools" in result:
                     fields["tools"] = [t["name"] for t in result["tools"]]
                 if "contents" in result:
@@ -75,12 +85,22 @@ class Provider(BaseHTTPRequestHandler):
         messages = request.get("messages", [])
         results = [m for m in messages if m["role"] == "tool"]
         name = next((n for n in names if n.endswith("rdgen_open")), None)
-        call = bool(name and not results)
+        arguments = {"document": "ST-001", "section": "4.1"}
+        if results:
+            propose = next((n for n in names if n.endswith("rdgen_propose")), None)
+            match = re.search(r'"session"\s*:\s*"([0-9a-f]{32})"', str(results[0].get("content")))
+            name = propose if match and len(results) == 1 else None
+            if name:
+                arguments = {"session": match[1], "changes": [
+                    {"id": "s4.1", "value": "Проверить комплектность по ведомости и указать редакцию каждого документа."},
+                    {"id": "meta.title", "value": "Контроль комплекта документации"},
+                ]}
+        call = bool(name)
         delta = {"role": "assistant", "content": "ST-001 · Проверка комплекта документации"}
         if call:
-            args = json.dumps({"document": "ST-001", "section": "4.1"})
+            args = json.dumps(arguments)
             delta = {"role": "assistant", "tool_calls": [
-                {"index": 0, "id": "call_open_1", "type": "function",
+                {"index": 0, "id": f"call_demo_{len(results)}", "type": "function",
                  "function": {"name": name, "arguments": args}}
             ]}
         finish = "tool_calls" if call else "stop"
@@ -89,7 +109,7 @@ class Provider(BaseHTTPRequestHandler):
             rdgen_tools=names, schema_bytes=len(json.dumps([t for t in tools if t["function"]["name"] in names]).encode()),
             tool_results=len(results), has_body="Сверить состав комплекта" in text,
             has_html="<!doctype html" in text.lower(), has_uri="ui://rdgen/editor" in text,
-            has_meta="mcpApp" in text, has_structured="structuredContent" in text, finish=finish)
+            has_meta="mcpApp" in text, has_structured="structuredContent" in text, finish=finish, requested_tool=name)
         stream = request.get("stream")
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream" if stream else "application/json")

@@ -41,14 +41,7 @@ struct Watch {
 }
 
 fn read() -> Update {
-    let mut report = obsidian::inspect().map_err(|e| e.to_string())?;
-    if !storage::checked("docs/_справочники")
-        .map_err(|e| e.to_string())?
-        .exists()
-    {
-        report.catalogs = obsidian::defaults().map_err(|e| e.to_string())?;
-    }
-    Ok(report)
+    obsidian::inspect_with_defaults().map_err(|e| e.to_string())
 }
 
 fn worker(requests: Receiver<String>, updates: Sender<Update>, wake: Waker, root: String) {
@@ -136,12 +129,7 @@ impl References {
     /// Use the same parent code for the dependent picker and the document number.
     /// A saved department can be a Russian label or a legacy short code.
     pub(super) fn department_code(&self, name: &str) -> Option<&str> {
-        let name = name.trim().to_uppercase();
-        self.rows
-            .get("departments")?
-            .iter()
-            .find(|r| r.label.to_uppercase() == name || r.code.to_uppercase() == name)
-            .map(|r| r.parent.as_deref().unwrap_or(&r.code))
+        obsidian::department_code(&self.rows, name)
     }
 
     pub(super) fn sync(&mut self) {

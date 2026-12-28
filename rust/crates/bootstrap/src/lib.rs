@@ -61,7 +61,7 @@ fn database(name: &'static str) -> Result<std::path::PathBuf, Error> {
 /// Serialize the complete sequence with all publishers. No completion flag:
 /// following interruption the next scan derives missing work from durable data.
 pub fn initialize() -> Result<Report, Error> {
-    let writer = Writer::acquire()?;
+    let writer = Writer::acquire_for_initialization()?;
     let template = database(TEMPLATE)?;
     let recovery = database(RECOVERY)?;
     let seed = draft_db::bootstrap(&template).map_err(|e| Error::Database(TEMPLATE, e))?;
@@ -73,4 +73,14 @@ pub fn initialize() -> Result<Report, Error> {
         recovery_created,
         vault,
     })
+}
+
+/// Check an already initialized workspace without opening a writer, seeding
+/// catalogs or repairing damage. The caller chooses when writes are allowed.
+pub fn verify_existing() -> Result<(), Error> {
+    let template = database(TEMPLATE)?;
+    let recovery = database(RECOVERY)?;
+    draft_db::inspect(&template).map_err(|e| Error::Database(TEMPLATE, e))?;
+    draft_db::recovery::verify_read_only(&recovery).map_err(|e| Error::Database(RECOVERY, e))?;
+    Ok(())
 }

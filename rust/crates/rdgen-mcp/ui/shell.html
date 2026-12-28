@@ -15,18 +15,114 @@
   <button id="open" hidden>Открыть</button>
 </header>
 <p id="status" role="status">Подключение к хосту…</p>
-<main id="viewer" hidden>
-  <nav aria-label="Содержание">
-    <h3>Разделы</h3>
-    <div id="tree"></div>
-    <button id="more" hidden>Ещё разделы</button>
-  </nav>
-  <article>
-    <h2 id="heading"></h2>
-    <pre id="body"></pre>
-    <p id="missing"></p>
-  </article>
-</main>
+<div id="workspace">
+  <div id="tabs" role="group" aria-label="Режим работы" hidden>
+    <button id="tab-documents">Документы</button>
+    <button id="tab-viewer">Редактирование</button>
+    <button id="tab-checks">Проверка и выпуск</button>
+  </div>
+  <div id="conflict" class="notice" hidden>
+    <p>Проверьте версию на диске. Запись старой версии заблокирована.</p>
+    <button id="compare">Сравнить с диском</button>
+    <div id="versions"></div>
+    <button id="discard-version" hidden>Открыть файл с диска и сбросить мои правки</button>
+  </div>
+  <div id="documents" class="panel" hidden>
+    <aside id="discard" class="notice" hidden>
+      <p id="discard-text"></p>
+      <button id="discard-no">Отмена</button>
+      <button id="discard-yes">Открыть и сбросить</button>
+    </aside>
+    <details>
+      <summary>Создать из шаблона</summary>
+      <div class="columns">
+        <label>Тип документа<select id="kind"></select></label>
+        <label>Шаблон<select id="template"></select></label>
+      </div>
+      <div class="line"><input id="code" maxlength="160" required placeholder="Шифр документа" aria-label="Шифр документа">
+        <button id="create" class="primary">Создать</button></div>
+    </details>
+    <div class="line">
+      <input id="find" type="search" maxlength="160" placeholder="Поиск по документам" aria-label="Поиск по документам">
+      <button id="search">Найти</button>
+    </div>
+    <div id="documents-list"></div>
+    <button id="more-documents" hidden>Ещё документы</button>
+  </div>
+  <div id="viewer" hidden>
+    <div class="line toolbar">
+      <button id="outline">Разделы</button>
+      <button id="properties">Реквизиты</button>
+      <button id="suggestions">Предложения</button>
+      <small id="dirty"></small>
+    </div>
+    <div id="missing" class="notice" hidden></div>
+    <main id="editing">
+      <nav aria-label="Содержание">
+        <input id="filter" type="search" aria-label="Фильтр разделов" placeholder="Найти раздел">
+        <div id="tree"></div>
+        <button id="more" hidden>Ещё разделы</button>
+      </nav>
+      <article>
+        <h2 id="heading"></h2>
+        <textarea id="body" rows="6" maxlength="64000" aria-label="Текст раздела" spellcheck="false"></textarea>
+        <div class="line">
+          <button id="ask">Обсудить с ИИ</button>
+          <button id="markdown">Markdown</button>
+          <button id="undo" hidden>Сбросить правку</button>
+        </div>
+        <div id="suggested" hidden></div>
+        <div id="discussion" hidden>
+          <label>Вопрос к выделенному фрагменту<textarea rows="2" id="question" maxlength="600"></textarea></label>
+          <label>Запрос для чата<textarea rows="6" id="packet" readonly></textarea></label>
+          <p id="delivery" role="status"></p>
+          <div class="line">
+            <button id="send" class="primary">Отправить в чат</button>
+            <button id="context" title="Передать к следующему сообщению без запуска модели">В контекст</button>
+            <button id="copy">Выделить запрос</button>
+            <button id="cancel-question">Закрыть</button>
+          </div>
+        </div>
+      </article>
+    </main>
+    <div class="panel" id="metadata" hidden>
+      <p>Обязательные поля отмечены звёздочкой.</p>
+      <div class="columns" id="fields"></div>
+      <section id="revision"></section>
+    </div>
+    <div class="panel" id="review" hidden>
+      <div class="line"><h2>Правки для рассмотрения</h2><button id="refresh">Обновить</button></div>
+      <p>Принятые правки остаются в карточке до сохранения черновика.</p>
+      <div id="proposals"></div>
+    </div>
+  </div>
+  <div id="checks" class="panel" hidden>
+    <h2>Проверка документа</h2>
+    <div id="diff"></div>
+    <div class="line">
+      <button id="preview-save">Проверить черновик</button>
+      <button id="preview-release">Проверить выпуск</button>
+    </div>
+    <p id="release-help"></p>
+    <section id="preview" hidden>
+      <h3 id="preview-title"></h3>
+      <p id="validation"></p>
+      <div id="targets"></div>
+      <details id="render">
+        <summary>Просмотреть Markdown</summary>
+        <pre id="source"></pre>
+        <button id="next-part" hidden>Далее</button>
+      </details>
+      <p>Подтвердите операцию в отдельном окне на компьютере с сервером.</p>
+      <button class="primary" id="submit"></button>
+    </section>
+    <section id="jobs">
+      <div class="line"><h3>Последнее задание</h3><button id="status-refresh">Уточнить статус</button></div>
+      <p id="progress" role="status"></p>
+      <div id="files"></div>
+    </section>
+  </div>
+</div>
 <!--bundle-->
 </body>
 </html>

@@ -17,6 +17,7 @@ export OPENCODE_SERVER_PASSWORD="$(python3 -c 'import secrets;print(secrets.toke
 export LP_NUM_THREADS=3 RAYON_NUM_THREADS=3
 workspace="$HOME/project"
 mkdir -p "$workspace/docs" "$XDG_CONFIG_HOME/opencode"
+"$(dirname "$server")/rdgen" init --workspace "$workspace" > "$HOME/init.json"
 cp "$here/../ST-001.md" "$workspace/docs/"
 engine="$XDG_STATE_HOME/co.anomaly.opencode/browser-engine"
 mkdir -p "$engine"
@@ -53,6 +54,9 @@ timeout 60s "$cli" run --server "$url" -m offline/rdgen-lab --format json --titl
    'Открой стандарт ST-001. Покажи незаполненные поля и предложи правку раздела 4.1' > "$HOME/run.jsonl"
 session=$(head -1 "$HOME/run.jsonl" | jq -er .sessionID)
 grep -q 'ui://rdgen/editor' "$HOME/run.jsonl"
+if grep -q 'rdgen_propose' "$proof/stdio.jsonl"; then
+  grep -q '"tool": "rdgen_propose".*"error": false' "$proof/stdio.jsonl"
+fi
 "$desktop" --server "$url" --session "$session" --directory "$workspace" --size 1540x1040 >"$HOME/desktop.log" 2>&1 & gui=$!
 for i in {1..18}; do
   sleep 2
@@ -67,3 +71,7 @@ if ! grep -q '"tool": "rdgen_view".*"error": false' "$proof/stdio.jsonl"; then
   exit 1
 fi
 python3 "$here/interact.py" "$proof"
+
+if [[ "${RDGEN_PUBLISH_TEST:-}" == 1 ]]; then
+  python3 "$here/publish.py" "$proof" "$(dirname "$server")/rdgen-desktop"
+fi

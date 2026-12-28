@@ -136,3 +136,74 @@ fn versioned_session_and_page_in_a_real_stdio_process() {
     assert!(stale.to_string().contains("CONFLICT"));
     assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
 }
+
+#[test]
+fn proposals_and_dry_run_never_write_or_grant_consent() {
+    let dir = workspace();
+    let mut c = Client::start(dir.path(), Some(MIME));
+    let open = c.read("rdgen_open", json!({"document":"ST-001"}));
+    let session = &open["session"];
+    let edits = json!([{"id":"s4.1","value":"Изменённый пункт"},{"id":"meta.title","value":"Частичная приёмка"}]);
+    let offer = c.read("rdgen_propose", json!({"session":session,"changes":edits}));
+    assert_eq!(offer["proposed"], 2);
+    let params = json!({"session":session,"section":"4.1"});
+    let page = c.call("rdgen_view", params);
+    assert_eq!(page["result"]["structuredContent"]["proposals"], edits);
+    let mut save = json!({"session":session,"mode":"save","changes":[edits[0]]});
+    let preview = c.call("rdgen_preview", save.clone());
+    let result = &preview["result"]["structuredContent"];
+    assert_eq!(result["state"], "dry_run", "{preview}");
+    let rendered = result["markdown"].as_str().unwrap();
+    assert!(rendered.contains("Изменённый пункт") && !rendered.contains("Частичная приёмка"));
+    save["request_id"] = result["request_id"].clone();
+    let mut forged = save.clone();
+    forged["approved"] = json!(true);
+    assert_eq!(c.call("rdgen_submit", forged)["result"]["isError"], true);
+    let mut altered = save.clone();
+    altered["changes"] = edits;
+    assert_eq!(c.call("rdgen_submit", altered)["result"]["isError"], true);
+    assert!(
+        c.call("rdgen_submit", save.clone())
+            .to_string()
+            .contains("WORKSPACE_ERROR")
+    );
+    let db = dir.path().join("template.db");
+    fs::write(&db, "broken").unwrap();
+    assert!(
+        c.call("rdgen_submit", save)
+            .to_string()
+            .contains("WORKSPACE_ERROR")
+    );
+    assert_eq!(fs::read_to_string(db).unwrap(), "broken");
+    assert!(!dir.path().join(".rdgen-state").exists());
+    assert_eq!(
+        fs::read_to_string(dir.path().join("docs/ST-001.md")).unwrap(),
+        ST
+    );
+    assert!(!dir.path().join("out").exists());
+}
+
+#[test]
+fn read_only_creation_and_search_across_all_profiles() {
+    let dir = workspace();
+    let mut c = Client::start(dir.path(), Some(MIME));
+    let list = c.call("rdgen_documents", json!({"search":"ST-001"}));
+    let result = &list["result"]["structuredContent"];
+    assert_eq!(result["documents"][0]["doc_id"], "ST-001", "{list}");
+    for kind in ["BP", "Policy", "ST", "PM", "WM", "Code", "Basis"] {
+        let doc = format!("{kind}-002");
+        let draft = c.read("rdgen_open", json!({"document":doc,"type":kind}));
+        assert_eq!(draft["is_new"], true);
+        let page = c.call("rdgen_view", json!({"session":draft["session"]}));
+        let body = &page["result"]["structuredContent"];
+        assert_eq!(body["type"], kind);
+        assert!(
+            body["missing"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("meta.title"))
+        );
+        assert!(!dir.path().join(format!("docs/{doc}.md")).exists());
+    }
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+}

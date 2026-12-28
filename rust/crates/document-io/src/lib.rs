@@ -47,7 +47,7 @@ pub mod templates;
 use templates::Catalog;
 pub use templates::load as template;
 
-fn etag(data: &[u8], template: &Catalog) -> String {
+pub fn etag(data: &[u8], template: &Catalog) -> String {
     let fields = serde_json::to_vec(catalog()).expect("field catalogue");
     let key = format!(
         "rdgen-md-v1:{}:{}:{}",
@@ -104,6 +104,8 @@ pub enum Target<'a> {
     Draft(&'a str),
     Release(&'a str),
     Update,
+    /// First native save for a new form. Never replace an existing document.
+    Create,
 }
 
 pub struct Prepared<'a> {
@@ -116,6 +118,10 @@ pub struct Prepared<'a> {
 }
 
 impl Prepared<'_> {
+    pub fn markdown(&self) -> &str {
+        &self.text
+    }
+
     pub fn publish(&self, writer: &Writer) -> Result<()> {
         let job = Publication {
             manifest: &self.manifest,
@@ -197,7 +203,7 @@ pub fn prepare<'a>(
     let draft = matches!(target, Target::Draft(_));
     let dir = match target {
         Target::Draft(dir) | Target::Release(dir) => Some(dir),
-        Target::Update => None,
+        Target::Update | Target::Create => None,
     };
     let mut label = String::new();
     let mut exporter = if release {
@@ -223,6 +229,16 @@ pub fn prepare<'a>(
             return Err(storage::Error::Conflict.into());
         }
         (format!("{dir}/{}.md", doc.doc_id()), None)
+    } else if matches!(target, Target::Create) {
+        let path = format!("docs/{}.md", doc.doc_id());
+        if input.is_some()
+            || storage::checked(&path)?
+                .try_exists()
+                .map_err(storage::Error::from)?
+        {
+            return Err(storage::Error::Conflict.into());
+        }
+        (path, None)
     } else {
         let source = input.as_ref().ok_or(storage::Error::Path)?;
         (

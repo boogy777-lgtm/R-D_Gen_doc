@@ -1,4 +1,5 @@
 //! One stdio process owns exactly one workspace and one MCP connection.
+mod approval;
 mod editor;
 mod registry;
 

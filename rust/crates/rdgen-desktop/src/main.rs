@@ -5,6 +5,7 @@
 mod brand;
 #[cfg(test)]
 mod checksum;
+mod confirm;
 mod desktop;
 mod documents;
 use document_io::workspace;
@@ -139,6 +140,9 @@ impl Gallery {
 }
 
 fn main() {
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--confirm-mcp")) {
+        return confirm::run();
+    }
     #[cfg(windows)]
     rune::set_app_icon_resource(1);
     if std::env::var_os("RDGEN_GALLERY").as_deref() != Some(std::ffi::OsStr::new("1")) {

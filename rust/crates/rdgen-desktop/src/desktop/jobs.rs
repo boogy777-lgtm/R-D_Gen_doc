@@ -14,7 +14,7 @@ pub(super) enum Read {
 
 enum Source {
     Form(Box<Workspace>),
-    Row(Saved),
+    Row(Box<Saved>),
 }
 
 impl Source {
@@ -222,7 +222,7 @@ impl State {
     fn export_source(&self, selected: Option<Saved>) -> Source {
         match selected {
             None => Source::Form(Box::new(self.workspace.clone())),
-            Some(row) => Source::Row(row),
+            Some(row) => Source::Row(Box::new(row)),
         }
     }
 
