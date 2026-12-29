@@ -14,7 +14,7 @@ document-io = { path = "../document-io" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 apple-kit = { path = "../apple-kit" }
-rune.workspace = true
+rune = { workspace = true, features = ["ico"] }
 
 [target.'cfg(windows)'.dependencies]
 rune = { workspace = true, features = ["native-file-dialog"] }

@@ -1,6 +1,6 @@
 use super::{Action, State, files, form};
 use apple_kit::{self as ui, Button, ButtonVariant, Dialog, Kit, Switch};
-use rune::{Cx, El, Tx, col, row, text};
+use rune::{Cx, El, TextStyle, Tx, col, el, row, text};
 
 const TABS: [&str; 4] = ["Документ", "Настройки", "Документы", "Markdown"];
 
@@ -131,48 +131,30 @@ pub(super) fn render(s: &State, cx: &mut Cx<State>) -> El {
         };
         return ui::root(
             col().w_full().h_full().padding(36.).gap(12.).fill(k.c.page)
-            .child(s.brand.logo(160.))
+            .child(s.brand.mark())
             .child(text(heading).font(k.ty.ui_medium).color(k.c.text_base))
             .child(text(description).wrap().w_full().role(if state.is_err() { "alert" } else { "status" }).color(k.c.text_base))
             .child(text(if state.is_err() { "Устраните причину и перезапустите редактор. Для выбора другой папки укажите --workspace." } else { "" }).wrap().color(k.c.text_muted)),
             Vec::new(),
         );
     }
-    let doc = s.workspace.document();
     let mut layer = Vec::new();
     discard(s, k, &mut layer);
     super::dialogs::show(s, k, &mut layer);
-    let status = if s.dirty() {
-        "изменён"
-    } else if s.workspace.path().is_none() {
-        "новый"
-    } else {
-        "сохранён"
-    };
-    let title = format!("{}   ·   Ред. {}", doc.doc_id(), doc.revision());
-    let toolbar = ui::toolbar("Документ")
-        .h(34.)
-        .child(s.brand.logo(160.))
-        .child(
-            text(&title)
-                .help_when_truncated(&title)
-                .font(k.ty.ui_medium)
-                .color(k.c.text_base)
-                .truncate_fade()
-                .min_w(0.)
-                .grow(1.),
-        )
-        .child(text(status).color(k.c.text_muted).font(k.ty.text_small));
+    let height = cx.window_size().1;
     let controls = (dark, s.tab == 2, s.job.is_some(), s.release.is_some());
-    let toolbar = toolbar.child(rune::memo("editor-buttons", controls, || buttons(s, k)));
-    let tabs = rune::memo("editor-tabs", (dark, s.tab, s.job.is_some()), || {
-        tab_strip(s, k, dark)
+    let toolbar = rune::memo("editor-buttons", controls, || buttons(s, k));
+    let tabs = rune::memo("editor-tabs", (dark, s.tab), || {
+        ui::tabs(k, &TABS, s.tab, "content", |s: &mut State, i, _| {
+            s.set_tab(i)
+        })
+        .key("tabs")
     });
     let page = match s.tab {
         0 => form::document(s, k),
         1 => form::settings(s, k, &mut layer),
         2 => files::render(s, k, &mut layer),
-        _ => preview(s, k, cx.window_size().1),
+        _ => preview(s, k, height),
     };
     let (message, error) = match &s.message {
         Err(err) => (err.as_str(), true),
@@ -194,66 +176,175 @@ pub(super) fn render(s: &State, cx: &mut Cx<State>) -> El {
     let body = col()
         .w_full()
         .h_full()
-        .gap(14.)
-        .padding(18.)
         .fill(k.c.page)
+        .child(rune::memo("brand-strip", dark, || brand_strip(s, k)))
         .child(toolbar)
-        .child(tabs)
         .child(
             col()
                 .w_full()
+                .px(8.)
+                .py(4.)
+                .gap(4.)
                 .grow(1.)
                 .min_h(0.)
+                .child(document_header(s, k, height < 680.))
+                .child(tabs)
                 .child(
-                    page.key(format!("page-{}", s.tab))
+                    col()
+                        .key("content")
+                        .role("tabpanel")
+                        .label(TABS[s.tab])
                         .w_full()
                         .grow(1.)
-                        .min_h(0.),
-                )
-                .key("content")
-                .w_full()
-                .role("tabpanel")
-                .label(TABS[s.tab])
-                .grow(1.)
-                .min_h(0.),
+                        .min_h(0.)
+                        .child(
+                            page.key(format!("page-{}", s.tab))
+                                .w_full()
+                                .grow(1.)
+                                .min_h(0.),
+                        ),
+                ),
         )
         .child(
-            text(message)
-                .wrap()
+            row()
                 .w_full()
-                .font(k.ty.text_small)
-                .role(if error { "alert" } else { "status" })
-                .color(if error { k.c.danger.fg } else { k.c.text_muted }),
+                .px(8.)
+                .py(4.)
+                .fill(k.c.layer_02)
+                .border_sides([1., 0., 0., 0.], k.c.border_muted)
+                .child(
+                    text(message)
+                        .wrap()
+                        .w_full()
+                        .font(k.ty.text_xsmall)
+                        .role(if error { "alert" } else { "status" })
+                        .color(if error { k.c.danger.fg } else { k.c.text_base }),
+                ),
         );
     ui::root(body, layer)
 }
 
-fn buttons(s: &State, k: &Kit) -> El {
-    let mut group = row().gap(12.).center_y().child(
-        Button::new("Файл")
-            .help("Открыть Markdown или экспортировать копию")
-            .disabled(s.job.is_some())
-            .on_press(|s: &mut State| s.dialog = Some(super::dialogs::Sheet::File))
-            .build(k)
-            .key("file"),
-    );
-    group = group.child(
-        Button::new("О программе")
-            .variant(ButtonVariant::Ghost)
-            .shortcut("F1")
-            .on_press(|s: &mut State| s.dialog = Some(super::dialogs::Sheet::About))
-            .build(k)
-            .key("about"),
-    );
-    if s.release.is_some() {
-        group = group.child(
-            Button::new("Выпуск")
-                .help("Путь к последнему выпуску и папка с файлами")
-                .on_press(|s: &mut State| s.dialog = Some(super::dialogs::Sheet::Release))
+fn brand_strip(s: &State, k: &Kit) -> El {
+    let dark = k.dark;
+    row()
+        .w_full()
+        .h(36.)
+        .px(12.)
+        .gap(12.)
+        .center_y()
+        .fill(k.c.layer_01)
+        .border_sides([0., 0., 1., 0.], k.c.border_muted)
+        .child(s.brand.logo(160.).help("Burservis"))
+        .child(
+            text("Генератор документации")
+                .font(k.ty.body_medium)
+                .color(k.c.text_muted)
+                .grow(1.),
+        )
+        .child(
+            Switch::new(dark)
+                .label("Тёмная тема")
+                .on_toggle(move |s: &mut State| s.override_dark = Some(!dark))
                 .build(k)
-                .key("release"),
-        );
+                .key("dark"),
+        )
+}
+
+// On short windows keep the revision beside the document, leaving room for the LRI fields.
+fn document_header(s: &State, k: &Kit, compact: bool) -> El {
+    let doc = s.workspace.document();
+    let status = if s.dirty() {
+        "изменён"
+    } else if s.workspace.path().is_none() {
+        "новый"
+    } else {
+        "сохранён"
+    };
+    let revision = doc.change_log().last().map_or_else(
+        || "Нет записей в ЛРИ".to_owned(),
+        |last| format!("№ {} от {}", last.revision, last.date),
+    );
+    let badge = row()
+        .key("revision")
+        .gap(8.)
+        .center_y()
+        .child(
+            row().fill(k.c.bg_accent).radius(12.).px(10.).py(4.).child(
+                text("Последняя редакция")
+                    .font(TextStyle::new(12., 600.))
+                    .color(k.c.submit_fg),
+            ),
+        )
+        .child(text(revision).font(k.ty.ui_medium).color(k.c.text_accent));
+    let code = format!("Документ №{}", doc.doc_id());
+    let title = doc.title();
+    let header = row()
+        .key("document-header")
+        .w_full()
+        .h(36.)
+        .center_y()
+        .gap(16.)
+        .px(12.)
+        .fill(k.c.hover)
+        .border(1., k.c.border_active)
+        .radius(k.radius.md)
+        .child(
+            text(&code)
+                .help_when_truncated(&code)
+                .role("heading")
+                .font(TextStyle::new(16., 700.))
+                .color(k.c.text_accent)
+                .max_w(if compact { 320. } else { 460. })
+                .truncate(),
+        )
+        .child(
+            text(title)
+                .help_when_truncated(title)
+                .color(k.c.text_strong)
+                .font(TextStyle::new(16., 400.))
+                .truncate()
+                .min_w(0.)
+                .grow(1.),
+        )
+        .child(text(status).color(k.c.text_strong).font(k.ty.text_small));
+    if compact {
+        header.child(badge)
+    } else {
+        col()
+            .w_full()
+            .gap(4.)
+            .child(
+                badge
+                    .w_full()
+                    .px(12.)
+                    .py(6.)
+                    .radius(k.radius.md)
+                    .fill(if k.dark {
+                        k.c.layer_01
+                    } else {
+                        rune::Color::srgb(0xFFF7ED)
+                    })
+                    .border_sides([0., 0., 1., 0.], k.c.bg_accent),
+            )
+            .child(header)
     }
+}
+
+fn buttons(s: &State, k: &Kit) -> El {
+    let mut group = ui::toolbar("Документ")
+        .gap(8.)
+        .px(8.)
+        .py(4.)
+        .fill(k.c.layer_01)
+        .border_sides([0., 0., 1., 0.], k.c.border_muted)
+        .child(
+            Button::new("Файл")
+                .help("Открыть Markdown или экспортировать копию")
+                .disabled(s.job.is_some())
+                .on_press(|s: &mut State| s.dialog = Some(super::dialogs::Sheet::File))
+                .build(k)
+                .key("file"),
+        );
     if s.tab != 2 {
         group = group
             .child(
@@ -266,6 +357,14 @@ fn buttons(s: &State, k: &Kit) -> El {
                     .key("save"),
             )
             .child(
+                Button::new("Проверить поля")
+                    .disabled(s.job.is_some())
+                    .on_press(State::validate)
+                    .build(k)
+                    .key("validate"),
+            )
+            .child(el().w(1.).h(24.).mx(4.).fill(k.c.border_muted))
+            .child(
                 Button::new("Word из формы")
                     .help("Создать выпуск из текущей формы")
                     .shortcut("mod+e")
@@ -276,41 +375,20 @@ fn buttons(s: &State, k: &Kit) -> El {
                     .key("export-form"),
             );
     }
-    group
-}
-
-fn tab_strip(s: &State, k: &Kit, dark: bool) -> El {
-    let check = if s.tab == 2 {
-        text("Список файлов")
-            .font(k.ty.text_small)
-            .color(k.c.text_muted)
-            .w(133.)
-    } else {
-        Button::new("Проверить поля")
-            .disabled(s.job.is_some())
-            .on_press(State::validate)
-            .build(k)
-            .key("validate")
-    };
-    row()
-        .gap(12.)
-        .w_full()
-        .center_y()
-        .child(
-            ui::tabs(k, &TABS, s.tab, "content", |s: &mut State, i, _| {
-                s.set_tab(i)
-            })
-            .key("tabs")
-            .grow(1.)
-            .min_w(0.)
-            .flex_basis(0.),
-        )
-        .child(check)
-        .child(
-            Switch::new(dark)
-                .label("Тёмная тема")
-                .on_toggle(move |s: &mut State| s.override_dark = Some(!dark))
+    if s.release.is_some() {
+        group = group.child(
+            Button::new("Выпуск")
+                .help("Путь к последнему выпуску и папка с файлами")
+                .on_press(|s: &mut State| s.dialog = Some(super::dialogs::Sheet::Release))
                 .build(k)
-                .key("dark"),
-        )
+                .key("release"),
+        );
+    }
+    group.child(el().grow(1.)).child(
+        Button::new("О программе")
+            .shortcut("F1")
+            .on_press(|s: &mut State| s.dialog = Some(super::dialogs::Sheet::About))
+            .build(k)
+            .key("about"),
+    )
 }

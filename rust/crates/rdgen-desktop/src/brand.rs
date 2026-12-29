@@ -2,10 +2,12 @@ use rune::{El, Pixels, SurfaceFit, el};
 
 const MARK: &[u8] = include_bytes!("../../../../Assets/Burservis_B.png");
 const LOGO: &[u8] = include_bytes!("../../../../Assets/Burservis_logo_cyr_red.png");
+const OBSIDIAN: &[u8] = include_bytes!("../../../../Assets/obsidian-icon.ico");
 
 pub struct Brand {
     mark: Pixels,
     logo: Pixels,
+    obsidian: Pixels,
 }
 
 fn decode(bytes: &[u8]) -> Pixels {
@@ -17,9 +19,13 @@ fn decode(bytes: &[u8]) -> Pixels {
 
 impl Default for Brand {
     fn default() -> Self {
+        // The About link is 20 DIP wide, including on 2× displays.
+        let (w, h, rgba) = rune::raster_rgba_contain(OBSIDIAN, 40, 40, rune::ImageLimits::new())
+            .expect("embedded Obsidian icon must decode");
         Self {
             mark: decode(MARK),
             logo: decode(LOGO),
+            obsidian: Pixels::from_rgba(w, h, rgba),
         }
     }
 }
@@ -37,6 +43,11 @@ impl Brand {
         el().key("mark")
             .size(52.0, 40.4)
             .pixels_fit(&self.mark, SurfaceFit::Fit)
+    }
+
+    pub fn obsidian(&self) -> El {
+        el().size(20., 20.)
+            .pixels_fit(&self.obsidian, SurfaceFit::Fit)
     }
 }
 
@@ -61,10 +72,15 @@ mod tests {
                 &include_bytes!("../../../../Assets/Burservis_B.ico")[..],
                 "c432fa849af50632d0533b81d66a9c36a27ab2e801ada90609d2ee4a13246239",
             ),
+            (
+                OBSIDIAN,
+                "15c8bc15e2516f49c06126e14095b4bc4dbae738b218d5d543df9071b0cbbf24",
+            ),
         ] {
             assert_eq!(sha256(src), sha);
         }
         assert_eq!(brand.mark.with_rgba(|w, h, _| (w, h)), Some((130, 101)));
         assert_eq!(brand.logo.with_rgba(|w, h, _| (w, h)), Some((1293, 101)));
+        assert_eq!(brand.obsidian.with_rgba(|w, h, _| (w, h)), Some((40, 40)));
     }
 }

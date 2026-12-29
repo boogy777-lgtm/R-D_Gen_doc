@@ -179,3 +179,16 @@ fn select_replace_and_undo_rebuild_preview() {
     assert_eq!(rt.state.title.text, title);
     assert!(rt.state.preview.text.contains(&title));
 }
+
+#[test]
+fn gallery_uses_the_same_about_dialog_in_dark_mode() {
+    let mut rt = runtime();
+    click(&mut rt, "dark");
+    click(&mut rt, "about");
+    assert_eq!(rt.state.popup, Popup::About);
+    assert!(rt.find("about-logo").is_some());
+    assert!(rt.find("about-obsidian").is_some());
+    press(&mut rt, Key::Escape);
+    assert_eq!(rt.state.popup, Popup::None);
+    assert_eq!(rt.state.override_dark, Some(true));
+}

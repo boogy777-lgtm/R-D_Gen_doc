@@ -53,8 +53,8 @@ impl State {
 pub(super) fn controls(s: &State, k: &Kit) -> El {
     let mut controls = row().w_full().gap(8.).center_y().child(
         text("Markdown текущей формы")
-            .color(k.c.text_base)
-            .font(k.ty.ui_medium)
+            .color(k.c.text_accent)
+            .font(k.ty.body_medium)
             .grow(1.),
     );
     let pages = s.pages.ranges.len();

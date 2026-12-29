@@ -83,31 +83,6 @@ fn dismiss(s: &mut State, tx: &mut Tx) {
     tx.focus(back, true);
 }
 
-fn link(k: &Kit, label: &str, url: &'static str) -> El {
-    Button::new(label)
-        .variant(ButtonVariant::Ghost)
-        .help(url)
-        .on_press(move |s: &mut State, tx: &mut Tx| {
-            let failed = move |s: &mut State, tx: &mut Tx| {
-                s.message = Err(format!("Откройте ссылку в браузере · {url}"));
-                if matches!(s.dialog, Some(Sheet::About)) {
-                    dismiss(s, tx);
-                }
-            };
-            if tx
-                .open_url_then(url, move |s: &mut State, outcome, tx| {
-                    if outcome.is_err() {
-                        failed(s, tx);
-                    }
-                })
-                .is_err()
-            {
-                failed(s, tx);
-            }
-        })
-        .build(k)
-}
-
 fn show_folder(s: &mut State, tx: &mut Tx) {
     let Some(path) = &s.release else { return };
     let folder = std::env::current_dir()
@@ -164,47 +139,7 @@ pub(super) fn show(s: &State, k: &Kit, layer: &mut Vec<El>) {
             ("Настройки приложения", page, buttons)
         }
         Sheet::File => ("Файл", super::picker::page(k), row()),
-        Sheet::About => {
-            let details = col()
-                .w_full()
-                .gap(14.)
-                .child(
-                    row()
-                        .center_y()
-                        .gap(14.)
-                        .child(s.brand.mark())
-                        .child(s.brand.logo(200.)),
-                )
-                .child(
-                    text(format!(
-                        "R-D Gen Doc  {}   ·   Rust + Rune",
-                        option_env!("RDGEN_PILOT_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"))
-                    ))
-                    .font(k.ty.ui_medium)
-                    .color(k.c.text_base),
-                )
-                .child(
-                    text("Семенишин Руслан · НИОКР БурСервис")
-                        .font(k.ty.text_small)
-                        .color(k.c.text_muted),
-                )
-                .child(
-                    text(concat!(
-                        "Ctrl+1…4 — вкладки   ·   Ctrl+O — поиск   ·   Ctrl+N — создание\n",
-                        "Ctrl+S — сохранить   ·   Ctrl+E — выпуск Word   ·   F5 — обновить\n",
-                        "В списке документов Ctrl+C копирует код, Shift+F10 открывает меню."
-                    ))
-                    .font(k.ty.text_small)
-                    .color(k.c.text_muted)
-                    .wrap()
-                    .w_full(),
-                );
-            let actions = row()
-                .gap(8.)
-                .child(link(k, "НИОКР БурСервис", "https://www.burservis.ru/niokr"))
-                .child(link(k, "Obsidian", "https://obsidian.md"));
-            ("Генератор документации", details, actions)
-        }
+        Sheet::About => return super::about::show(&s.brand, &s.light, layer, dismiss),
         Sheet::Release => {
             let Some(path) = &s.release else { return };
             let details = col()

@@ -10,7 +10,7 @@ mod documents;
 use document_io::workspace;
 
 use apple_kit::{
-    self as ui, Button, ButtonVariant, Checkbox, Dialog, Kit, Popover, Switch, Tree, TreeModel,
+    self as ui, Button, ButtonVariant, Checkbox, Dialog, Kit, Switch, Tree, TreeModel,
 };
 use documents::Documents;
 use rune::{AppSpec, Cx, El, TextEdit, Tx, col, el, row, text};
@@ -173,33 +173,16 @@ fn view(s: &Gallery, cx: &mut Cx<Gallery>) -> El {
     let dark = s.override_dark.unwrap_or_else(|| cx.system_dark());
     let k = if dark { &s.dark } else { &s.light };
     let mut layer = vec![];
-    let about = Popover::new("about")
-        .trigger(
-            text("О программе")
-                .font(k.ty.ui_medium)
-                .color(k.c.text_accent),
-        )
-        .title("Генератор документации")
-        .child(
-            row()
-                .center_y()
-                .gap(12.0)
-                .child(s.brand.mark())
-                .child(s.brand.logo(200.0)),
-        )
-        .open(s.popup == Popup::About)
-        .on_close(|s: &mut Gallery| s.popup = Popup::None)
-        .build(k, &mut layer)
-        .focusable(true)
-        .role("button")
-        .label("О программе")
-        .on_press(|s: &mut Gallery| {
-            s.popup = if s.popup == Popup::About {
-                Popup::None
-            } else {
-                Popup::About
-            }
+    if s.popup == Popup::About {
+        desktop::about::show(&s.brand, &s.light, &mut layer, |s: &mut Gallery, tx| {
+            s.popup = Popup::None;
+            tx.focus("about", true);
         });
+    }
+    let about = Button::new("О программе")
+        .on_press(|s: &mut Gallery| s.popup = Popup::About)
+        .build(k)
+        .key("about");
     let tools = ui::toolbar("Галерея")
         .child(s.brand.logo(160.0))
         .child(

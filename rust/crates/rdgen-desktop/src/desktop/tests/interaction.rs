@@ -632,3 +632,92 @@ fn unchanged_panels_reuse_rune_elements_but_edits_and_tree_toggles_remain_visibl
     assert!(shows_child(&rt));
     assert!(rt.stale_memo_reuses().is_empty());
 }
+
+#[test]
+fn about_preserves_original_layout_links_and_default_action() {
+    let mut rt = runtime();
+    key(&mut rt, Key::Function(1));
+    let elements = rt.elements();
+    let control = |id: &str| {
+        elements
+            .iter()
+            .find(|e| e.key.as_deref() == Some(id))
+            .unwrap_or_else(|| panic!("missing {id}"))
+    };
+    let [x, y, w, h] = control("sheet-dialog").rect;
+    assert!((w - 420.).abs() < 1.);
+    assert!((x + w / 2. - 450.).abs() < 1.);
+    assert!((y + h / 2. - 300.).abs() < 1.);
+    assert!((control("about-logo").rect[2] - 200.).abs() < 1.);
+    let version = option_env!("RDGEN_PILOT_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"));
+    for label in [
+        "Генератор документации",
+        &format!("v{version}"),
+        "Семенишин Руслан",
+        "Powered by Obsidian",
+    ] {
+        assert!(
+            elements.iter().any(|e| e.text.as_deref() == Some(label)),
+            "{label}"
+        );
+    }
+    assert!(control("sheet-ok").focused);
+    key(&mut rt, Key::Enter);
+    assert!(rt.state.dialog.is_none());
+    assert!(rt.take_url_requests().is_empty());
+
+    click(&mut rt, "about");
+    click(&mut rt, "about-company");
+    click(&mut rt, "about-obsidian");
+    assert_eq!(
+        rt.take_url_requests(),
+        ["https://www.burservis.ru/niokr", "https://obsidian.md"]
+    );
+    click(&mut rt, "sheet-ok");
+    assert!(rt.state.dialog.is_none());
+}
+
+#[test]
+fn original_accents_and_tab_indicator_follow_the_active_theme() {
+    use rune::Color;
+    let mut rt = runtime();
+    for (dark, accent, hover, pressed) in [
+        (false, 0xEA2C00, 0xCC2400, 0xA31D00),
+        (true, 0xFF4D1A, 0xFF6E40, 0xEA2C00),
+    ] {
+        if dark {
+            click(&mut rt, "dark");
+        }
+        let k = if dark {
+            &rt.state.dark
+        } else {
+            &rt.state.light
+        };
+        assert_eq!(k.c.border_focus, Color::srgb(accent));
+        assert_eq!(k.c.submit_hover, Color::srgb(hover));
+        assert_eq!(k.c.contrast_pressed, Color::srgb(pressed));
+        let elements = rt.elements();
+        let find = |key: &str| {
+            elements
+                .iter()
+                .find(|e| e.key.as_deref() == Some(key))
+                .unwrap()
+        };
+        assert_eq!(find("document-header").radius, 4.);
+        assert_eq!(find("field-meta.title").radius, 4.);
+        assert_eq!(find("export-form").fill, Color::srgb(accent));
+        assert_eq!(find("selected-pipe").fill, Color::srgb(accent));
+        assert_eq!(elements.iter().filter(|e| e.role == "tab").count(), 4);
+        click(&mut rt, "segment1");
+        assert_eq!(rt.state.tab, 1);
+        let elements = rt.elements();
+        let pipe = elements
+            .iter()
+            .find(|e| e.key.as_deref() == Some("selected-pipe"))
+            .unwrap();
+        assert!(pipe.path.contains("segment1"));
+        assert!(pipe.rect[2] > 0. && pipe.rect[3] > 0.);
+        click(&mut rt, "segment0");
+        assert_eq!(rt.state.tab, 0);
+    }
+}
