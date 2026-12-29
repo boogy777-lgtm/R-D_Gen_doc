@@ -154,7 +154,11 @@ impl References {
     }
 
     pub(super) fn install(&mut self, update: Update) {
-        self.open = None;
+        // The type picker always lists document_core::TYPES in the same order.
+        // Refreshing their labels must not dismiss it between two arrow keys.
+        if self.open != Some("kind") {
+            self.open = None;
+        }
         match update {
             Ok(report) => {
                 self.etag = report.etag;

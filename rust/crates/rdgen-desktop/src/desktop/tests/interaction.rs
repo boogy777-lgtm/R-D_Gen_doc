@@ -853,3 +853,33 @@ fn file_close_and_outline_navigation_keep_keyboard_context() {
             .any(|e| e.key.as_deref() == Some("outline") && e.rect[2] >= 340.)
     );
 }
+
+#[test]
+fn catalog_refresh_keeps_the_type_picker_and_its_keyboard_selection() {
+    let dir = tempfile::tempdir().unwrap();
+    let types = dir.path().join("типы_документов");
+    fs::create_dir(&types).unwrap();
+    fs::write(
+        types.join("ST.md"),
+        "---\ndoc_type: ST\nlabel: Стандарт\n---\n",
+    )
+    .unwrap();
+    let report = storage::obsidian::inspect_read_only(dir.path()).unwrap();
+    let mut rt = runtime();
+    rt.update(|s, _| s.tab = 2);
+    settle(&mut rt);
+    click(&mut rt, "kind-trigger");
+    key(&mut rt, Key::Home);
+    key(&mut rt, Key::Down);
+    rt.update(move |s, _| s.references.install(Ok(report)));
+    settle(&mut rt);
+    assert_eq!(rt.state.references.open, Some("kind"));
+    key(&mut rt, Key::Down);
+    key(&mut rt, Key::Enter);
+    assert_eq!(rt.state.references.open, None);
+    click(&mut rt, "new-id");
+    key(&mut rt, Key::Text("BP-011".into()));
+    click(&mut rt, "new");
+    until(&mut rt, |s| s.job.is_none());
+    assert_eq!(rt.state.workspace.document().doc_type(), "BP");
+}

@@ -38,6 +38,25 @@ def click(x, y):
     subprocess.run(["xdotool", "mousemove", str(x), str(y), "sleep", "0.15", "click", "1"], check=True, timeout=5)
 
 
+def repaint_panel():
+    # Xvfb can keep the Desktop chrome but lose the entire embedded surface.
+    # Briefly resize the same top-level window to request a fresh CEF frame.
+    # No click, tool call, document reload or change to the final geometry.
+    wins = subprocess.check_output(["xdotool", "search", "--onlyvisible", "--maxdepth", "1",
+                                    "--name", ".*"], text=True, timeout=5)
+    for win in wins.splitlines():
+        bounds = subprocess.check_output(["xdotool", "getwindowgeometry", "--shell", win], text=True, timeout=5)
+        geometry = dict(line.split("=", 1) for line in bounds.splitlines())
+        w, h = int(geometry["WIDTH"]), int(geometry["HEIGHT"])
+        if w < 1200 or h < 700 or (w, h) == (1600, 1080):  # exclude the Xvfb root
+            continue
+        print(f"Blank side panel, requesting Desktop repaint ({w}x{h})", flush=True)
+        subprocess.run(["xdotool", "windowsize", win, str(w - 2), str(h), "sleep", "0.3",
+                        "windowsize", win, str(w), str(h)], check=True, timeout=5)
+        return
+    raise RuntimeError("No visible Desktop window on the private display")
+
+
 def rendered(section):
     # The stdio response can precede the browser repaint. While work() owns
     # the editor, clicks are inert. In the publication fixture only 4.1 has
@@ -50,9 +69,14 @@ def rendered(section):
         raw = subprocess.check_output(["convert", str(path), "-crop", "520x480+890+436", "+repage",
                                        "-depth", "8", "rgb:-"])
         visible = any(raw.count(bytes.fromhex(tint)) > 5000 for tint in ("e8f7ef", "16392f"))
-        if visible == (section == "4.1"):
+        # A blank panel also lacks the suggestion. Require the editor itself
+        # (the 1px textarea border in both themes) even when checking section 4.
+        editor = raw.count(bytes.fromhex("6b7280")) > 500
+        if editor and visible == (section == "4.1"):
             path.unlink()
             return
+        if not editor and attempt in (2, 10, 18):
+            repaint_panel()
         # Xvfb can retain the previous frame until Desktop sees pointer motion.
         # Hover over the known outline rows without replaying the click.
         x, y = (child, parent)[attempt % 2]
