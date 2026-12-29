@@ -28,7 +28,12 @@ fn field(s: &State, k: &Kit, key: &str, label: &str, rows: usize) -> El {
         ui::text_editor(buffer, label)
             .rows(rows)
             .max_height(225.)
-            .placeholder("Введите текст")
+            .placeholder(match key {
+                "description" | "last.description" => {
+                    "Раздел или пункт, что изменено, причина и основание"
+                }
+                _ => "Введите текст",
+            })
             .on_edit(move |s: &mut State| s.inputs.get_mut(bind.as_ref()).expect("bound field"))
             .on_change(move |s: &mut State, _| s.changed(&update))
             .build(k)
@@ -49,8 +54,11 @@ fn field(s: &State, k: &Kit, key: &str, label: &str, rows: usize) -> El {
         s.rejected.get(key).map(String::as_str),
         field
             .key(format!("field-{key}"))
-            .chain_on_focus_within_change(move |s: &mut State, focused, _| {
+            .chain_on_focus_within_change(move |s: &mut State, focused, tx| {
                 if focused {
+                    if rows > 1 {
+                        tx.scroll_into_view(format!("field-{focus_key}"));
+                    }
                     // Match SettingsTab.GotFocus even before the first key.
                     if focus_key.as_ref() == super::CODE {
                         s.automatic_code = false;
@@ -70,20 +78,18 @@ pub(super) fn pair(left: El, right: El) -> El {
 }
 
 fn collection(s: &State, k: &Kit, log: bool) -> El {
-    let mut fields = col().w_full().gap(9.);
+    let mut fields = col().w_full().gap(if log { 6. } else { 9. });
     if log {
-        fields = fields
-            .child(pair(
-                pair(
-                    input(s, k, "number", "Номер (авто)", 1),
-                    input(s, k, "date", "ДД.ММ.ГГГГ", 1),
-                ),
+        fields = fields.child(pair(
+            pair(
+                input(s, k, "number", "Номер (авто)", 1),
+                input(s, k, "date", "ДД.ММ.ГГГГ", 1),
+            ),
+            pair(
                 input(s, k, "author", "Автор", 1),
-            ))
-            .child(pair(
                 input(s, k, "reviewer", "Проверил", 1),
-                input(s, k, "description", "Описание изменений", 1),
-            ));
+            ),
+        ));
     } else {
         fields = fields.child(input(s, k, "term", "Термин", 1)).child(input(
             s,
@@ -93,31 +99,40 @@ fn collection(s: &State, k: &Kit, log: bool) -> El {
             1,
         ));
     }
-    fields = fields.child(
-        row().justify_end().w_full().child(
-            Button::new(if log {
-                "Добавить редакцию"
-            } else {
-                "Добавить термин"
-            })
-            .disabled(log && s.revision_invalid())
-            .on_press(move |s: &mut State| {
-                if log && !s.inputs["number"].text.trim().is_empty() {
-                    s.dialog = Some(super::dialogs::Sheet::Revision);
-                } else {
-                    s.append(log);
-                }
-            })
-            .build(k)
-            .key("append"),
-        ),
-    );
-    if log {
-        fields = fields.child(super::history::revisions(s, k));
+    let add = Button::new(if log {
+        "Добавить редакцию"
     } else {
-        fields = fields.child(super::blocks::terms(s, k));
+        "Добавить термин"
+    })
+    .disabled(log && s.revision_invalid())
+    .on_press(move |s: &mut State| {
+        if log && !s.inputs["number"].text.trim().is_empty() {
+            s.dialog = Some(super::dialogs::Sheet::Revision);
+        } else {
+            s.append(log);
+        }
+    })
+    .build(k)
+    .key("append");
+    if log {
+        fields
+            .child(
+                row()
+                    .w_full()
+                    .gap(12.)
+                    .child(
+                        input(s, k, "description", "Описание изменений", 2)
+                            .min_w(0.)
+                            .grow(1.),
+                    )
+                    .child(add.self_end()),
+            )
+            .child(super::history::revisions(s, k))
+    } else {
+        fields
+            .child(row().justify_end().w_full().child(add))
+            .child(super::blocks::terms(s, k))
     }
-    fields
 }
 
 fn sidebar(s: &State, k: &Kit) -> El {
@@ -135,10 +150,11 @@ fn sidebar(s: &State, k: &Kit) -> El {
     .on_toggle(|s: &mut State, _, _, _| s.tree_revision += 1)
     .scroll_bar(true)
     .build(s, k)
+    // Rune shows clipped labels on hover. Mirror keyboard selection in the status bar.
+    .chain_on_focus_within_change(|s: &mut State, focused, _| s.outline_focused = focused)
     .grow(1.)
     .min_h(0.);
     ui::form_panel(k)
-        .w(278.)
         .child(
             text("Содержание")
                 .font(k.ty.body_medium)
@@ -153,7 +169,7 @@ fn sidebar(s: &State, k: &Kit) -> El {
         )
 }
 
-pub(super) fn document(s: &State, k: &Kit) -> El {
+pub(super) fn document(s: &State, k: &Kit, width: f32) -> El {
     // Don't walk or hash every section on typing. Labels and topology
     // advance the revision, selection and programmatic reveals are separate.
     let outline = (
@@ -162,7 +178,8 @@ pub(super) fn document(s: &State, k: &Kit) -> El {
         s.tree.cursor(),
         s.tree.visible_len(),
     );
-    let sidebar = rune::memo("outline", outline, || sidebar(s, k));
+    let sidebar =
+        rune::memo("outline", outline, || sidebar(s, k)).w((width * 0.30).clamp(278., 356.));
     let fields = match s.active.as_str() {
         TERMS | LOG => collection(s, k, s.active == LOG),
         PURPOSE | SCOPE => input(
@@ -183,7 +200,10 @@ pub(super) fn document(s: &State, k: &Kit) -> El {
         .grow(1.)
         .min_w(0.)
         .child(input(s, k, TITLE, "Название документа", 1))
-        .child(ui::scroll_view(k, fields.padding(2.)).key(format!("input-{}", s.active)));
+        .child(
+            ui::scroll_view(k, col().w_full().padding(2.).child(fields))
+                .key(format!("input-{}", s.active)),
+        );
     if let Some(number) = s.active.strip_prefix('s') {
         let at_limit = number.split('.').count() >= 5;
         panel = panel.child(
@@ -274,7 +294,7 @@ pub(super) fn settings(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         },
     );
     fields = fields
-        .child(input(s, k, "meta.footer_text", "Нижний колонтитул", 1))
+        .child(input(s, k, "meta.footer_text", "Нижний колонтитул", 2))
         .child(ui::group_heading(
             k,
             "Лист регистрации изменений",

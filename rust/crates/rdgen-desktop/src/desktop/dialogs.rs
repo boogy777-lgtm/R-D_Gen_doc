@@ -71,15 +71,15 @@ pub(super) fn copy(tx: &mut Tx, text: String) {
 }
 
 fn dismiss(s: &mut State, tx: &mut Tx) {
-    let back = match s.dialog {
-        Some(Sheet::About) => "about",
+    let back = match s.dialog.take() {
+        // Rune restores the modal's opener, including the field that received F1.
+        Some(Sheet::About) => return,
         Some(Sheet::File) => "file",
         Some(Sheet::Templates) => "new-id",
         Some(Sheet::Revision) => "field-number",
         Some(Sheet::Preferences) => "preferences",
         _ => "release",
     };
-    s.dialog = None;
     tx.focus(back, true);
 }
 
@@ -198,26 +198,17 @@ pub(super) fn show(s: &State, k: &Kit, layer: &mut Vec<El>) {
                     .gap(8.)
                     .child(actions.grow(1.))
                     .child(
-                        Button::new(if matches!(sheet, Sheet::Preferences) && s.job.is_some() {
-                            "Скрыть"
-                        } else if matches!(
-                            sheet,
-                            Sheet::Preferences | Sheet::Revision | Sheet::Templates
-                        ) {
-                            "Отмена"
-                        } else {
-                            "Готово"
+                        Button::new(match sheet {
+                            Sheet::Preferences if s.job.is_some() => "Скрыть",
+                            Sheet::Preferences | Sheet::Revision | Sheet::Templates => "Отмена",
+                            Sheet::File => "Закрыть",
+                            _ => "Готово",
                         })
-                        .variant(
-                            if matches!(
-                                sheet,
-                                Sheet::Preferences | Sheet::Revision | Sheet::Templates
-                            ) {
-                                ButtonVariant::Neutral
-                            } else {
-                                ButtonVariant::Submit
-                            },
-                        )
+                        .variant(match sheet {
+                            Sheet::File => ButtonVariant::Ghost,
+                            Sheet::Release => ButtonVariant::Submit,
+                            _ => ButtonVariant::Neutral,
+                        })
                         .on_press(dismiss)
                         .build(k)
                         .key("sheet-ok"),
