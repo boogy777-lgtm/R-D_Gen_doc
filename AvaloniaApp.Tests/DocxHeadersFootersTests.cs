@@ -4,6 +4,7 @@ using AvaloniaApp.Models;
 using AvaloniaApp.Services;
 using DocumentFormat.OpenXml.Packaging;
 using DocumentFormat.OpenXml.Validation;
+using DocumentFormat.OpenXml.Wordprocessing;
 using Xunit;
 
 namespace AvaloniaApp.Tests;
@@ -57,6 +58,29 @@ public class DocxHeadersFootersTests : IDisposable
             .SelectMany(fp => fp.Footer.InnerText));
 
         Assert.Contains("НЕКОНТРОЛИРУЕМЫМИ", footerText);
+    }
+
+    [Fact]
+    public async Task RevisionAndFooterKeepExplicitBreaksAndLiteralMarkup()
+    {
+        const string Description = "Первая\r\n\nВторая | <br> \\<br>\rТретья";
+        var meta = new DocumentMetadata { DocType = "ST", FooterText = "Копия\n\nДля проверки" };
+        var body = new DocumentBody();
+        using var engine = new DocumentChangeEngine(body, meta);
+        engine.AddChangeLogRow();
+        Assert.Single(body.ChangeLog).Description = Description;
+        var path = Path.Combine(tempDir, "multiline.docx");
+        await exportService.ExportDocxAsync(meta, body, path);
+
+        using var doc = WordprocessingDocument.Open(path, false);
+        Assert.Empty(new OpenXmlValidator().Validate(doc));
+        var main = doc.MainDocumentPart!;
+        var footer = Assert.Single(main.FooterParts).Footer;
+        Assert.Equal(2, footer.Descendants<Break>().Count());
+        Assert.Equal("КопияДля проверки", footer.InnerText);
+        var cell = Assert.Single(main.Document.Descendants<TableCell>(), c => c.InnerText.StartsWith("Первая"));
+        Assert.Equal(3, cell.Descendants<Break>().Count());
+        Assert.Equal(Description.ReplaceLineEndings(string.Empty), cell.InnerText);
     }
 
     [Fact]

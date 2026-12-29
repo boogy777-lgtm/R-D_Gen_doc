@@ -33,17 +33,48 @@ pub fn escape(raw: &str) -> String {
     out
 }
 
+// Keep one physical row per revision. Only a single unescaped backslash
+// starts a break token. Old writers doubled literal backslashes, and a
+// bare <br> in a description has always been plain text.
+const LF: &str = r"\<br>";
+const CR: &str = r"\<cr>";
+
+pub fn encode_revision_description(raw: &str) -> String {
+    escape(raw).replace('\r', CR).replace('\n', LF)
+}
+
+/// Decode the plain-text fifth column before CommonMark interprets its HTML.
+pub fn decode_revision_description(raw: &str) -> String {
+    decode_text(raw, true)
+}
+
 pub fn unescape(raw: &str) -> String {
-    let mut chars = raw.chars().peekable();
+    decode_text(raw, false)
+}
+
+fn decode_text(raw: &str, description: bool) -> String {
+    let mut chars = raw.chars();
     let mut out = String::with_capacity(raw.len());
-    while let Some(c) = chars.next() {
-        if c == '\\' && chars.peek().is_some_and(|c| SPECIAL.contains(*c)) {
-            continue;
+    while !chars.as_str().is_empty() {
+        let rest = chars.as_str();
+        if description && let Some(tail) = rest.strip_prefix(LF) {
+            out.push('\n');
+            chars = tail.chars();
+        } else if description && let Some(tail) = rest.strip_prefix(CR) {
+            out.push('\r');
+            chars = tail.chars();
+        } else {
+            let c = chars.next().unwrap();
+            if c == '\\' && chars.as_str().starts_with(|next| SPECIAL.contains(next)) {
+                out.push(chars.next().unwrap());
+            } else {
+                out.push(c);
+            }
         }
-        out.push(c);
     }
     out
 }
+
 pub const EMPTY_TERM: &str = "-  —";
 
 pub const LEGACY_KEYS: &[(&str, &str)] = &[

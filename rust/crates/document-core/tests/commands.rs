@@ -179,7 +179,9 @@ fn only_last_revision_can_change_and_deleting_it_restores_header() {
         json!({"op":"revision.remove","revision":"1"}),
         json!({"op":"revision.edit","revision":"2","value":{}}),
         json!({"op":"revision.edit","revision":"2","value":{"author":"Третий","reviewer":" "}}),
-        json!({"op":"revision.edit","revision":"2","value":{"description":"A\nB"}}),
+        json!({"op":"revision.edit","revision":"2","value":{"description":" \n "}}),
+        json!({"op":"revision.edit","revision":"2","value":{"author":"А\nБ"}}),
+        json!({"op":"revision.edit","revision":"2","value":{"reviewer":"А\rБ"}}),
     ] {
         assert!(doc.apply(op(bad)).is_err());
         assert_eq!(doc, before);
@@ -197,9 +199,9 @@ fn only_last_revision_can_change_and_deleting_it_restores_header() {
             .is_err()
         );
     }
-    doc.apply(op(json!({"op":"revision.edit","revision":"2","value":{"author":"Третий","description":"Другое"}}))).unwrap();
+    doc.apply(op(json!({"op":"revision.edit","revision":"2","value":{"author":"Третий","description":"A\nB"}}))).unwrap();
     assert_eq!(doc.meta("author"), "Третий");
-    assert_eq!(doc.change_log()[1].description, "Другое");
+    assert_eq!(doc.change_log()[1].description, "A\nB");
     assert_eq!(doc.change_log()[1].reviewer, "Р");
     assert_eq!(doc.change_log()[0], first.change_log()[0]);
     assert!(!doc.missing().contains(&"body.change_log"));

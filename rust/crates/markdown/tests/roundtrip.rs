@@ -345,3 +345,71 @@ fn avalonia_iso_and_localized_log_dates_compare_without_touching_user_spelling()
     assert!(doc.apply(append("2026-12-29")).is_err());
     assert_eq!(encode(&doc).unwrap(), raw);
 }
+
+#[test]
+fn revision_breaks_and_multiline_footer_survive_repeated_saves() {
+    let mut doc = Document::new("ST", "ST-033").unwrap();
+    let first = "Раздел 4 | 5\r\n\r\nПуть C:\\new\\dir, <br> и \\<br>";
+    doc.apply(command(json!({"op":"revision.append","value":{
+        "date":"29.12.2026","author":"Автор","reviewer":"Эксперт","description":first
+    }})))
+    .unwrap();
+    let second = "Изменение\n\nОснование\\\nЛиния \\| 2\rКонец\n";
+    for (i, footer) in ["Первая\n\nВторая", "Печать\nКопия", "Снова строка"]
+        .into_iter()
+        .enumerate()
+    {
+        doc.apply(command(
+            json!({"op":"set","field":"meta.footer_text","value":footer}),
+        ))
+        .unwrap();
+        if i == 1 {
+            doc.apply(command(
+                json!({"op":"revision.edit","revision":"1","value":{"description":second}}),
+            ))
+            .unwrap();
+        }
+        let text = encode(&doc).unwrap();
+        let data = text
+            .lines()
+            .find(|line| line.starts_with("| 29.12.2026"))
+            .unwrap();
+        if i == 0 {
+            assert!(
+                data.ends_with(
+                    r"Раздел 4 \| 5\<cr>\<br>\<cr>\<br>Путь C:\\new\\dir, <br> и \\<br> |"
+                )
+            );
+        }
+        let read = decode(&text).unwrap();
+        assert_eq!(read, doc);
+        assert_eq!(
+            read.change_log()[0].description,
+            if i == 0 { first } else { second }
+        );
+        assert_eq!(read.meta("footer_text"), footer);
+        assert!(!read.missing().contains(&"body.change_log"));
+        doc = read;
+    }
+}
+
+#[test]
+fn replacing_a_block_footer_keeps_comments_and_the_original_line_endings() {
+    for eol in ["\n", "\r\n"] {
+        let raw = "---\ndoc_id: ST-033\nfooter_text: |- # печать\n  До\n  правки\ncustom: 007 # данные\n---\n\n## 1 Цель\n".replace('\n', eol);
+        let mut doc = decode(&raw).unwrap();
+        assert_eq!(doc.meta("footer_text"), "До\nправки");
+        doc.apply(command(
+            json!({"op":"set","field":"meta.footer_text","value":"После\nправки"}),
+        ))
+        .unwrap();
+        let new = encode(&doc).unwrap();
+        assert_eq!(
+            new,
+            raw.replace(
+                &format!("|- # печать{eol}  До{eol}  правки"),
+                r#""После\nправки" # печать"#
+            )
+        );
+    }
+}

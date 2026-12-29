@@ -46,9 +46,9 @@ impl Revision {
     fn complete(&self) -> bool {
         parse_date(&self.date).is_some()
             && number(&self.revision).is_some()
-            && [&self.author, &self.reviewer, &self.description]
-                .iter()
-                .all(|v| one_line(v))
+            && one_line(&self.author)
+            && one_line(&self.reviewer)
+            && !self.description.trim().is_empty()
             && self.author != "ФИО автора последней редакции"
             && self.description != "Добавьте строку ЛРИ через вкладку «Настройки»"
     }
@@ -162,8 +162,13 @@ impl Document {
         value: RevisionEdit,
     ) -> Result<(), DomainError> {
         self.writable_revision(revision)?;
-        let fields = [&value.author, &value.reviewer, &value.description];
-        if fields.iter().all(|v| v.is_none()) || fields.into_iter().flatten().any(|v| !one_line(v))
+        if (value.author.is_none() && value.reviewer.is_none() && value.description.is_none())
+            || value.author.as_deref().is_some_and(|s| !one_line(s))
+            || value.reviewer.as_deref().is_some_and(|s| !one_line(s))
+            || value
+                .description
+                .as_deref()
+                .is_some_and(|s| s.trim().is_empty())
         {
             return Err(DomainError::Invalid("body.change_log".into()));
         }

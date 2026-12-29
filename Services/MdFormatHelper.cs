@@ -55,7 +55,7 @@ public static class MdFormatHelper
     }
 
     /// <summary>Снимает ровно один слой экранирования из файла. Обычный Markdown тела не затрагивается.</summary>
-    internal static string DecodePlain(string text)
+    internal static string DecodePlain(string text, bool changeLogDescription = false)
     {
         if (!text.Contains(MarkdownSyntaxDictionary.EscapeCharacter))
         {
@@ -65,10 +65,29 @@ public static class MdFormatHelper
         var result = new StringBuilder(text.Length);
         for (int i = 0; i < text.Length; i++)
         {
-            if (text[i] == MarkdownSyntaxDictionary.EscapeCharacter && i + 1 < text.Length &&
-                MarkdownSyntaxDictionary.Escapable.Contains(text[i + 1]))
+            if (text[i] == MarkdownSyntaxDictionary.EscapeCharacter && i + 1 < text.Length)
             {
-                i++;
+                // Двойная обратная косая означает буквальный знак, включая текст \\<br>.
+                if (MarkdownSyntaxDictionary.Escapable.Contains(text[i + 1]))
+                {
+                    i++;
+                }
+                else if (changeLogDescription)
+                {
+                    if (text.AsSpan(i).StartsWith(MarkdownSyntaxDictionary.ChangeLogLf, StringComparison.Ordinal))
+                    {
+                        result.Append('\n');
+                        i += MarkdownSyntaxDictionary.ChangeLogLf.Length - 1;
+                        continue;
+                    }
+
+                    if (text.AsSpan(i).StartsWith(MarkdownSyntaxDictionary.ChangeLogCr, StringComparison.Ordinal))
+                    {
+                        result.Append('\r');
+                        i += MarkdownSyntaxDictionary.ChangeLogCr.Length - 1;
+                        continue;
+                    }
+                }
             }
 
             result.Append(text[i]);
@@ -93,7 +112,7 @@ public static class MdFormatHelper
     /// Escapes markdown special chars: \, *, _, `, |, \n, \r.
     /// Does NOT escape [ and ] — wikilinks must stay intact.
     /// </summary>
-    private static string EscapeMarkdown(string s)
+    internal static string EscapeMarkdown(string s, bool changeLogDescription = false)
     {
         if (string.IsNullOrEmpty(s))
         {
@@ -106,7 +125,7 @@ public static class MdFormatHelper
             .Replace("_", "\\_")
             .Replace("`", "\\`")
             .Replace("|", "\\|")
-            .Replace("\r", string.Empty)
-            .Replace("\n", " ");
+            .Replace("\r", changeLogDescription ? MarkdownSyntaxDictionary.ChangeLogCr : string.Empty)
+            .Replace("\n", changeLogDescription ? MarkdownSyntaxDictionary.ChangeLogLf : " ");
     }
 }

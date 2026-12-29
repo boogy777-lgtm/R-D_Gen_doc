@@ -59,3 +59,53 @@ fn escaped_lri_columns_survive_edits_markdown_and_docx() {
             .any(|r| r == &["27.12.2026", "2", "Петров", "Б | В", "Контроль | Приёмка"])
     );
 }
+
+#[test]
+fn explicit_breaks_in_revision_and_footer_are_word_breaks_and_not_html() {
+    let mut doc = Document::new("ST", "ST-033").unwrap();
+    let description = "4.1 | C:\\new\r\n\r\nТекст <br> и \\<br>\nПричина";
+    let footer = "Экземпляр 1\n\nНапечатано\r\n29.12.2026";
+    for op in [
+        json!({"op":"revision.append","value":{"date":"29.12.2026","author":"Автор","reviewer":"Эксперт","description":description}}),
+        json!({"op":"set","field":"meta.footer_text","value":footer}),
+    ] {
+        doc.apply(serde_json::from_value(op).unwrap()).unwrap();
+    }
+    let doc = markdown::decode(&markdown::encode(&doc).unwrap()).unwrap();
+    let profile = DocxExporter::new(
+        "ST",
+        include_str!("../../../../Migration/fixtures/T_Стандарт.md"),
+    )
+    .unwrap();
+    let mut zip = ZipArchive::new(Cursor::new(profile.export(&doc).unwrap())).unwrap();
+    for (name, value) in [
+        ("word/document.xml", description),
+        ("word/footer1.xml", footer),
+    ] {
+        let mut body = String::new();
+        zip.by_name(name)
+            .unwrap()
+            .read_to_string(&mut body)
+            .unwrap();
+        let xml = Xml::parse(&body).unwrap();
+        let expected = value.replace("\r\n", "\n");
+        assert!(
+            xml.descendants().filter(|n| n.has_tag_name("p")).any(|p| {
+                let text: String = p
+                    .descendants()
+                    .filter_map(|n| {
+                        if n.has_tag_name("br") {
+                            Some("\n")
+                        } else if n.has_tag_name("t") {
+                            n.text()
+                        } else {
+                            None
+                        }
+                    })
+                    .collect();
+                text == expected
+            }),
+            "{name} lacks {expected:?}"
+        );
+    }
+}

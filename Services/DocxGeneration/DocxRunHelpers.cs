@@ -126,7 +126,13 @@ internal static class DocxRunHelpers
     public static Paragraph CreateMultilineParagraph(string text, bool bold, DocxProfile profile, ParagraphProperties? props = null)
     {
         var p = props != null ? new Paragraph(props) : new Paragraph();
-        var lines = text.Split('\n');
+        AppendLines(p, text, profile, bold);
+        return p;
+    }
+
+    internal static void AppendLines(Paragraph p, string text, DocxProfile profile, bool bold)
+    {
+        var lines = text.ReplaceLineEndings("\n").Split('\n');
         for (int i = 0; i < lines.Length; i++)
         {
             if (i > 0)
@@ -139,8 +145,6 @@ internal static class DocxRunHelpers
                 p.Append(CreateRun(lines[i], profile, profile.FontSizePt, bold));
             }
         }
-
-        return p;
     }
 
     /// <summary>Переводит пункты в полу-пункты (OpenXML: FontSize Val в half-points).</summary>

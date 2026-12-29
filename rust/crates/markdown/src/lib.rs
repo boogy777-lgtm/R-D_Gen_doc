@@ -9,6 +9,7 @@ use syntax::*;
 use thiserror::Error;
 
 pub use parse::decode;
+pub use syntax::decode_revision_description;
 
 #[derive(Debug, Error)]
 pub enum MarkdownError {
@@ -122,16 +123,10 @@ fn encode_body(data: &document_core::Snapshot) -> String {
     writeln!(out, "{LOG_HEADER}\n{LOG_RULE}").unwrap();
     for row in &data.change_log {
         out.push('|');
-        for value in [
-            &row.date,
-            &row.revision,
-            &row.author,
-            &row.reviewer,
-            &row.description,
-        ] {
+        for value in [&row.date, &row.revision, &row.author, &row.reviewer] {
             write!(out, " {} |", escape(value)).unwrap();
         }
-        out.push('\n');
+        writeln!(out, " {} |", encode_revision_description(&row.description)).unwrap();
     }
     out.push('\n');
     let mut n = 0;
@@ -205,13 +200,29 @@ fn patch_metadata(
         let len = span.byte_len().ok_or(MarkdownError::Lossy)? as usize;
         let mut range = start..start.checked_add(len).ok_or(MarkdownError::Lossy)?;
         let raw = yaml.get(range.clone()).ok_or(MarkdownError::Lossy)?;
-        if token.referenced != token.defined
-            || token.value.is_object()
-            || raw.contains(['\n', '\r'])
-        {
+        if token.referenced != token.defined || token.value.is_object() {
             return Err(MarkdownError::Lossy);
         }
         let mut replacement = value.to_string();
+        if raw.contains(['\n', '\r']) {
+            // A block scalar span starts at its first content byte, after the
+            // indicator and indentation. Preserve the separator and any comment.
+            let prefix = yaml[..start].trim_end();
+            let marker = prefix
+                .lines()
+                .next_back()
+                .and_then(|line| line.strip_prefix("footer_text:"))
+                .map(str::trim_start)
+                .filter(|s| key == "footer_text" && s.starts_with(['|', '>']))
+                .ok_or(MarkdownError::Lossy)?;
+            range.start = prefix.len() - marker.len();
+            if raw.ends_with(eol) {
+                range.end -= eol.len();
+            }
+            if let Some((_, comment)) = marker.split_once('#') {
+                write!(replacement, " #{comment}").unwrap();
+            }
+        }
         // Spanned points at the opening bracket or first sequence element,
         // not at the full list. Only replace exact, verified representations.
         if token.value.is_array() && raw == "[" {

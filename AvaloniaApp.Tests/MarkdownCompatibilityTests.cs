@@ -5,6 +5,39 @@ namespace AvaloniaApp.Tests;
 
 public sealed class MarkdownCompatibilityTests
 {
+    [Fact]
+    public void KeepMultilineRevisionAndFooterAcrossRepeatedSaves()
+    {
+        const string Row = @"| 29.12.2026 | 2 | Иванов | Петров | Первая\<cr>\<br>\<br>Путь C:\\new \| <br> \\<br>\<cr>Конец |";
+        const string Description = "Первая\r\n\nПуть C:\\new | <br> \\<br>\rКонец";
+        const string Footer = "Контрольная копия\n\nДля проверки";
+        var source = $$"""
+            ---
+            doc_id: ST-001
+            doc_type: ST
+            footer_text: "Контрольная копия\n\nДля проверки"
+            ---
+            ## Лист регистрации изменений
+
+            | Дата ред. | Номер ред. | Разработал | Проверил | Краткое описание изменений |
+            | :--- | :--- | :--- | :--- | :--- |
+            | 28.12.2026 | 1 | Иванов | Петров | C:\new <br> |
+            {{Row}}
+            """;
+
+        for (int pass = 0; pass < 3; pass++)
+        {
+            var (metadata, text) = MarkdownService.Parse(source);
+            var body = DocumentBodyParser.Parse(text);
+            Assert.Equal(Footer, metadata.FooterText.ReplaceLineEndings("\n"));
+            Assert.Equal(2, body.ChangeLog.Count);
+            Assert.Equal(@"C:\new <br>", body.ChangeLog[0].Description);
+            Assert.Equal(Description, body.ChangeLog[1].Description);
+            source = MarkdownService.Compose(metadata, DocumentBodyToMarkdown.Convert(body));
+            Assert.Contains(Row, source.Split('\n').Select(line => line.TrimEnd('\r')));
+        }
+    }
+
     [Theory]
     [InlineData("##")]
     [InlineData("###")]

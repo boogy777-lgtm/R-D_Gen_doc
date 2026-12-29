@@ -75,14 +75,16 @@ internal static class DocxHeaderFooterBuilder
             new ParagraphBorders(
                 new TopBorder { Val = BorderValues.Single, Size = 4, Color = "000000" }),
             new Justification { Val = JustificationValues.Center });
-        var p = new Paragraph(pPr);
         var footerText = string.IsNullOrWhiteSpace(metadata.FooterText)
             ? "Печатные версии этого документа считаются НЕКОНТРОЛИРУЕМЫМИ."
             : metadata.FooterText;
-        var run = p.AppendChild(new Run(new Text(footerText)));
-        DocxRunHelpers.SetRunFont(run, profile, profile.FontSizePt, false);
-        run.RunProperties!.Italic = new Italic();
-        run.RunProperties.Color = new Color { Val = "595959" };
+        var p = DocxRunHelpers.CreateMultilineParagraph(footerText, false, profile, pPr);
+        foreach (var properties in p.Descendants<RunProperties>())
+        {
+            properties.Italic = new Italic();
+            properties.Color = new Color { Val = "595959" };
+        }
+
         footer.Append(p);
         return footer;
     }
