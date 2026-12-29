@@ -2,12 +2,7 @@ use super::*;
 use rune::{Env, Key, KeyEvent, Mods, Runtime};
 
 fn runtime() -> Runtime<Gallery> {
-    let mut rt = Runtime::new(
-        Gallery::default(),
-        view,
-        (900.0, 600.0),
-        Env::new(false, 1.0),
-    );
+    let mut rt = gallery_app().headless_runtime((900.0, 600.0), Env::new(false, 1.0));
     settle(&mut rt);
     rt
 }
@@ -191,4 +186,21 @@ fn gallery_uses_the_same_about_dialog_in_dark_mode() {
     press(&mut rt, Key::Escape);
     assert_eq!(rt.state.popup, Popup::None);
     assert_eq!(rt.state.override_dark, Some(true));
+}
+
+#[test]
+fn gallery_help_returns_to_the_active_editor() {
+    let mut rt = runtime();
+    click(&mut rt, "body");
+    assert!(rt.state.body().focused);
+    press(&mut rt, Key::Function(1));
+    assert_eq!(rt.state.popup, Popup::About);
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.focused && e.key.as_deref() == Some("sheet-ok"))
+    );
+    press(&mut rt, Key::Enter);
+    assert_eq!(rt.state.popup, Popup::None);
+    assert!(rt.state.body().focused);
 }

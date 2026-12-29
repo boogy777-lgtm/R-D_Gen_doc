@@ -34,15 +34,23 @@ function error(reason: unknown) {
     button('preview-save').disabled = button('preview-release').disabled = true;
   }
 }
-async function work(message: string, task: () => Promise<void>) {
+async function work(message: string, task: () => Promise<void>, destination?: () => HTMLElement | null) {
   if (busy) return;
+  const origin = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   busy = true;
   el('workspace').inert = true;
   status.className = '';
   status.textContent = message;
   try { await task(); status.textContent = ''; }
   catch (e) { error(e); }
-  finally { busy = false; el('workspace').inert = false; }
+  finally {
+    busy = false;
+    el('workspace').inert = false;
+    // inert releases focus. The user may already have left the iframe during the RPC.
+    if (document.hasFocus() && (document.activeElement === document.body || document.activeElement === origin)) {
+      (destination?.() ?? origin)?.focus();
+    }
+  }
 }
 
 const dirty = () => isNew || changes.size > 0;
@@ -56,8 +64,13 @@ const publicationUI = publication(work, () => ({ session: current.session, docum
 }, () => busy);
 function switchTo(group: Record<string, string>, target: string) {
   for (const [id, control] of Object.entries(group)) {
-    el(id).hidden = id !== target;
-    button(control).setAttribute('aria-pressed', String(id === target));
+    const active = id === target;
+    el(id).hidden = !active;
+    const trigger = button(control);
+    if (group === pages) {
+      trigger.ariaSelected = String(active);
+      trigger.tabIndex = active ? 0 : -1;
+    } else trigger.ariaPressed = String(active);
   }
 }
 function show(id: keyof typeof pages) {
@@ -82,8 +95,21 @@ function panel(id: keyof typeof panels) {
   if (id === 'metadata') renderFields(view, references, changes, edit);
   if (id === 'review') proposals();
 }
-for (const name of Object.keys(pages) as (keyof typeof pages)[]) {
-  button(pages[name]).onclick = () => {
+const pageNames = Object.keys(pages) as (keyof typeof pages)[];
+for (const [i, name] of pageNames.entries()) {
+  const tab = button(pages[name]);
+  tab.onkeydown = event => {
+    if (event.altKey || event.ctrlKey || event.metaKey) return;
+    const last = pageNames.length - 1;
+    const index = { ArrowLeft: i ? i - 1 : last, ArrowRight: i === last ? 0 : i + 1,
+      Home: 0, End: last }[event.key];
+    if (index === undefined) return;
+    event.preventDefault();
+    const next = button(pages[pageNames[index]]);
+    next.focus();
+    next.click();
+  };
+  tab.onclick = () => {
     show(name);
     if (name === 'checks') work('Чтение состояния…', publicationUI.status);
   };
@@ -98,14 +124,9 @@ for (const name of Object.keys(panels) as (keyof typeof panels)[]) {
 function properties(focus?: string) {
   work('Чтение справочников…', async () => {
     try { references ??= await docs.references(); }
-    finally {
-      panel('metadata');
-      if (focus) window.setTimeout(() => {
-        const control = [...el('fields').querySelectorAll<HTMLElement>('[data-field]')].find(x => x.dataset.field === focus);
-        (control ?? el('revision').querySelector('input'))?.focus();
-      }, 0);
-    }
-  });
+    finally { panel('metadata'); }
+  }, focus ? () => el('fields').querySelector<HTMLElement>(`[data-field="${CSS.escape(focus)}"]`)
+    ?? el('revision').querySelector('input') : undefined);
 }
 function title() {
   const name = text(changes.get('meta.title') ?? view.fields['meta.title']);
@@ -173,7 +194,10 @@ function tree() {
       const page = await read(current.session, item.number);
       selectNode(page.node);
       if (page.proposals) { view.proposals = page.proposals; proposals(); }
-      tree();
+      // Selecting a section does not change the outline. Keep its focused button.
+      const active = list.querySelector('[aria-current=true]');
+      if (active) active.ariaCurrent = 'false';
+      jump.ariaCurrent = String(node?.id === item.id);
     }));
     jump.dataset.section = item.number;
     jump.classList.toggle('child', !!item.parent_id);

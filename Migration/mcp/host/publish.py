@@ -65,9 +65,9 @@ def press(name, keyword, last=False):
 
 
 def primary(name, adjacent=False):
-    # Tesseract often skips white captions. Match the regular and hover
+    # Tesseract can skip button captions. Match the regular and hover
     # fills of button.primary in both themes, excluding the 3px tab underline.
-    fills = {tuple(bytes.fromhex(color)) for color in ("ea2c00", "cc2400", "ff4d1a", "ff6e40")}
+    fills = {tuple(bytes.fromhex(color)) for color in ("cc2400", "a31d00", "ff4d1a", "ff6e40")}
     for attempt in range(2):
         path = capture(name + ("-scroll" if attempt else ""))
         raw = sp.check_output(["convert", str(path), "-crop", "320x510+641+414", "+repage", "-depth", "8", "rgb:-"])

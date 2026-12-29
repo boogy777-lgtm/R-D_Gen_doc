@@ -203,6 +203,46 @@ public sealed class RustRoundTripTests
     }
 
     [RustCliTheory]
+    [InlineData("Раздел 4 | C:\\new\r\n\r\nИзменение <br> и \\<br>\nОснование")]
+    public async Task ReopenMultilineDraftInBothEditorsAsync(string description)
+    {
+        const string Footer = "Контрольная копия\n\nДля проверки";
+        var job = new
+        {
+            v = 1,
+            request_id = "ST-033",
+            source = new { @new = new { type = "ST", doc_id = "ST-033" } },
+            ops = new object[]
+            {
+                new { op = "set", field = "meta.footer_text", value = Footer },
+                new { op = "revision.append", value = new { date = "29.12.2026", author = "Автор", reviewer = "Проверил", description } },
+            },
+            output = new { mode = "draft", dir = "out/test", formats = new[] { "md" } },
+        };
+        var work = Directory.CreateTempSubdirectory("rdgen-multiline-");
+        try
+        {
+            await File.WriteAllTextAsync(Path.Combine(work.FullName, "job.json"), JsonSerializer.Serialize(job));
+            await RunCliAsync(work.FullName, "run", "--request", "job.json");
+            var file = Path.Combine(work.FullName, "out", "test", "ST-033.md");
+            var (metadata, text) = MarkdownService.Parse(await File.ReadAllTextAsync(file));
+            var body = DocumentBodyParser.Parse(text);
+            using var engine = new DocumentChangeEngine(body, metadata);
+            Assert.Equal(description, Assert.Single(body.ChangeLog).Description);
+            Assert.Equal(Footer, metadata.FooterText);
+            var saved = MarkdownService.Compose(metadata, DocumentBodyToMarkdown.Convert(metadata, body));
+            await File.WriteAllTextAsync(Path.Combine(work.CreateSubdirectory("docs").FullName, "saved.md"), saved);
+            var read = await RunCliAsync(work.FullName, "inspect", "--input", "docs/saved.md", "--select", "last_revision,meta.footer_text");
+            Assert.Equal(description, read.GetProperty("last_revision").GetProperty("description").GetString());
+            Assert.Equal(Footer, read.GetProperty("fields").GetProperty("meta.footer_text").GetString());
+        }
+        finally
+        {
+            work.Delete(recursive: true);
+        }
+    }
+
+    [RustCliTheory]
     [InlineData("ST-IMG")]
     public async Task ValidateImagesLinksAndMergedCellsAsync(string id)
     {

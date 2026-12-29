@@ -16,10 +16,10 @@
 </header>
 <p id="status" role="status">Подключение к хосту…</p>
 <div id="workspace">
-  <div id="tabs" role="group" aria-label="Режим работы" hidden>
-    <button id="tab-documents">Документы</button>
-    <button id="tab-viewer">Редактирование</button>
-    <button id="tab-checks">Проверка и выпуск</button>
+  <div id="tabs" role="tablist" aria-label="Режим работы" hidden>
+    <button id="tab-documents" role="tab" aria-controls="documents">Документы</button>
+    <button id="tab-viewer" role="tab" aria-controls="viewer" aria-label="Редактирование"><span>Редактирование</span><span class="short">Правка</span></button>
+    <button id="tab-checks" role="tab" aria-controls="checks" aria-label="Проверка и выпуск"><span>Проверка и выпуск</span><span class="short">Выпуск</span></button>
   </div>
   <div id="conflict" class="notice" hidden>
     <p>Проверьте версию на диске. Запись старой версии заблокирована.</p>
@@ -27,7 +27,7 @@
     <div id="versions"></div>
     <button id="discard-version" hidden>Открыть файл с диска и сбросить мои правки</button>
   </div>
-  <div id="documents" class="panel" hidden>
+  <div id="documents" role="tabpanel" aria-labelledby="tab-documents" class="panel" hidden>
     <aside id="discard" class="notice" hidden>
       <p id="discard-text"></p>
       <button id="discard-no">Отмена</button>
@@ -49,7 +49,7 @@
     <div id="documents-list"></div>
     <button id="more-documents" hidden>Ещё документы</button>
   </div>
-  <div id="viewer" hidden>
+  <div id="viewer" role="tabpanel" aria-labelledby="tab-viewer" hidden>
     <div class="line toolbar">
       <button id="outline">Разделы</button>
       <button id="properties">Реквизиты</button>
@@ -96,7 +96,7 @@
       <div id="proposals"></div>
     </div>
   </div>
-  <div id="checks" class="panel" hidden>
+  <div id="checks" role="tabpanel" aria-labelledby="tab-checks" class="panel" hidden>
     <h2>Проверка документа</h2>
     <div id="diff"></div>
     <div class="line">

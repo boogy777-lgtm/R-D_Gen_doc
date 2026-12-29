@@ -31,15 +31,7 @@ impl Inline {
         if self.code || self.mono_table {
             r = r.fonts(layout::fonts("Consolas")).size(16);
         }
-        for (i, line) in text.split('\n').enumerate() {
-            if i != 0 {
-                r = r.add_break(BreakType::TextWrapping);
-            }
-            if !line.is_empty() {
-                r = r.add_text(line);
-            }
-        }
-        r
+        layout::text_lines(r, text)
     }
 }
 
@@ -174,6 +166,15 @@ pub fn render(
     let mut lri = false;
     let mut sixth_heading = false;
     for (event, span) in Parser::new_ext(body, options()).into_offset_iter() {
+        // The last column of revision rows is plain text. Decode the source
+        // span once, before inline HTML can turn a literal <br> into a break.
+        if lri && column == 4 && !rows.is_empty() {
+            if !matches!(event, Event::End(TagEnd::TableCell)) {
+                continue;
+            }
+            let description = markdown::decode_revision_description(body[span.clone()].trim());
+            p = p.add_run(fmt.run(&description, false));
+        }
         // CommonMark omits paragraph events inside a tight list. Complete the
         // parent before a nested block can overwrite its numbering or text.
         if style.number.is_some()

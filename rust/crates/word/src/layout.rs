@@ -201,6 +201,21 @@ fn header(doc: &Document) -> Header {
     Header::new().add_table(table(vec![top, second], HEADER.to_vec()))
 }
 
+pub fn text_lines(mut run: Run, mut text: &str) -> Run {
+    while let Some(at) = text.find(['\n', '\r']) {
+        let (line, rest) = text.split_at(at);
+        if !line.is_empty() {
+            run = run.add_text(line);
+        }
+        run = run.add_break(BreakType::TextWrapping);
+        text = rest.strip_prefix("\r\n").unwrap_or(&rest[1..]);
+    }
+    if !text.is_empty() {
+        run = run.add_text(text);
+    }
+    run
+}
+
 fn footer(text: &str) -> Footer {
     let text = if text.trim().is_empty() {
         "Печатные версии этого документа считаются НЕКОНТРОЛИРУЕМЫМИ."
@@ -209,7 +224,7 @@ fn footer(text: &str) -> Footer {
     };
     let mut p = Paragraph::new()
         .align(AlignmentType::Center)
-        .add_run(Run::new().italic().color("595959").add_text(text));
+        .add_run(text_lines(Run::new().italic().color("595959"), text));
     p.property.borders = Some(
         ParagraphBorders::with_empty().set(
             ParagraphBorder::new(ParagraphBorderPosition::Top)

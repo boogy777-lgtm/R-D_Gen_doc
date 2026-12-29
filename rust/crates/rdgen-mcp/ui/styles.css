@@ -1,16 +1,18 @@
 :root {
   color-scheme: light;
   --bg: #fff; --fg: #202020; --dim: #555; --line: #d4d4d8; --panel: #f0f0f0;
-  --accent: #ea2c00; --hover: #cc2400; --pressed: #a31d00; --strong: #7c1800;
-  --tint: #fff0eb; --down: #ffd4c2; --tab-hover: var(--accent);
+  --accent: #ea2c00; --accent-text: #cc2400; --strong: #7c1800; --input-border: #6b7280;
+  --primary: #cc2400; --primary-text: #fff; --primary-hover: #a31d00; --primary-pressed: #7c1800;
+  --tint: #fff0eb; --down: #ffd4c2;
   --green: #0c6b45; --soft-green: #e8f7ef; --warn: #92400e; --soft-warn: #fef3c7;
   --radius: 4px;
 }
 :root[data-theme=dark] {
   color-scheme: dark;
   --bg: #202020; --fg: #f5f5f5; --dim: #d4d4d8; --line: #494949; --panel: #292929;
-  --accent: #ff4d1a; --hover: #ff6e40; --pressed: #ea2c00; --strong: #ffb59a;
-  --tint: #ff4d1a33; --down: #ff4d1a66; --tab-hover: var(--hover);
+  --accent: #ff4d1a; --accent-text: #ff6e40; --strong: #ffb59a;
+  --primary: #ff4d1a; --primary-text: #1a1a1a; --primary-hover: #ff6e40; --primary-pressed: #ffb59a;
+  --tint: #ff4d1a33; --down: #ff4d1a66;
   --green: #8ed7b1; --soft-green: #16392f; --warn: #ffba68; --soft-warn: #3a2a19;
 }
 * { box-sizing: border-box }
@@ -37,12 +39,12 @@ button { cursor: pointer; border: 1px solid var(--line); border-radius: var(--ra
   min-height: 32px; font: inherit; font-size: 13px; font-weight: 500; padding: 6px 12px; overflow-wrap: anywhere }
 :is(button,summary,input,textarea,select):focus-visible { outline: 2px solid var(--accent); outline-offset: -2px }
 button:disabled { opacity: .6; cursor: default }
-button:enabled:hover { color: var(--hover); background: var(--tint) }
-button:enabled:active { color: var(--pressed); background: var(--down) }
-button.primary { color: #fff; background: var(--accent); border-color: transparent; padding: 8px 15px }
-button.primary:enabled:hover { color: #fff; background: var(--hover) }
-button.primary:enabled:active { color: #fff; background: var(--pressed) }
-button.primary:focus-visible { outline-color: #fff; outline-offset: -4px }
+button:enabled:hover { color: var(--accent-text); background: var(--tint) }
+button:enabled:active { color: var(--strong); background: var(--down) }
+button.primary { color: var(--primary-text); background: var(--primary); border-color: transparent; padding: 8px 15px }
+button.primary:enabled:hover { color: var(--primary-text); background: var(--primary-hover) }
+button.primary:enabled:active { color: var(--primary-text); background: var(--primary-pressed) }
+button.primary:focus-visible { outline-color: var(--primary-text); outline-offset: -4px }
 #tree button { display: block; width: 100%; text-align: left; font-size: 13px; padding: 7px 8px;
   color: var(--fg); background: transparent; border: 0 }
 #tree button.child { padding-left: 22px }
@@ -59,13 +61,13 @@ button.primary:focus-visible { outline-color: #fff; outline-offset: -4px }
 .line, #tabs { display: flex; flex-wrap: wrap; align-items: center; gap: 7px }
 #tabs { margin: 12px 16px 0; gap: 0; border-bottom: 1px solid var(--line) }
 #tabs button { flex: 1 1 auto; position: relative; padding: 5px 8px; color: var(--strong); background: transparent; border: 0; border-radius: 0 }
-#tabs [aria-pressed=true] { color: var(--accent); background: var(--tint) }
-#tabs [aria-pressed=true]::after {
+#tabs .short { display: none }
+#tabs [aria-selected=true] { color: var(--accent-text); background: var(--tint) }
+#tabs [aria-selected=true]::after {
   content: ""; position: absolute; inset: auto 12px 0; border-bottom: 3px solid var(--accent);
 }
-#tabs button:enabled:hover { color: var(--tab-hover); background: var(--tint) }
-#tabs button:where([aria-pressed=true]):enabled:hover { color: var(--hover) }
-#tabs button:enabled:active { color: var(--pressed); background: var(--down) }
+#tabs button:enabled:hover { color: var(--accent-text); background: var(--tint) }
+#tabs button:enabled:active { color: var(--strong); background: var(--down) }
 .toolbar { padding: 9px 16px; border-bottom: 1px solid var(--line); gap: 3px }
 .toolbar button { padding: 6px 9px; color: var(--dim); background: transparent; border: 0 }
 .toolbar [aria-pressed=true] { color: var(--strong); background: var(--tint); font-weight: 650 }
@@ -83,8 +85,11 @@ label { display: block; font-size: 13px; color: var(--dim) }
 .check { display: flex; gap: 8px; align-items: center; flex-direction: row-reverse; justify-content: flex-end }
 input, textarea, select {
   font: inherit; color: var(--fg); width: 100%; min-width: 0;
-  background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius); padding: 8px 10px
+  background: var(--bg); border: 1px solid var(--input-border); border-radius: var(--radius); padding: 8px 10px
 }
+::placeholder { color: var(--dim); opacity: 1 }
+[aria-invalid=true] { border-color: var(--accent-text) }
+.field-error { display: block; margin-top: 4px; font-size: 13px; color: var(--accent-text) }
 input[type=checkbox] { width: auto; accent-color: var(--accent); outline-offset: 2px }
 .line > input { flex: 1 1 155px }
 label :is(input,textarea,select) { margin-top: 4px; font-size: 14px }
@@ -116,6 +121,10 @@ pre { font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; max-heigh
   .toolbar { padding: 6px 10px }
   .toolbar button, #tabs button { padding: 6px; font-size: 12px }
   .panel { padding: 10px 12px }
+}
+@media (max-width: 380px) {
+  #tabs span { display: none }
+  #tabs .short { display: inline }
 }
 
 #suggested { background: var(--soft-green); padding: 10px 12px; border-radius: var(--radius) }

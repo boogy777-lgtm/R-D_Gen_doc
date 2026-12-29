@@ -72,7 +72,7 @@ impl State {
 }
 
 pub(super) fn revisions(s: &State, k: &Kit) -> El {
-    let mut list = col().w_full().gap(9.);
+    let mut list = col().w_full().gap(6.);
     let Some((last, history)) = s.workspace.document().change_log().split_last() else {
         return list;
     };
@@ -105,7 +105,7 @@ pub(super) fn revisions(s: &State, k: &Kit) -> El {
             input(s, k, AUTHOR, "Автор редакции", 1),
             input(s, k, REVIEWER, "Проверил редакцию", 1),
         ))
-        .child(input(s, k, DESCRIPTION, "Что изменилось", 1));
+        .child(input(s, k, DESCRIPTION, "Что изменилось", 2));
     if !history.is_empty() {
         list = list.child(
             text("История · только чтение")

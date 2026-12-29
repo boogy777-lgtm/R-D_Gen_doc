@@ -19,7 +19,7 @@ internal sealed class TableBlockConverter : IBlockConverter
     public void Convert(Block block, Body body, DocxContext ctx)
     {
         var mdTable = (MdTable)block;
-        body.Append(Build(mdTable, ctx.Profile));
+        body.Append(BuildInternal(mdTable, ctx.Profile, ctx.Markdown));
     }
 
     /// <summary>
@@ -32,7 +32,7 @@ internal sealed class TableBlockConverter : IBlockConverter
         return BuildInternal(mdTable, profile);
     }
 
-    private static DocumentFormat.OpenXml.Wordprocessing.Table BuildInternal(MdTable mdTable, DocxProfile profile)
+    private static DocumentFormat.OpenXml.Wordprocessing.Table BuildInternal(MdTable mdTable, DocxProfile profile, string? source = null)
     {
         var table = new DocumentFormat.OpenXml.Wordprocessing.Table();
         bool isLri = DocxBlockRecognizers.IsChangeLogTable(mdTable);
@@ -115,7 +115,14 @@ internal sealed class TableBlockConverter : IBlockConverter
                         var cellParagraph = tc.Elements<Paragraph>().First();
 
                         var firstParagraph = mdCell.OfType<ParagraphBlock>().FirstOrDefault();
-                        if (firstParagraph is not null)
+                        if (isLri && rowIndex > 0 && colIndex == 4 && source != null && !mdCell.Span.IsEmpty)
+                        {
+                            // Markdig уже снял экранирование. Исходная ячейка различает перенос и текст "<br>".
+                            var raw = source[mdCell.Span.Start..(mdCell.Span.End + 1)].Trim();
+                            var description = MdFormatHelper.DecodePlain(raw, changeLogDescription: true);
+                            DocxRunHelpers.AppendLines(cellParagraph, description, profile, false);
+                        }
+                        else if (firstParagraph is not null)
                         {
                             DocxInlinesProcessor.Process(cellParagraph, firstParagraph.Inline, profile);
                         }

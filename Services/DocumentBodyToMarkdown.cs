@@ -273,7 +273,7 @@ public static class DocumentBodyToMarkdown
             sb.Append(" | ");
             sb.Append(EscapeMarkdown(row.Reviewer));
             sb.Append(" | ");
-            sb.Append(EscapeMarkdown(row.Description));
+            sb.Append(MdFormatHelper.EscapeMarkdown(row.Description, changeLogDescription: true));
             sb.AppendLine(" |");
         }
 

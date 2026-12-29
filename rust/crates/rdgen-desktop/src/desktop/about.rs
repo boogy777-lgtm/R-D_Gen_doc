@@ -29,6 +29,7 @@ fn panel<S: 'static>(brand: &Brand, light: &Kit, dismiss: fn(&mut S, &mut Tx)) -
         ..DialogMetrics::kit(light)
     });
 
+    k.c.bg_button_neutral = Color::WHITE;
     let accent = k.c.text_accent;
     let muted = k.c.text_faint;
     let font = |size, weight| TextStyle::new(k.text_size(size), weight);
@@ -79,7 +80,7 @@ fn panel<S: 'static>(brand: &Brand, light: &Kit, dismiss: fn(&mut S, &mut Tx)) -
             text("Генератор документации")
                 .role("heading")
                 .font(font(20., 700.))
-                .color(accent),
+                .color(k.c.bg_accent),
         )
         .child(badge)
         .child(author)

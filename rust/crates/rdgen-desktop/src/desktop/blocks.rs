@@ -299,10 +299,18 @@ pub(super) fn view(s: &State, k: &Kit) -> El {
                 }
                 _ => unreachable!(),
             };
-            base.fill(k.c.hover)
+            base.key("appendix-card")
+                .fill(k.c.hover)
                 .radius(k.radius.md)
-                .border(1., k.c.border_active)
-                .padding(10.)
+                .border(
+                    1.,
+                    if k.dark {
+                        k.c.border_active
+                    } else {
+                        rune::Color::srgb(0xFFB59A)
+                    },
+                )
+                .padding(if matches!(node, Table(..)) { 8. } else { 10. })
                 .child(
                     actions
                         .child(rune::el().grow(1.))

@@ -1,5 +1,3 @@
-using System.Collections.Generic;
-using AvaloniaApp.Models;
 using AvaloniaApp.Services.DocxConverters;
 using DocumentFormat.OpenXml;
 using DocumentFormat.OpenXml.Packaging;
@@ -83,6 +81,7 @@ internal static class DocxDocumentBuilder
             .Build();
 
         var document = Markdig.Markdown.Parse(bodyMarkdown, pipeline);
+        var context = new DocxContext(profile, bodyMarkdown);
         string? lastHeadingText = null;
 
         foreach (var block in document)
@@ -90,7 +89,7 @@ internal static class DocxDocumentBuilder
             if (block is HeadingBlock heading)
             {
                 lastHeadingText = DocxBodyBuilder.GetHeadingText(heading);
-                ConvertBlock(body, block, profile);
+                DocxBlockDispatcher.Dispatch(body, block, context);
                 continue;
             }
 
@@ -103,7 +102,7 @@ internal static class DocxDocumentBuilder
                 continue;
             }
 
-            ConvertBlock(body, block, profile);
+            DocxBlockDispatcher.Dispatch(body, block, context);
         }
 
         body.Append(sectionProps);
@@ -113,25 +112,5 @@ internal static class DocxDocumentBuilder
         DocxBodyBuilder.ApplySpacingAfterPageBreaks(mainPart.Document);
 
         mainPart.Document.Save();
-    }
-
-    /// <summary>
-    /// Диспетчер блоков: выбирает <see cref="IBlockConverter"/> по типу
-    /// и делегирует конвертацию. Неизвестные типы тихо игнорируются.
-    /// </summary>
-    private static void ConvertBlock(Body body, MarkdownObject block, DocxProfile profile)
-    {
-        if (block is Block b)
-        {
-            ConvertBlockDispatch(body, b, new DocxContext(profile));
-        }
-    }
-
-    private static void ConvertBlockDispatch(Body body, Block block, DocxContext ctx)
-    {
-        if (BlockConverterRegistry.All.TryGetValue(block.GetType(), out var converter))
-        {
-            converter.Convert(block, body, ctx);
-        }
     }
 }

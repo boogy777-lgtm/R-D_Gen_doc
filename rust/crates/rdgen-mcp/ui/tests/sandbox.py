@@ -6,6 +6,7 @@ not host acceptance tests. No network, workspace, user profile or model access.
 
 import json
 import os
+import re
 from pathlib import Path
 from playwright.sync_api import expect, sync_playwright
 
@@ -256,10 +257,113 @@ def test_documents(browser):
     page.close()
 
 
+def contrast(control, foreground="color"):
+    colors = control.evaluate("""(e, key) => {
+        const c = getComputedStyle(e);
+        return [c[key], c.backgroundColor, getComputedStyle(document.body).backgroundColor];
+    }""", foreground)
+    fg, bg, surface = [[float(v) for v in re.findall(r"[\d.]+", color)] for color in colors]
+    if len(bg) == 4:
+        bg = [bg[3] * c + (1 - bg[3]) * base for c, base in zip(bg, surface)]
+
+    def luminance(rgb):
+        linear = (v / 12.92 if v <= .04045 else ((v + .055) / 1.055) ** 2.4 for v in (c / 255 for c in rgb))
+        return sum(k * v for k, v in zip((.2126, .7152, .0722), linear))
+
+    low, high = sorted((luminance(fg), luminance(bg)))
+    return (high + .05) / (low + .05)
+
+
+def test_keyboard_and_theme(browser):
+    for theme in ("light", "dark"):
+        fixture = Fixture()
+        page, q, errors = mount(browser, fixture, theme=theme)
+        section = q('[data-section="4"]')
+        for width in (320, 354, 500, 501, 790):
+            page.locator("iframe").evaluate("(e,w) => e.width = w", width)
+            assert q("body").evaluate("(e,w) => e.scrollWidth <= w && window.innerWidth === w", width)
+            assert q('[role="tab"]').evaluate_all("tabs => new Set(tabs.map(t => t.offsetTop)).size === 1")
+            expect(q("#tab-viewer")).to_have_accessible_name("Редактирование")
+            assert contrast(q("#tab-viewer")) >= 4.5
+            assert contrast(q("#body"), "borderTopColor") >= 3
+            q("#outline").click()
+            section.press("Enter")
+            expect(q("#heading")).to_have_text("4 Ссылки")
+            expect(q("#workspace")).not_to_have_attribute("inert", "")
+            expect(section).to_be_focused()
+            assert section.evaluate("e => e.matches(':focus-visible')")
+            page.keyboard.press("Tab")
+            expect(q('[data-section="4.1"]')).to_be_focused()
+            page.keyboard.press("Shift+Tab")
+            expect(section).to_be_focused()
+            q("#properties").press("Enter")
+            expect(q("#metadata")).to_be_visible()
+            expect(q("#properties")).to_be_focused()
+
+        q("#tab-viewer").focus()
+        for key, panel in (("ArrowRight", "checks"), ("ArrowRight", "documents"),
+                           ("ArrowLeft", "checks"), ("Home", "documents"), ("End", "checks"),
+                           ("ArrowLeft", "viewer")):
+            page.keyboard.press(key)
+            tab = q("#tab-" + panel)
+            expect(tab).to_have_attribute("aria-selected", "true")
+            expect(q("#workspace")).not_to_have_attribute("inert", "")
+            expect(tab).to_be_focused()
+            expect(q("#" + panel)).to_be_visible()
+            expect(q('[role="tab"][tabindex="0"]')).to_have_count(1)
+
+        q("#suggestions").click()
+        primary = q("#proposals .primary").first
+        page.mouse.move(0, 0)
+        assert contrast(primary) >= 4.5
+        primary.hover()
+        assert contrast(primary) >= 4.5
+        page.mouse.down()
+        assert contrast(primary) >= 4.5
+        page.mouse.move(0, 0)
+        page.mouse.up()
+        fixture.version = "changed"
+        q("#outline").click()
+        section.press("Enter")
+        expect(q("#conflict")).to_be_visible()
+        expect(section).to_be_focused()
+        assert not errors, errors
+        page.close()
+
+
+def test_fields(browser):
+    fixture = Fixture()
+    fixture.title = ""
+    page, q, errors = mount(browser, fixture, width=320)
+    q("#missing button").press("Enter")
+    title = q('[data-field="meta.title"]')
+    expect(title).to_be_focused()
+    expect(title).to_have_accessible_description("Введите название документа.")
+    expect(title).to_have_attribute("aria-invalid", "true")
+    assert title.evaluate("e => e.required")
+    checkbox = q('[data-field="meta.division_enabled"]')
+    assert checkbox.evaluate("e => !e.checked && e.validity.valid && !e.required")
+    title.fill("   ")
+    expect(title).to_have_attribute("aria-invalid", "true")
+    title.fill("Инструкция")
+    expect(title).to_have_attribute("aria-invalid", "false")
+    expect(q(".field-error:visible")).to_have_count(0)
+    expect(q("#missing")).to_be_visible()
+    description = q('textarea[data-revision="description"]')
+    lines = "Пункт 4\n\nУточнено основание"
+    description.fill(lines)
+    q("#outline").click()
+    q("#properties").click()
+    expect(description).to_have_value(lines)
+    expect(title).to_have_attribute("aria-invalid", "false")
+    assert not errors, errors
+    page.close()
+
+
 if __name__ == "__main__":
     with sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=os.environ.get("RDGEN_CHROMIUM"))
-        for test in (test_selection, test_editor, test_documents):
+        for test in (test_selection, test_editor, test_documents, test_keyboard_and_theme, test_fields):
             test(browser)
             print(test.__name__, "OK")
         browser.close()

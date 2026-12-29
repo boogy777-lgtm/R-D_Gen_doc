@@ -147,7 +147,11 @@ fn main() {
     if std::env::var_os("RDGEN_GALLERY").as_deref() != Some(std::ffi::OsStr::new("1")) {
         return desktop::run();
     }
-    rune::run(AppSpec::<Gallery> {
+    gallery_app().run();
+}
+
+fn gallery_app() -> rune::App<Gallery> {
+    rune::App::new(AppSpec::<Gallery> {
         scenes: &[
             ("form", |s| s.set_tab(0)),
             ("settings", |s| s.set_tab(1)),
@@ -166,17 +170,28 @@ fn main() {
             Gallery::default,
             view,
         )
-    });
+    })
+    .on_key_capture(|s, event, _| {
+        if event.key != rune::Key::Function(1)
+            || s.popup != Popup::None
+            || event.mods.alt
+            || event.mods.shift
+        {
+            return false;
+        }
+        s.popup = Popup::About;
+        true
+    })
 }
 
 fn view(s: &Gallery, cx: &mut Cx<Gallery>) -> El {
+    cx.press_on_return();
     let dark = s.override_dark.unwrap_or_else(|| cx.system_dark());
     let k = if dark { &s.dark } else { &s.light };
     let mut layer = vec![];
     if s.popup == Popup::About {
-        desktop::about::show(&s.brand, &s.light, &mut layer, |s: &mut Gallery, tx| {
+        desktop::about::show(&s.brand, &s.light, &mut layer, |s: &mut Gallery, _| {
             s.popup = Popup::None;
-            tx.focus("about", true);
         });
     }
     let about = Button::new("О программе")

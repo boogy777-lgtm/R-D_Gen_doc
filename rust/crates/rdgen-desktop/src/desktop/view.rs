@@ -121,6 +121,7 @@ fn discard(s: &State, k: &Kit, layer: &mut Vec<El>) {
 }
 
 pub(super) fn render(s: &State, cx: &mut Cx<State>) -> El {
+    cx.press_on_return();
     let dark = s.override_dark.unwrap_or_else(|| cx.system_dark());
     let k = if dark { &s.dark } else { &s.light };
     if let Some(state) = &s.startup {
@@ -143,7 +144,7 @@ pub(super) fn render(s: &State, cx: &mut Cx<State>) -> El {
     let mut layer = Vec::new();
     discard(s, k, &mut layer);
     super::dialogs::show(s, k, &mut layer);
-    let height = cx.window_size().1;
+    let (width, height) = cx.window_size();
     let controls = (dark, s.tab == 2, s.job.is_some(), s.release.is_some());
     let toolbar = rune::memo("editor-buttons", controls, || buttons(s, k));
     let tabs = rune::memo("tabs", (dark, s.tab), || {
@@ -152,7 +153,7 @@ pub(super) fn render(s: &State, cx: &mut Cx<State>) -> El {
         })
     });
     let page = match s.tab {
-        0 => form::document(s, k),
+        0 => form::document(s, k, width),
         1 => form::settings(s, k, &mut layer),
         2 => files::render(s, k, &mut layer),
         _ => preview(s, k, height),
@@ -162,6 +163,9 @@ pub(super) fn render(s: &State, cx: &mut Cx<State>) -> El {
         Ok(_) if s.job.is_some() => (s.job.as_ref().expect("pending job").status, false),
         Ok(_) if s.read.is_busy() => ("Чтение данных…", false),
         Ok(msg) if !msg.is_empty() => (msg.as_str(), false),
+        _ if s.tab == 0 && s.outline_focused => {
+            (s.tree.get(&s.active).map_or("", String::as_str), false)
+        }
         _ if s.tab != 2 && !s.drafts.status.is_empty() => (&s.drafts.status[..], false),
         _ if s.tab == 2 => (
             "Enter открывает выбранный файл. Для экспорта с диска выберите строку и нажмите «Word с диска».",
@@ -270,11 +274,16 @@ fn document_header(s: &State, k: &Kit, compact: bool) -> El {
         .gap(8.)
         .center_y()
         .child(
-            row().fill(k.c.bg_accent).radius(12.).px(10.).py(4.).child(
-                text("Последняя редакция")
-                    .font(TextStyle::new(12., 600.))
-                    .color(k.c.submit_fg),
-            ),
+            row()
+                .fill(k.c.bg_icon_button_contrast)
+                .radius(12.)
+                .px(10.)
+                .py(4.)
+                .child(
+                    text("Последняя редакция")
+                        .font(TextStyle::new(12., 600.))
+                        .color(k.c.submit_fg),
+                ),
         )
         .child(text(revision).font(k.ty.ui_medium).color(k.c.text_accent));
     let code = format!("Документ №{}", doc.doc_id());

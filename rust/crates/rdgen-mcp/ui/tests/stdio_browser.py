@@ -180,6 +180,11 @@ def exercise(browser, conn, source, out):
         q("#properties").click()
         q('[data-field="meta.title"]').fill("Документ " + kind)
         if kind == "ST":
+            footer = q('textarea[data-field="meta.footer_text"]')
+            footer.fill("Стандарт\nСТ-01")
+            q("#outline").click()
+            q("#properties").click()
+            expect(footer).to_have_value("Стандарт\nСТ-01")
             division_codes = q('[data-field="meta.division_code"]')
             def choices():
                 return division_codes.evaluate("e => Array.from(e.list.options, option => option.value)")

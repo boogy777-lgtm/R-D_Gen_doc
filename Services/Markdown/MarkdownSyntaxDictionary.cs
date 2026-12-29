@@ -37,6 +37,9 @@ public static class MarkdownSyntaxDictionary
     public const string RelatedDocumentsSubHeader = "### Связанные документы";
 
     // === Шапка таблицы ЛРИ ===
+    // В описании ЛРИ переносы не должны разрывать физическую строку таблицы.
+    public const string ChangeLogLf = @"\<br>";
+    public const string ChangeLogCr = @"\<cr>";
     public const string ChangeLogTableHeader =
         "| Дата ред. | Номер ред. | Разработал | Проверил | Краткое описание изменений |";
     public const string ChangeLogTableSeparator =

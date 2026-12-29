@@ -640,6 +640,7 @@ fn unchanged_panels_reuse_rune_elements_but_edits_and_tree_toggles_remain_visibl
 #[test]
 fn about_preserves_original_layout_links_and_default_action() {
     let mut rt = runtime();
+    click(&mut rt, "field-meta.title");
     key(&mut rt, Key::Function(1));
     let elements = rt.elements();
     let control = |id: &str| {
@@ -665,10 +666,13 @@ fn about_preserves_original_layout_links_and_default_action() {
             "{label}"
         );
     }
+    assert_eq!(control("sheet-ok").fill, rune::Color::WHITE);
+    assert_eq!(control("sheet-dialog").radius, 8.);
     assert!(control("sheet-ok").focused);
     key(&mut rt, Key::Enter);
     assert!(rt.state.dialog.is_none());
     assert!(rt.take_url_requests().is_empty());
+    assert!(rt.state.inputs[TITLE].focused);
 
     click(&mut rt, "about");
     click(&mut rt, "about-company");
@@ -685,9 +689,9 @@ fn about_preserves_original_layout_links_and_default_action() {
 fn original_accents_and_tab_indicator_follow_the_active_theme() {
     use rune::Color;
     let mut rt = runtime();
-    for (dark, accent, hover, pressed) in [
-        (false, 0xEA2C00, 0xCC2400, 0xA31D00),
-        (true, 0xFF4D1A, 0xFF6E40, 0xEA2C00),
+    for (dark, accent, fill, hover, pressed) in [
+        (false, 0xEA2C00, 0xCC2400, 0xA31D00, 0x7C1800),
+        (true, 0xFF4D1A, 0xFF4D1A, 0xFF6E40, 0xFFB59A),
     ] {
         if dark {
             click(&mut rt, "dark");
@@ -709,7 +713,7 @@ fn original_accents_and_tab_indicator_follow_the_active_theme() {
         };
         assert_eq!(find("document-header").radius, 4.);
         assert_eq!(find("field-meta.title").radius, 4.);
-        assert_eq!(find("export-form").fill, Color::srgb(accent));
+        assert_eq!(find("export-form").fill, Color::srgb(fill));
         assert_eq!(find("selected-pipe").fill, Color::srgb(accent));
         assert_eq!(elements.iter().filter(|e| e.role == "tab").count(), 4);
         click(&mut rt, "segment1");
@@ -724,4 +728,158 @@ fn original_accents_and_tab_indicator_follow_the_active_theme() {
         click(&mut rt, "segment0");
         assert_eq!(rt.state.tab, 0);
     }
+}
+
+#[test]
+fn revision_fields_accept_line_breaks_and_fit_the_small_window() {
+    let mut rt = runtime();
+    navigate(&mut rt, Key::End, LOG);
+    fill(&mut rt, "date", "27.12.2026");
+    fill(&mut rt, "author", "Автор");
+    fill(&mut rt, "reviewer", "Проверил");
+    fill(&mut rt, "description", "Раздел 4");
+    key(&mut rt, Key::Enter);
+    key(&mut rt, Key::Text("Уточнено основание".into()));
+    click(&mut rt, "append");
+    assert_eq!(
+        rt.state.workspace.document().change_log()[0].description,
+        "Раздел 4\nУточнено основание"
+    );
+    for id in ["field-description", "field-last.description"] {
+        let [_, y, _, h] = rt
+            .elements()
+            .iter()
+            .find(|e| e.key.as_deref() == Some(id))
+            .unwrap()
+            .rect;
+        assert!(h >= 60. && y + h <= 561., "{id} y={y} h={h}");
+    }
+    fill(&mut rt, "last.description", "Новая запись");
+    key(&mut rt, Key::Enter);
+    key(&mut rt, Key::Text("Строка 2".into()));
+    assert_eq!(
+        rt.state.workspace.document().change_log()[0].description,
+        "Новая запись\nСтрока 2"
+    );
+
+    tab(&mut rt, 1);
+    rt.update(|_, tx| tx.focus("field-meta.footer_text", true));
+    settle(&mut rt);
+    key(&mut rt, Key::Command('a'));
+    key(&mut rt, Key::Text("Контрольный".into()));
+    key(&mut rt, Key::Enter);
+    key(&mut rt, Key::Text("экземпляр".into()));
+    assert_eq!(
+        rt.state.workspace.document().meta("footer_text"),
+        "Контрольный\nэкземпляр"
+    );
+    let [_, y, _, h] = rt
+        .elements()
+        .iter()
+        .find(|e| e.key.as_deref() == Some("field-meta.footer_text"))
+        .unwrap()
+        .rect;
+    assert!(h >= 40. && y + h <= 561., "footer y={y} h={h}");
+}
+
+#[test]
+fn appendix_padding_belongs_to_the_card_and_not_the_scroll_view() {
+    let mut state = State::default();
+    scene(&mut state, 4);
+    let mut rt = Runtime::new(state, view::render, (900., 600.), Env::new(false, 1.));
+    for (id, inset) in [("a1.t1", 8.), ("a1", 10.)] {
+        rt.update(|s, _| s.select_section(id));
+        settle(&mut rt);
+        let all = rt.elements();
+        let card = all
+            .iter()
+            .find(|e| e.key.as_deref() == Some("appendix-card"))
+            .unwrap();
+        assert_eq!(card.radius, 4.);
+        let key = format!("field-{id}.title");
+        let title = all.iter().find(|e| e.key.as_deref() == Some(&key)).unwrap();
+        assert!(
+            (title.rect[0] - card.rect[0] - inset).abs() <= 1.,
+            "{id} {:?} {:?}",
+            card.rect,
+            title.rect
+        );
+    }
+}
+
+#[test]
+fn file_close_and_outline_navigation_keep_keyboard_context() {
+    let mut rt = runtime();
+    click(&mut rt, "file");
+    let all = rt.elements();
+    let close = all
+        .iter()
+        .find(|e| e.key.as_deref() == Some("sheet-ok"))
+        .unwrap();
+    assert_eq!(close.accessible_name.as_deref(), Some("Закрыть"));
+    assert_ne!(close.fill, rt.state.light.c.bg_icon_button_contrast);
+    for _ in 0..8 {
+        if rt
+            .elements()
+            .iter()
+            .any(|e| e.focused && e.key.as_deref() == Some("sheet-ok"))
+        {
+            break;
+        }
+        key(&mut rt, Key::Tab);
+    }
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.focused && e.key.as_deref() == Some("sheet-ok"))
+    );
+    key(&mut rt, Key::Enter);
+    assert!(rt.state.dialog.is_none());
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.focused && e.key.as_deref() == Some("file"))
+    );
+    for id in [SCOPE, TERMS, "s4", "s5", "s6", "s7"] {
+        navigate(&mut rt, Key::Down, id);
+    }
+    assert!(rt.elements().iter().any(|e| e.role == "status"
+        && e.text.as_deref() == Some("7. Требования надежности и безопасности")));
+    let mut wide = app().headless_runtime((1200., 800.), Env::new(false, 1.));
+    settle(&mut wide);
+    assert!(
+        wide.elements()
+            .iter()
+            .any(|e| e.key.as_deref() == Some("outline") && e.rect[2] >= 340.)
+    );
+}
+
+#[test]
+fn catalog_refresh_keeps_the_type_picker_and_its_keyboard_selection() {
+    let dir = tempfile::tempdir().unwrap();
+    let types = dir.path().join("типы_документов");
+    fs::create_dir(&types).unwrap();
+    fs::write(
+        types.join("ST.md"),
+        "---\ndoc_type: ST\nlabel: Стандарт\n---\n",
+    )
+    .unwrap();
+    let report = storage::obsidian::inspect_read_only(dir.path()).unwrap();
+    let mut rt = runtime();
+    rt.update(|s, _| s.tab = 2);
+    settle(&mut rt);
+    click(&mut rt, "kind-trigger");
+    key(&mut rt, Key::Home);
+    key(&mut rt, Key::Down);
+    rt.update(move |s, _| s.references.install(Ok(report)));
+    settle(&mut rt);
+    assert_eq!(rt.state.references.open, Some("kind"));
+    key(&mut rt, Key::Down);
+    key(&mut rt, Key::Enter);
+    assert_eq!(rt.state.references.open, None);
+    click(&mut rt, "new-id");
+    key(&mut rt, Key::Text("BP-011".into()));
+    click(&mut rt, "new");
+    until(&mut rt, |s| s.job.is_none());
+    assert_eq!(rt.state.workspace.document().doc_type(), "BP");
 }

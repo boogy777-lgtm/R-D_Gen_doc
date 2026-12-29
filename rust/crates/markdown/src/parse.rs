@@ -261,7 +261,12 @@ fn log(body: &str) -> Result<Vec<Revision>, Error> {
             }
             for (index, c) in line.char_indices().skip(1) {
                 if !escaped && c == '|' {
-                    cells.push(unescape(line[start..index].trim()));
+                    let text = line[start..index].trim();
+                    cells.push(if cells.len() == 4 {
+                        decode_revision_description(text)
+                    } else {
+                        unescape(text)
+                    });
                     start = index + 1;
                 }
                 escaped = c == '\\' && !escaped;

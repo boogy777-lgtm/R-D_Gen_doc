@@ -28,7 +28,7 @@ pub fn tabs<S: 'static>(
             .hover_group_pointer()
             .hover_fill(k.c.hover)
             .press_fill(k.c.pressed)
-            .press_color(k.c.contrast_pressed)
+            .press_color(k.c.text_strong)
             .child(
                 text(label)
                     .font(k.ty.body_medium)
@@ -37,8 +37,8 @@ pub fn tabs<S: 'static>(
                     } else {
                         k.c.text_strong
                     })
-                    .group_color(if selected || k.dark {
-                        k.c.submit_hover
+                    .group_color(if selected {
+                        k.c.text_strong
                     } else {
                         k.c.text_accent
                     })

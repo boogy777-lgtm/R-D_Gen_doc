@@ -5,6 +5,27 @@ const groups: Record<string,string> = {
   'meta.department': 'departments', 'meta.division_code': 'departments',
   'meta.approver_role': 'roles', 'meta.status': 'statuses', 'meta.discipline_code': 'disciplines'
 };
+const multiline = new Set(['body.purpose', 'body.scope', 'meta.footer_text']);
+
+function requiredText(field: HTMLLabelElement, control: HTMLInputElement | HTMLTextAreaElement, id: string) {
+  const group = tag('div');
+  const error = tag('span', id === 'meta.title' ? 'Введите название документа.' : 'Заполните поле.', 'field-error');
+  error.id = 'error-' + id;
+  control.required = true;
+  function validate() {
+    const value = control.value.trim();
+    const invalid = !value || value === control.placeholder ||
+      (id === 'meta.protocol' && (value === 'XX' || value === 'ХХ'));
+    error.hidden = !invalid;
+    control.ariaInvalid = String(invalid);
+    if (invalid) control.setAttribute('aria-describedby', error.id);
+    else control.removeAttribute('aria-describedby');
+  }
+  group.append(field, error);
+  control.addEventListener('input', validate);
+  validate();
+  return group;
+}
 
 export function renderFields(view: View, catalog: Catalog | undefined, changes: Map<string, Value>,
     edit: (id: string, value: Value) => void) {
@@ -31,7 +52,7 @@ export function renderFields(view: View, catalog: Catalog | undefined, changes: 
     const id = spec.key;
     const value = changes.get(id) ?? view.fields[id];
     const field = tag('label', label(id) + (spec.required ? ' *' : ''));
-    const control = id === 'body.purpose' || id === 'body.scope' ? tag('textarea') : tag('input');
+    const control = multiline.has(id) ? tag('textarea') : tag('input');
     control.dataset.field = id;
     if (control instanceof HTMLInputElement && spec.kind === 'boolean') {
       control.type = 'checkbox';
@@ -61,7 +82,7 @@ export function renderFields(view: View, catalog: Catalog | undefined, changes: 
       }
     }
     field.append(control);
-    fields.append(field);
+    fields.append(spec.required && spec.kind !== 'boolean' ? requiredText(field, control, id) : field);
   }
   filterDivisions();
   const log = el('revision');
@@ -73,7 +94,11 @@ export function renderFields(view: View, catalog: Catalog | undefined, changes: 
   const row = tag('div', '', 'columns');
   for (const key of Object.keys(names) as (keyof Revision)[]) {
     const field = tag('label', names[key]);
-    const control = tag('input');
+    const control = key === 'description' ? tag('textarea') : tag('input');
+    if (control instanceof HTMLTextAreaElement) {
+      control.rows = 3;
+      control.placeholder = 'Раздел или пункт, что изменено, причина и основание';
+    }
     control.value = draft[key];
     control.dataset.revision = key;
     control.maxLength = 1000;

@@ -269,14 +269,14 @@ public static class DocumentBodyParser
             }
             else if (line[i] == MarkdownSyntaxDictionary.TableSeparator)
             {
-                cells.Add(MdFormatHelper.DecodePlain(line[start..i].Trim()));
+                cells.Add(MdFormatHelper.DecodePlain(line[start..i].Trim(), changeLogDescription: cells.Count == 4));
                 start = i + 1;
             }
         }
 
         if (start < line.Length && !string.IsNullOrWhiteSpace(line[start..]))
         {
-            cells.Add(MdFormatHelper.DecodePlain(line[start..].Trim()));
+            cells.Add(MdFormatHelper.DecodePlain(line[start..].Trim(), changeLogDescription: cells.Count == 4));
         }
 
         return cells;
