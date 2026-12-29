@@ -24,6 +24,10 @@ fn editor_ime_undo_redo_and_scoped_shortcuts() {
     assert_eq!(rt.state.workspace.document().title(), "測定");
     key(&mut rt, Key::Command('2'));
     assert_eq!(rt.state.tab, 1);
+    key(&mut rt, Key::Left);
+    assert_eq!(rt.state.tab, 0);
+    key(&mut rt, Key::Right);
+    assert_eq!(rt.state.tab, 1);
     key(&mut rt, Key::Function(1));
     assert!(matches!(rt.state.dialog, Some(dialogs::Sheet::About)));
     key(&mut rt, Key::Command('4'));

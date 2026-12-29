@@ -231,12 +231,19 @@ fn view(s: &Gallery, cx: &mut Cx<Gallery>) -> El {
         .child(tools)
         .child(tabs)
         .child(
-            page.key("content")
+            col()
+                .key("content")
                 .w_full()
                 .role("tabpanel")
                 .label(TABS[s.tab])
                 .grow(1.0)
-                .min_h(0.0),
+                .min_h(0.0)
+                .child(
+                    page.key(format!("page-{}", s.tab))
+                        .w_full()
+                        .grow(1.)
+                        .min_h(0.),
+                ),
         )
         .child(
             text("Демонстрационные данные   ·   Изменения хранятся только в этом окне")

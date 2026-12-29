@@ -30,7 +30,7 @@ pub(super) fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         Key::Command('e') if s.tab != 2 => s.export(None),
         Key::Command(c @ '1'..='4') => {
             s.set_tab((c as u8 - b'1') as usize);
-            tx.focus("tabs", true);
+            tx.focus(format!("segment{}", s.tab), true);
         }
         Key::Command('o' | 'n' | 'f') => {
             if s.tab != 2 {

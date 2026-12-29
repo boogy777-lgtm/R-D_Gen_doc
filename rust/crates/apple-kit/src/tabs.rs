@@ -12,7 +12,7 @@ pub fn tabs<S: 'static>(
     on_pick: impl Fn(&mut S, usize, &mut Tx) + Clone + 'static,
 ) -> El {
     let mut strip = Tabs::new(panel_key)
-        .tablist(row().w_full().h(32.))
+        .tablist(row().key("tabs").w_full().h(32.))
         .selected(active)
         .on_select_tx(move |s: &mut S, i, _, tx| on_pick(s, i, tx));
     for (i, &label) in labels.iter().enumerate() {

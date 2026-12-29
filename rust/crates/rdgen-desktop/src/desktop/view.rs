@@ -24,8 +24,10 @@ fn cancel(s: &mut State, tx: &mut Tx) {
         && let Some(key) = &s.last_field
     {
         tx.focus(format!("field-{key}"), true);
+    } else if s.tab == 2 {
+        tx.focus("saved", true);
     } else {
-        tx.focus(if s.tab == 2 { "saved" } else { "tabs" }, true);
+        tx.focus(format!("segment{}", s.tab), true);
     }
 }
 
@@ -144,11 +146,10 @@ pub(super) fn render(s: &State, cx: &mut Cx<State>) -> El {
     let height = cx.window_size().1;
     let controls = (dark, s.tab == 2, s.job.is_some(), s.release.is_some());
     let toolbar = rune::memo("editor-buttons", controls, || buttons(s, k));
-    let tabs = rune::memo("editor-tabs", (dark, s.tab), || {
+    let tabs = rune::memo("tabs", (dark, s.tab), || {
         ui::tabs(k, &TABS, s.tab, "content", |s: &mut State, i, _| {
             s.set_tab(i)
         })
-        .key("tabs")
     });
     let page = match s.tab {
         0 => form::document(s, k),

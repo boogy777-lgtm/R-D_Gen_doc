@@ -3,13 +3,13 @@
 
 use rune::{El, ScrollSpec, TextEdit, col, row};
 pub use rune_headless::root;
-use rune_kit_core::TreeStyle;
 pub use rune_kit_core::{
     Button, ButtonVariant, Cell, Checkbox, Combobox, ComboboxOption, ComboboxState, Dialog,
     DialogMetrics, Field, Kit, Link, LinkUnderline, MenuItem, Popover, SegmentedControl, Select,
     SelectOption, SortDir, State, Switch, Table, TableColumn, TableState, TextArea, TextInput,
     Tree, TreeModel, context_menu,
 };
+use rune_kit_core::{ScrollBar, TreeStyle};
 
 mod tabs;
 mod theme;
@@ -67,6 +67,7 @@ pub fn field(k: &Kit, label: &str, error: Option<&str>, control: El) -> El {
         .error_opt(error)
         .control(control)
         .build(k)
+        .gap(4.)
 }
 
 pub fn text_field(value: &TextEdit, name: &str) -> TextInput {
