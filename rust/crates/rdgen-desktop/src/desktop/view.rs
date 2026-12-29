@@ -132,7 +132,7 @@ pub(super) fn render(s: &State, cx: &mut Cx<State>) -> El {
             Err(detail) => ("Не удалось открыть рабочую папку", detail.as_str()),
         };
         return ui::root(
-            col().w_full().h_full().padding(36.).gap(12.).fill(k.c.page)
+            col().key("startup").w_full().h_full().padding(36.).gap(12.).fill(k.c.page)
             .child(s.brand.mark())
             .child(text(heading).font(k.ty.ui_medium).color(k.c.text_base))
             .child(text(description).wrap().w_full().role(if state.is_err() { "alert" } else { "status" }).color(k.c.text_base))
