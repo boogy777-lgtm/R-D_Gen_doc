@@ -1,4 +1,5 @@
 //! UI state holds widget history only. Workspace owns the document and all persistence.
+pub(crate) mod about;
 mod blocks;
 mod dialogs;
 mod drafts;

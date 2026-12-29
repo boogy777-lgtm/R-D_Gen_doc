@@ -141,8 +141,8 @@ fn sidebar(s: &State, k: &Kit) -> El {
         .w(278.)
         .child(
             text("Содержание")
-                .font(k.ty.ui_medium)
-                .color(k.c.text_muted),
+                .font(k.ty.body_medium)
+                .color(k.c.text_accent),
         )
         .child(nav)
         .child(
@@ -191,9 +191,9 @@ pub(super) fn document(s: &State, k: &Kit) -> El {
                 .w_full()
                 .center_y()
                 .child(
-                    text(format!("§ {number}"))
+                    text(format!("Раздел {number}"))
                         .font(k.ty.ui_medium)
-                        .color(k.c.text_muted),
+                        .color(k.c.text_accent),
                 )
                 .gap(6.)
                 .child(el().grow(1.))
@@ -212,7 +212,7 @@ pub(super) fn document(s: &State, k: &Kit) -> El {
                 ),
         );
     }
-    row().gap(14.).w_full().child(sidebar).child(panel)
+    row().gap(8.).w_full().child(sidebar).child(panel)
 }
 
 pub(super) fn settings(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
@@ -356,8 +356,8 @@ pub(super) fn settings(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     }
     let mut heading = row().w_full().center_y().gap(14.).child(
         text(format!("Реквизиты · {label}"))
-            .font(k.ty.ui_medium)
-            .color(k.c.text_base)
+            .font(k.ty.body_medium)
+            .color(k.c.text_accent)
             .grow(1.)
             .min_w(0.)
             .truncate_fade(),

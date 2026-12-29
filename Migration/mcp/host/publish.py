@@ -65,18 +65,23 @@ def press(name, keyword, last=False):
 
 
 def primary(name, adjacent=False):
-    # Tesseract often skips white text on blue. Locate the first wide,
-    # saturated-blue button in the left column of the real Desktop panel.
+    # Tesseract often skips white captions. Match the regular and hover
+    # fills of button.primary in both themes, excluding the 3px tab underline.
+    fills = {tuple(bytes.fromhex(color)) for color in ("ea2c00", "cc2400", "ff4d1a", "ff6e40")}
     for attempt in range(2):
         path = capture(name + ("-scroll" if attempt else ""))
         raw = sp.check_output(["convert", str(path), "-crop", "320x510+641+414", "+repage", "-depth", "8", "rgb:-"])
         for y in range(510 - 20):
             row = raw[y * 960:(y + 1) * 960]
-            mask = bytes(int(r < 40 and 65 < g < 140 and b > 155) for r, g, b in zip(row[::3], row[1::3], row[2::3]))
+            mask = bytes(pixel in fills for pixel in zip(row[::3], row[1::3], row[2::3]))
             match = re.search(rb"\x01{65,}", mask)
             if match:
+                middle = (match.start() + match.end()) // 2
+                below = (y + 5) * 960 + middle * 3
+                if tuple(raw[below:below + 3]) not in fills:
+                    continue
                 # The rejection control is immediately to the right of Accept.
-                x = match.end() + 40 if adjacent else (match.start() + match.end()) // 2
+                x = match.end() + 40 if adjacent else middle
                 click(name, 641 + x, 414 + y + 16)
                 return
         mouse("mousemove", 1200, 715, "click", "--repeat", 3, 5)

@@ -260,20 +260,24 @@ pub(super) fn view(s: &State, k: &Kit) -> El {
                 "Каждое приложение начинается с новой страницы. ",
                 "Нумерация таблиц общая для всех приложений."
             );
-            base.child(text("Приложения").color(k.c.text_base).font(k.ty.ui_medium))
-                .child(
-                    text(hint)
-                        .color(k.c.text_muted)
-                        .font(k.ty.text_small)
-                        .wrap()
-                        .w_full(),
-                )
-                .child(
-                    Button::new("Добавить приложение")
-                        .on_press(|s: &mut State, tx: &mut Tx| s.add_block(APPS, None, tx))
-                        .build(k)
-                        .key("add-appendix"),
-                )
+            base.child(
+                text("Приложения")
+                    .color(k.c.text_accent)
+                    .font(k.ty.body_medium),
+            )
+            .child(
+                text(hint)
+                    .color(k.c.text_muted)
+                    .font(k.ty.text_small)
+                    .wrap()
+                    .w_full(),
+            )
+            .child(
+                Button::new("Добавить приложение")
+                    .on_press(|s: &mut State, tx: &mut Tx| s.add_block(APPS, None, tx))
+                    .build(k)
+                    .key("add-appendix"),
+            )
         }
         id => {
             let node = id.parse::<NodeId>().expect("mounted row");
@@ -295,20 +299,24 @@ pub(super) fn view(s: &State, k: &Kit) -> El {
                 }
                 _ => unreachable!(),
             };
-            base.child(
-                actions
-                    .child(rune::el().grow(1.))
-                    .child(moves(s, k, id, false))
-                    .child(delete(k, node)),
-            )
-            .child(input(s, k, &format!("{id}.title"), &label, 1))
-            .child(input(
-                s,
-                k,
-                &format!("{id}.body"),
-                "Содержание в Markdown",
-                7,
-            ))
+            base.fill(k.c.hover)
+                .radius(k.radius.md)
+                .border(1., k.c.border_active)
+                .padding(10.)
+                .child(
+                    actions
+                        .child(rune::el().grow(1.))
+                        .child(moves(s, k, id, false))
+                        .child(delete(k, node)),
+                )
+                .child(input(s, k, &format!("{id}.title"), &label, 1))
+                .child(input(
+                    s,
+                    k,
+                    &format!("{id}.body"),
+                    "Содержание в Markdown",
+                    7,
+                ))
         }
     }
 }
