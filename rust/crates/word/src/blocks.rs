@@ -288,6 +288,9 @@ pub fn render(
                 }
                 if let Some(source) = &mut diagram_source {
                     source.push_str(&text);
+                } else if lri && column == 0 && text.as_ref() == document_core::field_hint("date") {
+                    // The Cyrillic date prompt is wider than a numeric date in the fixed log grid.
+                    p = p.add_run(fmt.run(&text, false).size(16));
                 } else {
                     p = p.add_run(fmt.run(&text, in_heading));
                 }
@@ -365,6 +368,7 @@ pub fn render(
                     rows[0].property = mem::take(&mut rows[0].property).cant_split();
                 }
                 doc = doc.add_table(layout::table(mem::take(&mut rows), mem::take(&mut grid)));
+                lri = false;
                 fmt.mono_table = false;
             }
             Event::End(

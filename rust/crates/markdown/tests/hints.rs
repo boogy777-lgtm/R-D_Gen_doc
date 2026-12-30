@@ -59,7 +59,9 @@ fn cleared_fields_are_visible_in_print_and_still_blank_when_reopened() {
             "body.scope",
             "body.primary_training",
             "body.recurrent_training",
-            "body.terms",
+            "term",
+            "definition",
+            "appendix.body",
             "body.related_documents",
             "body.appendices",
             "body.change_log",
@@ -68,6 +70,8 @@ fn cleared_fields_are_visible_in_print_and_still_blank_when_reopened() {
         ] {
             assert!(text.contains(field_hint(field)), "{kind} {field}");
         }
+        assert!(text.contains("- **Термин** — Определение"));
+        assert_eq!(text.matches(field_hint("body.appendices")).count(), 1);
         assert!(text.contains("[[BSD-RUS-BUR-QHSE-401]]"));
         assert!(!text.contains("Значение"));
         assert!(doc.title().is_empty() && doc.purpose().is_empty());

@@ -110,16 +110,12 @@ impl Pass<'_> {
             "body.terms",
             &mut d.terms,
             Term::default,
-            |pass, i, t, example| {
-                pass.field(
-                    format_args!("t{i}.term"),
-                    &mut t.term,
-                    if example { "body.terms" } else { "term" },
-                );
+            |pass, i, t, _| {
+                pass.field(format_args!("t{i}.term"), &mut t.term, "term");
                 pass.field(
                     format_args!("t{i}.definition"),
                     &mut t.definition,
-                    if example { "body.terms" } else { "definition" },
+                    "definition",
                 );
             },
         );
@@ -127,15 +123,11 @@ impl Pass<'_> {
             "body.sections",
             &mut d.sections,
             || Section::numbered("4".into(), String::new(), String::new()),
-            |pass, _, s, example| {
+            |pass, _, s, _| {
                 pass.field(
                     format_args!("{}.title", s.id),
                     &mut s.title,
-                    if example {
-                        "body.sections"
-                    } else {
-                        "section.title"
-                    },
+                    "section.title",
                 );
                 pass.field(format_args!("{}.body", s.id), &mut s.body, "body.sections");
             },
@@ -179,17 +171,9 @@ impl Pass<'_> {
             "body.appendices",
             &mut d.appendices,
             Appendix::default,
-            |pass, i, a, example| {
+            |pass, i, a, _| {
                 pass.field(format_args!("a{i}.title"), &mut a.title, "body.appendices");
-                pass.field(
-                    format_args!("a{i}.body"),
-                    &mut a.body,
-                    if example {
-                        "body.appendices"
-                    } else {
-                        "appendix.body"
-                    },
-                );
+                pass.field(format_args!("a{i}.body"), &mut a.body, "appendix.body");
                 for (j, t) in a.tables.iter_mut().enumerate() {
                     let n = j + 1;
                     pass.field(format_args!("a{i}.t{n}.title"), &mut t.title, "table.title");

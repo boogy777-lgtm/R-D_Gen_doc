@@ -180,7 +180,9 @@ fn empty_log_appendix_and_links_print_examples_without_creating_data() {
         ("Номер (авто)", 1),
         (document_core::field_hint("body.change_log"), 1),
         ("Приложение 1", 1),
-        (document_core::field_hint("body.appendices"), 2),
+        (document_core::field_hint("body.appendices"), 1),
+        (document_core::field_hint("appendix.body"), 1),
+        ("Термин — Определение", 1),
         (document_core::field_hint("body.parent_document"), 1),
         (document_core::field_hint("body.related_documents"), 1),
     ] {
@@ -190,6 +192,17 @@ fn empty_log_appendix_and_links_print_examples_without_creating_data() {
             "{expected}"
         );
     }
+    let xml = Xml::parse(&body).unwrap();
+    let date = xml
+        .descendants()
+        .find(|n| n.has_tag_name("t") && n.text() == Some(document_core::field_hint("date")))
+        .unwrap();
+    let run = date.parent().unwrap();
+    assert!(run.descendants().any(|n| {
+        n.has_tag_name("sz")
+            && n.attributes()
+                .any(|a| a.name() == "val" && a.value() == "16")
+    }));
     let saved = markdown::decode(&markdown::encode_for_word(&doc).unwrap()).unwrap();
     assert_eq!(saved, doc);
     assert_eq!(bytes, exporter.export(&saved).unwrap());
