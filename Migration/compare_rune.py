@@ -61,8 +61,8 @@ def build(work, tag, sha, env, evidence):
     subprocess.run(["cargo", "clean", "--profile", "test", "--workspace", "--locked"],
                    env=env, cwd=root / "rust", check=True)
     lines = subprocess.check_output(
-        ["cargo", "test", "--locked", "--no-run", "-p", "rdgen-desktop", "--bin",
-         "rdgen-desktop", "--message-format=json-render-diagnostics"],
+        ["cargo", "test", "--locked", "--no-run", "-p", "rdgen-desktop", "--bins",
+         "--message-format=json-render-diagnostics"],
         env=env, cwd=root / "rust", text=True, encoding="utf-8")
     local = [row for row in map(json.loads, lines.splitlines())
              if row.get("reason") == "compiler-artifact" and row["package_id"].startswith("path+")]
@@ -70,7 +70,7 @@ def build(work, tag, sha, env, evidence):
     if stale:
         raise RuntimeError(f"{tag}: cached local crates: {stale}")
     exe, = [row["executable"] for row in local
-            if row.get("executable") and row["target"]["name"] == "rdgen-desktop"]
+            if row.get("executable") and "bin" in row["target"]["kind"]]
     with Path(exe).open("rb") as binary:
         digest = hashlib.file_digest(binary, "sha256").hexdigest()
     result = {"sha": sha, "test_sha256": digest,

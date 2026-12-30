@@ -6,7 +6,7 @@ const USAGE: &str = "rdgen-mcp --workspace PATH
 rdgen-mcp --cli COMMAND [OPTIONS]
 rdgen-mcp --init --workspace PATH [--json]
 rdgen-mcp --demo NEW_PROJECT_FOLDER
-Откройте ту же рабочую папку в rdgen-desktop.";
+Откройте ту же рабочую папку в GenDoc.";
 
 fn main() -> ExitCode {
     let mut args: Vec<_> = std::env::args_os().skip(1).collect();

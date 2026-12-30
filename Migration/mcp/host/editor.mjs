@@ -7,7 +7,7 @@ import { dirname, extname, join } from "node:path"
 import { setTimeout as sleep } from "node:timers/promises"
 
 export async function withEditor(server, workspace, run) {
-  const executable = join(dirname(server), "rdgen-desktop" + extname(server))
+  const executable = join(dirname(server), "GenDoc" + extname(server))
   const options = {cwd:workspace, windowsHide:true}
   function ready() {
     const probe = spawnSync(server, ["--cli","schema","--workspace",workspace,"--json"],

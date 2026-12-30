@@ -7,7 +7,7 @@ mkdir -p "$2"
 proof=$(realpath "$2")
 here=$(realpath "$(dirname "$0")")
 server=$(realpath "${RDGEN_MCP:-rust/target/debug/rdgen-mcp}")
-editor=$(realpath "$(dirname "$server")/rdgen-desktop")
+editor=$(realpath "$(dirname "$server")/GenDoc")
 cli="$root/app/usr/share/opencode/opencode-cli"
 desktop="$root/app/usr/bin/opencode"
 profile=$(mktemp -d)

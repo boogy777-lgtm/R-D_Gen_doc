@@ -4,7 +4,7 @@
 
 | Программа | Назначение |
 |---|---|
-| `rdgen-desktop.exe` | Редактор Rune. Подготавливает рабочую папку, ведёт базы, выполняет команды, формирует документы и открывает окна подтверждения. |
+| `GenDoc.exe` | Редактор Rune. Подготавливает рабочую папку, ведёт базы, выполняет команды, формирует документы и открывает окна подтверждения. |
 | `rdgen.exe` | Клиент командной строки для работы с открытым редактором. |
 | `rdgen-mcp.exe` | Подключает хост MCP к редактору. С параметром `--cli` выполняет те же команды, что и `rdgen.exe`. |
 
@@ -42,7 +42,7 @@
 $work = Join-Path $env:TEMP ("rdgen-" + [guid]::NewGuid())
 New-Item -ItemType Directory -Path $work
 Copy-Item .\examples\release.json $work
-.\rdgen-desktop.exe --workspace $work
+.\GenDoc.exe --workspace $work
 ```
 
 В том же сеансе PowerShell проверьте схему ST и выполните предварительную проверку без записи.
@@ -64,7 +64,7 @@ Copy-Item .\examples\release.json $work
 
 ## Подключение MCP
 
-Для учебного проекта выполните `.\rdgen-mcp.exe --demo Demo`. Команда создаст новую папку проекта с настройками подключения и файлом `Demo\Workspace\docs\ST-001.md`. Откройте `.\rdgen-desktop.exe --workspace ".\Demo\Workspace"` и дождитесь создания базы. Только после этого откройте проект `Demo` в OpenCode Desktop. Файл `Demo\opencode.json` передаёт клиенту параметр `--workspace` с абсолютным путём к `Demo\Workspace`.
+Для учебного проекта выполните `.\rdgen-mcp.exe --demo Demo`. Команда создаст новую папку проекта с настройками подключения и файлом `Demo\Workspace\docs\ST-001.md`. Откройте `.\GenDoc.exe --workspace ".\Demo\Workspace"` и дождитесь создания базы. Только после этого откройте проект `Demo` в OpenCode Desktop. Файл `Demo\opencode.json` передаёт клиенту параметр `--workspace` с абсолютным путём к `Demo\Workspace`.
 
 Запросите в чате стандарт ST-001 и предложите изменить раздел 4.1. Просмотрите предложения в карточке. Сохранение черновика и выпуск требуют отдельных подтверждений в окне редактора.
 

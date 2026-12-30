@@ -32,7 +32,7 @@ out="$RUNNER_TEMP/standalone"
 check="$RUNNER_TEMP/recheck"
 mkdir "$out" "$check"
 gh run download "$run" -R "$repo" -n rdgen-standalone-win-x64 -D "$out"
-assets=(rdgen-desktop.exe rdgen-mcp.exe README.md THIRD-PARTY-NOTICES.txt SHA256SUMS.txt)
+assets=(GenDoc.exe rdgen-mcp.exe README.md THIRD-PARTY-NOTICES.txt SHA256SUMS.txt)
 verify() {
   cd "$1"
   diff <(printf '%s\n' "${assets[@]}" | sort) <(find . -mindepth 1 -maxdepth 1 -type f -printf '%f\n' | sort)
@@ -51,7 +51,12 @@ else
 fi
 gh release view "$tag" -R "$repo" --json url,tagName,isDraft,isPrerelease,assets |
   jq -e 'select(.isDraft == false and (.assets | length) == 5)
-    | {url,tagName,files:[.assets[] | {name,size,digest}]}'
+    | {url,tagName,isPrerelease,files:[.assets[] | {name,size,digest}]}'
+if [[ -n ${requested:-} ]]; then
+  # The unversioned download links in README must resolve to this release.
+  gh release view -R "$repo" --json tagName,isDraft,isPrerelease |
+    jq -e --arg tag "$tag" 'select(.tagName == $tag and (.isDraft or .isPrerelease | not))'
+fi
 gh release download "$tag" -R "$repo" -D "$check"
 verify "$check"
 for item in "${assets[@]}"; do cmp "$out/$item" "$check/$item"; done

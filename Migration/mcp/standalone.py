@@ -31,7 +31,7 @@ def check(directory, output):
         root = Path(test).resolve(strict=True)
         home = root / "Сборка"
         home.mkdir()
-        for name in ("rdgen-desktop.exe", "rdgen-mcp.exe"):
+        for name in ("GenDoc.exe", "rdgen-mcp.exe"):
             binary = home / name
             expected = digest(directory / name)
             shutil.copyfile(directory / name, binary)
@@ -43,7 +43,7 @@ def check(directory, output):
         reports["rdgen-mcp.exe"].update(types=report["types"], native="native.json")
         # Confirm editor startup and restart without either client.
         (home / "rdgen-mcp.exe").unlink()
-        binary = home / "rdgen-desktop.exe"
+        binary = home / "GenDoc.exe"
         reports[binary.name].update(desktop(binary, output))
         assert digest(binary) == reports[binary.name]["sha256"]
     (output / "standalone.json").write_text(json.dumps(reports, indent=2, ensure_ascii=False), encoding="utf-8")

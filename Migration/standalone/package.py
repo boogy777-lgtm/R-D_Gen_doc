@@ -17,9 +17,9 @@ def build(binary, proof, dest):
     version = os.environ["RDGEN_PILOT_VERSION"]
     reports = json.loads((proof / "standalone.json").read_bytes())
     native = json.loads((proof / "native.json").read_bytes())
-    assert set(reports) == {"rdgen-desktop.exe", "rdgen-mcp.exe"}
+    assert set(reports) == {"GenDoc.exe", "rdgen-mcp.exe"}
     assert set(native["approvalExecutables"]) == {"cancel", "save", "release"}
-    assert set(native["approvalExecutables"].values()) == {"rdgen-desktop.exe"}
+    assert set(native["approvalExecutables"].values()) == {"GenDoc.exe"}
     assert native["disconnected"]
     assert native["cancel"]["state"] == "rejected"
     assert native["save"]["state"] == native["release"]["state"] == "completed"
