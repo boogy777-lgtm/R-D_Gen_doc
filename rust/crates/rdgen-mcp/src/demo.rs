@@ -13,19 +13,37 @@ fn create(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 
 pub fn prepare(folder: &Path) -> Result<(), Box<dyn std::error::Error>> {
     let project = env::current_dir()?.join(folder);
-    let parent = project.parent().ok_or(storage::Error::Path)?;
-    storage::external_checked(parent)?;
+    if project
+        .components()
+        .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
+        return Err("Недопустимый путь проекта".into());
+    }
+    let parent = project.parent().ok_or("Недопустимый путь проекта")?;
+    for ancestor in parent.ancestors().filter(|p| !p.as_os_str().is_empty()) {
+        let meta = fs::symlink_metadata(ancestor)?;
+        if !meta.is_dir() || meta.is_symlink() {
+            return Err("Нужен локальный каталог без ссылок".into());
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt;
+            if meta.file_attributes() & 0x400 != 0 {
+                return Err("Каталог содержит ссылку".into());
+            }
+        }
+    }
     if !matches!(
         project.components().next_back(),
         Some(std::path::Component::Normal(_))
     ) {
-        return Err(storage::Error::Path.into());
+        return Err("Недопустимый путь проекта".into());
     }
     fs::create_dir(&project)?;
     let workspace = project.join("Workspace");
-    bootstrap::select(&workspace, true)?;
-    bootstrap::initialize()?;
-    create(&storage::checked("docs/ST-001.md")?, EXAMPLE)?;
+    fs::create_dir(&workspace)?;
+    fs::create_dir(workspace.join("docs"))?;
+    create(&workspace.join("docs/ST-001.md"), EXAMPLE)?;
     let exe = env::current_exe()?;
     let oc = json!({
         "experimental":{"mcp_apps":true},

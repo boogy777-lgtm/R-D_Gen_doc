@@ -112,7 +112,7 @@ fn table_header(header: &str) -> Option<(&str, &str)> {
     Some((n, title.trim_start()))
 }
 
-// C# treats an H3 caption as a table only inside an appendix.
+// An H3 caption denotes a table only inside an appendix.
 // A heading with the same spelling in a regular section is user content.
 fn boundary<'a>(line: &'a str, group: &mut &'a str) -> bool {
     if matches!(line, PURPOSE | SCOPE | TERMS | TRAINING | REFERENCES | LOG)

@@ -35,11 +35,11 @@ Name: "{userprograms}\R-D Gen Doc Rust Pilot"; Filename: "{app}\rdgen-desktop.ex
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   Result := '';
-  if FileExists(ExpandConstant('{app}\AvaloniaApp.exe')) or
-     FileExists(ExpandConstant('{app}\template.db')) or
+  if FileExists(ExpandConstant('{app}\template.db')) or
      FileExists(ExpandConstant('{app}\appsettings.json')) or
      ((FileExists(ExpandConstant('{app}\rdgen-desktop.exe')) or
-       FileExists(ExpandConstant('{app}\rdgen.exe'))) and
+       FileExists(ExpandConstant('{app}\rdgen.exe')) or
+       FileExists(ExpandConstant('{app}\rdgen-mcp.exe'))) and
       not FileExists(ExpandConstant('{app}\pilot-version.json'))) then
     Result := 'Choose a separate folder for R-D Gen Doc Rust Pilot.';
 end;

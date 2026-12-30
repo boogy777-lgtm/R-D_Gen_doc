@@ -1,4 +1,4 @@
-// Services/Defaults/ReferenceData.cs, GetStarterSections. No UI defaults or clock reads.
+// Initial sections for each document type. No UI defaults or clock reads.
 pub const TYPES: &[&str] = &["Code", "Policy", "BP", "ST", "PM", "WM", "Basis"];
 pub(crate) fn starter(kind: &str) -> &'static [(&'static str, &'static str)] {
     match kind {

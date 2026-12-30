@@ -35,7 +35,7 @@ pub fn load(input: &Path, doc_id: &str) -> Result<Option<Draft>, Error> {
 }
 
 // The order matches the explicit SELECT and the upsert parameters.
-// The C# column "domain" holds DepartmentName.
+// The database column "domain" holds the department name.
 const META: &[&str] = &[
     "doc_id",
     "doc_type",

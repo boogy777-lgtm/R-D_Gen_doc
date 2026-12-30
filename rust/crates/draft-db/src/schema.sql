@@ -1,4 +1,4 @@
--- C# schema snapshot from Services/DocumentSchema.cs at 7c2e73d. Used for validation and new databases.
+-- Schema for initializing and validating template.db.
 
 CREATE TABLE IF NOT EXISTS documents (
     id INTEGER PRIMARY KEY AUTOINCREMENT,

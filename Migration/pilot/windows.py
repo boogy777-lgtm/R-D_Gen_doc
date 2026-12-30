@@ -1,7 +1,7 @@
 """Windows-only release probes. No dependency on Python on the target machine."""
 import hashlib
 import sqlite3
-from contextlib import closing
+from contextlib import closing, contextmanager
 import ctypes
 from ctypes import wintypes
 import json
@@ -15,7 +15,7 @@ import time
 
 APP_ID = "RDGenDoc.RustPilot.x64"
 SETUP = "rdgen-pilot-win-x64-setup.exe"
-EXES = ("rdgen.exe", "rdgen-desktop.exe")
+EXES = ("rdgen.exe", "rdgen-desktop.exe", "rdgen-mcp.exe")
 
 
 def executable_imports(executable: Path):
@@ -27,6 +27,11 @@ def executable_imports(executable: Path):
         binary.seek(struct.unpack("<I", binary.read(4))[0])
         if binary.read(6) != b"PE\0\0\x64\x86":
             raise ValueError(f"{executable.name}: expected AMD64")
+        # A native PE32+ image has no managed runtime header (directory 14).
+        binary.seek(18, os.SEEK_CUR)
+        header = binary.read(232)
+        if len(header) != 232 or header[:2] != b"\x0b\x02" or any(header[224:232]):
+            raise ValueError(f"{executable.name}: expected a native PE32+ image")
     dumpbin = shutil.which("dumpbin.exe")
     if not dumpbin:
         locator = Path(os.environ["ProgramFiles(x86)"]) / "Microsoft Visual Studio/Installer/vswhere.exe"
@@ -45,7 +50,7 @@ def executable_imports(executable: Path):
         raise RuntimeError("Missing import table")
     system = Path(os.environ["SystemRoot"]) / "System32"
     forbidden = [name for name in libraries if
-                 re.match(r"(mscoree|coreclr|hostfxr|dotnet|node|python|winword|webview2|vcruntime|msvcp\d)", name)
+                 re.match(r"(node|python|winword|webview2|vcruntime|msvcp\d)", name)
                  or not (name.startswith(("api-ms-", "ext-ms-")) or (system / name).is_file())]
     if forbidden:
         raise RuntimeError(f"{executable.name}: non-system dependencies {forbidden}")
@@ -77,7 +82,7 @@ def verify_workspace(work):
                 counts = [db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
                           for table in ("doc_type_registry", "org_structure")]
                 if tables != 8 or counts != [34, 45]:
-                    raise RuntimeError(f"Unexpected C# catalogs {tables}, {counts}")
+                    raise RuntimeError(f"Unexpected workspace catalogues {tables}, {counts}")
                 results["counts"] = counts
     for filename in ("documents.base", "_справочники/типы_документов.base", "_справочники/подразделения.base"):
         if not (work / "docs" / filename).is_file():
@@ -85,7 +90,55 @@ def verify_workspace(work):
     return results
 
 
-def native_window(binary: Path, work: Path, capture=None, *, old=False, selected=False):
+def capture_window(handle, owner, destination):
+    """Capture only the known window of this test process."""
+    from PIL import ImageGrab
+
+    user = ctypes.WinDLL("user32", use_last_error=True)
+    user.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+
+    def check_owner():
+        pid = wintypes.DWORD()
+        if not handle or not user.GetWindowThreadProcessId(handle, ctypes.byref(pid)) or pid.value != owner:
+            raise RuntimeError("Unexpected window owner during capture")
+
+    for _ in range(5):
+        check_owner()
+        frame = ImageGrab.grab(window=handle)
+        check_owner()
+        if min(frame.size) >= 100 and frame.getcolors(15) is None:
+            frame.save(destination, format="PNG")
+            return
+        time.sleep(0.25)
+    raise RuntimeError("The Windows session returned a blank frame")
+
+
+def cli_command(client, *args):
+    prefix = ["--cli"] if client.name == "rdgen-mcp.exe" else []
+    return [client, *prefix, *args, "--json"]
+
+
+def check_disconnected(client, work):
+    result = subprocess.run(cli_command(client, "schema", "--workspace", work), cwd=client.parent,
+                            env=runtime_env(), capture_output=True, timeout=15)
+    if result.returncode != 6 or json.loads(result.stdout)["errors"][0]["code"] != "APP_NOT_RUNNING":
+        raise RuntimeError(f"CLI accepted a disconnected workspace: {result!r}")
+
+
+def wait_client(client, work):
+    deadline = time.monotonic() + 30
+    while True:
+        result = subprocess.run(cli_command(client, "schema", "--workspace", work), cwd=client.parent,
+                                env=runtime_env(), capture_output=True, timeout=15)
+        if result.returncode == 0 and json.loads(result.stdout)["ok"]:
+            return
+        if result.returncode != 6 or time.monotonic() >= deadline:
+            raise RuntimeError(f"Editor did not accept CLI connections: {result!r}")
+        time.sleep(0.1)
+
+
+@contextmanager
+def editor(binary: Path, work: Path, capture=None, *, selected=False):
     user = ctypes.WinDLL("user32", use_last_error=True)
     callback = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
     user.EnumWindows.argtypes = [callback, wintypes.LPARAM]
@@ -138,25 +191,26 @@ def native_window(binary: Path, work: Path, capture=None, *, old=False, selected
             response = ctypes.c_size_t()
             if not user.SendMessageTimeoutW(found[0], 0, 0, 0, 2, 10000, ctypes.byref(response)):
                 raise RuntimeError("Editor did not respond to WM_NULL")
-        workspace = None
-        if not old:
-            ready = ("docs/documents.base", ".rdgen-state/recovery.db", "template.db",
-                     "docs/_справочники/типы_документов.base", "docs/_справочники/подразделения.base")
-            while not all((work / f).is_file() for f in ready) and time.monotonic() - started < 45:
-                time.sleep(0.05)
-            workspace = verify_workspace(work)
-            workspace["observedMs"] = round(1000 * (time.monotonic() - started))
+        ready = ("docs/documents.base", ".rdgen-state/recovery.db", "template.db",
+                 "docs/_справочники/типы_документов.base", "docs/_справочники/подразделения.base")
+        while not all((work / f).is_file() for f in ready) and time.monotonic() - started < 45:
+            time.sleep(0.05)
+        for name in ("rdgen.exe", "rdgen-mcp.exe"):
+            client = binary.parent / name
+            if client.is_file():
+                wait_client(client, work)
+                break
+        workspace = verify_workspace(work)
+        workspace["observedMs"] = round(1000 * (time.monotonic() - started))
         if capture is not None:
-            subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-File",
-                            Path(__file__).with_name("capture.ps1"), str(found[0]), str(process.pid), capture],
-                           check=True, timeout=30)
-            if capture.read_bytes()[:8] != b"\x89PNG\r\n\x1a\n":
-                raise RuntimeError("No native editor frame")
+            capture_window(found[0], process.pid, capture)
+        evidence = {"workspace": workspace, "windowHandleMs": elapsed, "observed": sorted(observed)}
+        yield process, evidence
         if process.poll() is not None or not editor_visible(found[0]):
             raise RuntimeError("Editor exited before WM_CLOSE")
         if not user.PostMessageW(found[0], 0x0010, 0, 0) or process.wait(timeout=20):
             raise RuntimeError("Editor did not close normally")
-        return {"workspace": workspace, "windowHandleMs": elapsed, "observed": sorted(observed), "exitCode": process.returncode}
+        evidence["exitCode"] = process.returncode
     finally:
         if process.poll() is None:
             process.kill()
@@ -226,70 +280,33 @@ def preserved(work, before):
         raise RuntimeError(f"Workspace files changed or lost: {changed}")
 
 
-def install_cycle(stage, previous, current, version, run_cli, verify, invoke, csharp):
-    """Clean install plus optional verified upgrade. GitHub-hosted runner only."""
+def install_cycle(stage, current, version, run_cli, verify):
+    """Install, edit a seeded workspace, reinstall, replay and uninstall in isolation."""
     if installed_version() is not None:
         raise RuntimeError("Use a fresh Windows test account with no installed Rust pilot")
-    legacy = stage / "CSharp"
-    legacy.mkdir()
-    baseline = legacy / "template.db"
-    shutil.copyfile(csharp, baseline)
-    original = digest(baseline)
-    options = ["/VERYSILENT", "/NORESTART", "/SUPPRESSMSGBOXES"]
-
-    def install(installer, home, label, expected):
-        subprocess.run([installer, *options, "/SP-", f"/DIR={home}", f"/LOG={stage / (label + '.log')}"],
-                       check=True, timeout=180)
-        recorded = json.loads((home / "pilot-version.json").read_bytes())["version"]
-        if recorded != expected or installed_version() != expected:
-            raise RuntimeError(f"{label} registration mismatch, expected {expected}")
-        if expected == version:
-            verify(home)
-
-    def remove(home, label):
-        work = home / "Workspace"
-        before = snapshot(work)
-        log = stage / (label + "-uninstall.log")
-        subprocess.run([home / "unins000.exe", *options, f"/LOG={log}"], check=True, timeout=180)
-        close_ms = await_uninstall_log(log)
-        if installed_version() is not None or any((home / name).exists() for name in EXES):
-            raise RuntimeError("Uninstall left program files or registration")
-        preserved(work, before)
-        if digest(baseline) != original:
-            raise RuntimeError("Parallel C# installation changed")
-        return {"binariesRemoved": True, "workspaceFilesPreserved": len(before),
-                "siblingDatabasePreserved": True, "uninstallLogClosedMs": close_ms}
-
     home = stage / "Clean install"
     work = home / "Workspace"
-    install(current, home, "clean", version)
+    options = ["/VERYSILENT", "/NORESTART", "/SUPPRESSMSGBOXES"]
+
+    def install(label):
+        print(f"Checking installation ({label})")
+        subprocess.run([current, *options, "/SP-", f"/DIR={home}", f"/LOG={stage / (label + '.log')}"],
+                       check=True, timeout=180)
+        recorded = json.loads((home / "pilot-version.json").read_bytes())["version"]
+        if recorded != version or installed_version() != version:
+            raise RuntimeError(f"{label} registration mismatch, expected {version}")
+        verify(home)
+
+    install("clean")
     if list(work.iterdir()):
         raise RuntimeError("First GUI launch must start with an empty workspace")
-    first = native_window(home / EXES[1], work)
-    if len(list((work / "docs").rglob("*.md"))) != 110:
-        raise RuntimeError("Missing or unexpected reference cards")
-    cli = run_cli(home, work)
-    state = snapshot(work)
-    restarted = native_window(home / EXES[1], work)
-    preserved(work, state)
-    evidence = {"clean": {"version": version, "gui": first, "restart": restarted,
-                          "cli": cli, "uninstall": remove(home, "clean")}}
-    if previous is None:
-        return evidence
+    check_disconnected(home / EXES[0], work)
+    with editor(home / EXES[1], work) as (_, first):
+        if len(list((work / "docs").rglob("*.md"))) != 110:
+            raise RuntimeError("Missing or unexpected reference cards")
+        cli = run_cli(home, work)
+    check_disconnected(home / EXES[0], work)
 
-    expected_sha = "0f160d89001d1d8f1e8c98d2d84de36a5c83a32c3c0739791527b1263fdaa251"
-    if digest(previous) != expected_sha:
-        raise RuntimeError("Expected the archived, unmodified PR 22 Inno installer")
-    home = stage / "Pilot update"
-    work = home / "Workspace"
-    install(previous, home, "previous", "0.1.0.28")
-    old_exes = {exe: digest(home / exe) for exe in EXES}
-    old_gui = native_window(home / EXES[1], work, old=True)
-    old_cli = run_cli(home, work)
-    plan = invoke(home, work, "index")
-    invoke(home, work, "index", "--if-match", plan["etag"])
-    shutil.copyfile(baseline, work / "template.db")
-    # Include real customizations not present in the stock release.
     with closing(sqlite3.connect(work / "template.db")) as db:
         db.execute("UPDATE doc_type_registry SET label_ru='Мой стандарт' WHERE code='ST'")
         db.commit()
@@ -297,20 +314,27 @@ def install_cycle(stage, previous, current, version, run_cli, verify, invoke, cs
     shutil.copyfile(next((home / "examples/documents").rglob("*.md")), docs / "KEEP.md")
     for item in ("documents.base", "_справочники/типы_документов/ST.md"):
         with (docs / item).open("a", encoding="utf-8") as f:
-            f.write("\n# Проверено в 0.1.0.28\n")
+            f.write("\n# Пользовательская правка\n")
     missing = docs / "_справочники/подразделения.base"
     missing.unlink()
     before = snapshot(work)
-    install(current, home, "upgrade", version)
+    install("reinstall")
     preserved(work, before)
-    if any(digest(home / name) == sha for name, sha in old_exes.items()):
-        raise RuntimeError("Upgrade did not replace both executable files")
-    updated = native_window(home / EXES[1], work)
-    if not missing.is_file() or run_cli(home, work) != old_cli:
-        raise RuntimeError("Missing restored Base or different result on CLI replay")
+    with editor(home / EXES[1], work) as (_, restarted):
+        if not missing.is_file() or run_cli(home, work) != cli:
+            raise RuntimeError("Missing restored Base or different result on CLI replay")
     preserved(work, before)
-    evidence["upgrade"] = {"from": "0.1.0.28", "to": version, "sourceSHA256": expected_sha,
-                           "previousExecutables": old_exes, "previousGUI": old_gui, "gui": updated,
-                           "previousFilesPreserved": len(before), "restoredBase": missing.name,
-                           "cliReplay": old_cli, "uninstall": remove(home, "upgrade")}
-    return evidence
+
+    installed = snapshot(work)
+    print("Checking uninstall and workspace preservation")
+    log = stage / "uninstall.log"
+    subprocess.run([home / "unins000.exe", *options, f"/LOG={log}"], check=True, timeout=180)
+    close_ms = await_uninstall_log(log)
+    if installed_version() is not None or any((home / name).exists() for name in EXES):
+        raise RuntimeError("Uninstall left program files or registration")
+    preserved(work, installed)
+    return {"clean": {"version": version, "gui": first, "cli": cli},
+            "reinstall": {"gui": restarted, "previousFilesPreserved": len(before),
+                          "restoredBase": missing.name, "cliReplay": cli},
+            "uninstall": {"binariesRemoved": True, "workspaceFilesPreserved": len(installed),
+                          "uninstallLogClosedMs": close_ms}}

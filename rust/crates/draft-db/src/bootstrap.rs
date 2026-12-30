@@ -1,4 +1,4 @@
-//! Create a compatible C# workspace database or seed its empty catalogs.
+//! Create the workspace database or seed its empty catalogs.
 //! The private Rust recovery database is managed separately by recovery.
 use super::{Error, check_integrity, check_objects, check_schema, ensure_available, publish};
 use rusqlite::{Connection, ErrorCode, OpenFlags, TransactionBehavior, config::DbConfig};
@@ -16,7 +16,11 @@ pub struct SeedReport {
 /// The caller selects the workspace and holds its writer lock across all
 /// bootstrap steps. Never open a missing destination with SQLITE_OPEN_CREATE.
 pub fn bootstrap(path: &Path) -> Result<SeedReport, Error> {
-    prepare(path).map_err(|error| match &error {
+    prepare(path).map_err(write_error)
+}
+
+pub(super) fn write_error(error: Error) -> Error {
+    match &error {
         Error::Database(e) => match e.sqlite_error_code() {
             Some(ErrorCode::NotADatabase | ErrorCode::DatabaseCorrupt) => Error::Integrity,
             Some(ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked) => Error::Busy,
@@ -27,7 +31,7 @@ pub fn bootstrap(path: &Path) -> Result<SeedReport, Error> {
         },
         Error::File(e) if e.kind() == io::ErrorKind::PermissionDenied => Error::Access,
         _ => error,
-    })
+    }
 }
 
 fn prepare(path: &Path) -> Result<SeedReport, Error> {
@@ -57,7 +61,7 @@ fn initialize(path: &Path, created: bool) -> Result<SeedReport, Error> {
     db.set_db_config(DbConfig::SQLITE_DBCONFIG_TRUSTED_SCHEMA, false)?;
     db.execute_batch("PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;")?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    // DocumentSchema does not stamp the SQLite header. Do not silently adopt
+    // The workspace schema has a default SQLite header. Do not silently adopt
     // a recovery store, another application, or a future schema revision.
     let id: i32 = tx.pragma_query_value(None, "application_id", |r| r.get(0))?;
     let version: i32 = tx.pragma_query_value(None, "user_version", |r| r.get(0))?;
@@ -69,7 +73,7 @@ fn initialize(path: &Path, created: bool) -> Result<SeedReport, Error> {
     } else {
         check_objects(&tx)?;
         check_integrity(&tx)?;
-        // The only additive migration in C# DocumentSchema.ApplyMigrations.
+        // Older databases may lack the footer column.
         // Validation below must succeed before it can be committed.
         if !tx
             .prepare("SELECT 1 FROM pragma_table_info('documents') WHERE name='footer_text'")?
@@ -93,9 +97,8 @@ fn seed(db: &Connection, created: bool) -> Result<SeedReport, Error> {
         created,
         ..SeedReport::default()
     };
-    // Treat empty or dash-only placeholders like SeedIfEmptyAsync for the
-    // emptiness test. Preserve them in place: a cleanup must not delete user
-    // rows. A pre-existing code always wins over a built-in value.
+    // Empty or dash-only placeholders do not count as data. Keep user rows
+    // in place. A pre-existing code always wins over a built-in value.
     if !db
         .prepare(
             "SELECT 1 FROM doc_type_registry

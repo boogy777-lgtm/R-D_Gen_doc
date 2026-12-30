@@ -50,7 +50,7 @@ fn message(err: impl std::fmt::Display) -> String {
     err.to_string()
 }
 
-// Match MdFileStore's LastWriteTimeUtc. A missing timestamp must never
+// Display modification times in UTC. A missing timestamp must never
 // suppress a damaged file or bypass the content fingerprint on open.
 fn updated_utc(time: SystemTime) -> Option<String> {
     let seconds = i64::try_from(time.duration_since(UNIX_EPOCH).ok()?.as_secs()).ok()?;

@@ -1,13 +1,12 @@
-//! DocumentNumberingService and MetadataSyncCoordinator propose a code. They
-//! never reserve a filename or rename an imported file.
+//! Proposing a code never reserves a filename or renames an imported file.
 use crate::Document;
 
 impl Document {
     /// Caller resolves the department against the current Obsidian snapshot.
-    /// When no card matches, allow the legacy short code used by Avalonia.
+    /// When no card matches, allow a short department code.
     pub fn proposed_id(&self, kind: &str, department: Option<&str>, sequence: u32) -> String {
         if kind.eq_ignore_ascii_case("Basis") {
-            // Avalonia uses DateTime.Now. Keep UTC as a fallback on systems
+            // Use the local year. Keep UTC as a fallback on systems
             // that cannot report their offset at the current instant.
             let year = time::OffsetDateTime::now_local()
                 .unwrap_or_else(|_| time::OffsetDateTime::now_utc())

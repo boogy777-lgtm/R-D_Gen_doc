@@ -5,6 +5,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
+rdgen-service = { path = "../rdgen-service" }
 rdgen-approval = { path = "../rdgen-approval" }
 bootstrap = { path = "../bootstrap" }
 draft-db = { path = "../draft-db" }

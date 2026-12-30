@@ -31,8 +31,8 @@ fn number(revision: &str) -> Option<u32> {
         .then_some(n)
 }
 
-// Avalonia creates ISO metadata and a localized starter log. Compare
-// calendar days without rewriting either spelling on import or resave.
+// Metadata and the log can use different date formats. Compare calendar
+// days without rewriting either spelling on import or resave.
 fn parse_date(value: &str) -> Option<Date> {
     let pattern = if value.as_bytes().get(4) == Some(&b'-') {
         format_description!("[year]-[month]-[day]")
@@ -128,7 +128,7 @@ impl Document {
     }
 }
 
-/// Only the three writable columns from the Avalonia change log template.
+/// Only the three writable columns of the change log.
 #[derive(Debug, Default, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(extend("minProperties" = 1))]
@@ -192,7 +192,6 @@ impl Document {
         self.writable_revision(revision)?;
         self.data.change_log.pop();
         // Keep the header consistent so a subsequent append is still possible.
-        // Avalonia removes just the row, leaving the old date/number behind.
         let last = self.data.change_log.last();
         for (key, value) in [
             ("revision", last.map(|row| &row.revision)),

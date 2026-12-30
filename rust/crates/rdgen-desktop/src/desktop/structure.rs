@@ -47,7 +47,7 @@ impl State {
         {
             tx.focus(format!("field-{key}"), true);
         } else {
-            tx.focus("tree", true);
+            tx.focus("tree", tx.focus_visible());
         }
     }
 

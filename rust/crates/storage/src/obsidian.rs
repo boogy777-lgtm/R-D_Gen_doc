@@ -45,7 +45,7 @@ struct Fields {
     label: Option<String>,
 }
 
-// C# reads roles and disciplines from filenames and type/department codes from
+// Read roles and disciplines from filenames and type/department codes from
 // front matter. Do not rewrite unknown YAML, comments, links or the note body.
 fn row(group: &str, path: &str, bytes: &[u8]) -> Result<Row> {
     let invalid = || Error::Reference(path.to_string());
@@ -86,7 +86,7 @@ fn row(group: &str, path: &str, bytes: &[u8]) -> Result<Row> {
 }
 
 fn render(path: &str, text: &str) -> String {
-    // Match StringBuilder.AppendLine, UTF-8 BOM and C# TrimEnd() + "\n".
+    // Use a UTF-8 BOM and platform line endings. Markdown ends with a single LF.
     let text = if cfg!(windows) {
         if path.ends_with(".md") {
             text.trim_end_matches('\n').replace('\n', "\r\n") + "\n"
@@ -208,8 +208,7 @@ fn scan() -> Result<Snapshot> {
     customized.sort_unstable();
     customized.dedup();
 
-    // Match ReferenceDataService.GetDisciplineCodesAsync, including the reserved
-    // Win32 device CON. Defaults come from the same C# snapshot as the files.
+    // Keep the discipline CON available without creating a Win32 device path.
     add_disciplines(&seed, catalogs.get_mut("disciplines").expect("known group"));
     for entries in catalogs.values_mut() {
         entries.sort_by(|a, b| a.code.cmp(&b.code));

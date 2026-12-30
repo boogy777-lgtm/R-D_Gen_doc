@@ -1,5 +1,5 @@
 //! Startup orchestration for a single workspace, shared by both composition roots.
-//! No application settings may redirect a write to an external C# installation.
+//! Application settings must never redirect writes outside the workspace.
 use std::{env, fs, path::Path};
 use storage::{Writer, obsidian};
 

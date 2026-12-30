@@ -1,5 +1,5 @@
 //! Narrow adapter for docx-rs 0.4.22 serialization defects. Keep the builder
-//! responsible for parts, escaping, content types and relationships. Pack the C# profile and its embedded media.
+//! responsible for parts, escaping, content types and relationships. Include the profile and embedded media.
 //! Parse only generated XML. Copy leaf ranges verbatim, including user text.
 use roxmltree::{Document, Node};
 use std::io::{Cursor, Write};

@@ -1,9 +1,9 @@
-"""Run all eight synthetic comparisons. --render needs LibreOffice, PyMuPDF and ImageMagick."""
+"""Check 56 release/reopen pairs. --render needs LibreOffice and PyMuPDF."""
 import argparse
 import json
 from pathlib import Path
-import subprocess
-import sys
+
+from compare_pairs import compare
 
 SCENARIOS = ("minimal", "full", "empty", "appendices", "media", "history", "large", "resaved")
 
@@ -14,25 +14,17 @@ def main():
     parser.add_argument("evidence", type=Path)
     parser.add_argument("--render", action="store_true")
     args = parser.parse_args()
-    args.evidence.mkdir(parents=True, exist_ok=False)
+    args.evidence.mkdir(parents=True)
     summary = {}
     for case in SCENARIOS:
-        dest = args.evidence / case
-        cmd = [sys.executable, Path(__file__).with_name("compare_pairs.py"), args.corpus / case, dest]
-        subprocess.run(cmd + (["--render"] if args.render else []), check=True)
-        results = json.loads((dest / "comparison.json").read_text(encoding="utf-8"))
-        assert len(results) == 7
-        for kind, item in results.items():
-            pages = item["pages"]
-            if args.render and not pages:
-                raise RuntimeError(f"No rendered pages for {case}/{kind}")
-            summary[f"{case}/{kind}"] = {
-                "differences": item["different"],
-                "pages": len(pages),
-                "equal": sum(p.get("different_pixels") == 0 for p in pages),
-                "unpaired": sum(bool(p.get("size_or_page_mismatch")) for p in pages),
-            }
+        results = compare(args.corpus / case, args.evidence / case, args.render)
+        summary.update({f"{case}/{kind}": item for kind, item in results.items()})
+    if len(summary) != 56:
+        raise ValueError("Incomplete corpus")
     (args.evidence / "summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
+    print(f"{len(summary)} pairs match the baseline before and after reopening")
+    if args.render:
+        print(sum(item["pages"] for item in summary.values()), "pages with identical rendering")
 
 
 if __name__ == "__main__":

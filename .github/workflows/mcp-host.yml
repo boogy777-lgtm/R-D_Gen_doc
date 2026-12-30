@@ -4,7 +4,7 @@ on:
     paths:
       - '.github/workflows/mcp-host.yml'
       - 'Migration/mcp/**'
-      - 'rust/crates/rdgen-mcp/**'
+      - 'rust/**'
 permissions:
   contents: read
 jobs:
@@ -12,6 +12,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 18
     env:
+      RUNE_CPU_FIRST: only
       CARGO_PROFILE_DEV_DEBUG: '0'
       CARGO_INCREMENTAL: '0'
     steps:
@@ -23,8 +24,8 @@ jobs:
         with:
           workspaces: rust
           cache-on-failure: true
-      - name: Build the standalone MCP executable
-        run: cargo build --locked --manifest-path rust/Cargo.toml -p rdgen-mcp --features standalone
+      - name: Build the editor and the MCP adapter
+        run: cargo build --locked --manifest-path rust/Cargo.toml -p rdgen-mcp -p rdgen-desktop
       - name: Install test dependencies and verify pinned OpenCode binaries
         run: |
           sudo apt-get update -qq

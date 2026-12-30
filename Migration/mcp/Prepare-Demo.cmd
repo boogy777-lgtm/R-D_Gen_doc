@@ -6,5 +6,6 @@ if exist "Demo" (
   exit /b 2
 )
 ".\rdgen-mcp.exe" --demo Demo || exit /b 1
-echo Open "%CD%\Demo" in OpenCode Desktop.
+echo Run Start-Editor.cmd and keep the editor open.
+echo Then open "%CD%\Demo" in OpenCode Desktop.
 exit /b 0

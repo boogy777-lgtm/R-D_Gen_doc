@@ -204,8 +204,7 @@ fn options<'a>(s: &'a State, field: &str) -> Vec<&'a Row> {
 fn value<'a>(row: &'a Row, field: &str) -> &'a str {
     match field {
         "meta.department" => &row.label,
-        // ObservableCollectionExtensions.GetChildId keeps the prefix on the
-        // catalogue card only. C# uses the short segment in DivisionCode.
+        // The catalogue card includes the parent prefix. Store only the suffix.
         "meta.division_code" => row
             .parent
             .as_deref()
@@ -286,7 +285,7 @@ pub(super) fn picker(
         .child(select)
 }
 
-/// The Avalonia language options are not part of the Obsidian catalogues.
+/// Language options are independent of the Obsidian catalogues.
 /// Keep custom values editable, including codes not listed in this menu.
 pub(super) fn language(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     const FIELD: &str = "meta.language_code";

@@ -1,4 +1,3 @@
--- Generated from Services/Defaults/ReferenceData.cs by probe/verify.py --refresh.
 INSERT INTO org_structure (domain, is_root, position, comps) VALUES
     ('DIR', 1, 'Дирекция', NULL),
     ('QHSE', 1, 'Отдел качества, охраны труда, промышленной безопасности и охраны окружающей среды', NULL),

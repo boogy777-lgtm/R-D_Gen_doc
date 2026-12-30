@@ -17,6 +17,7 @@ type Version = [u8; 32];
 
 #[derive(Default)]
 pub(super) struct Drafts {
+    host: Option<rdgen_service::Host>,
     worker: Option<Sender<Job>>,
     epoch: u64,
     timer_pending: bool,
@@ -133,7 +134,7 @@ fn export(doc: &Document, source: Option<Version>) -> Result<String> {
         prior.as_ref(),
     )
     .map_err(message)?;
-    Ok(format!("Сохранена копия для C# · {dest}"))
+    Ok(format!("Сохранена копия базы · {dest}"))
 }
 
 // A second window can resume the same generation. Keep both versions once
@@ -285,7 +286,12 @@ pub(super) fn attach(app: App<State>) -> App<State> {
             .name("rdgen-drafts".into())
             .spawn(move || match bootstrap::initialize() {
                 Ok(report) => {
+                    let host = rdgen_service::Host::start();
                     app.update(move |s, _| {
+                        match host {
+                            Ok(host) => s.drafts.host = Some(host),
+                            Err(e) => s.message = Err(format!("CLI и MCP недоступны · {e}")),
+                        }
                         if s.startup.take().is_some() {
                             s.reload_config();
                         }

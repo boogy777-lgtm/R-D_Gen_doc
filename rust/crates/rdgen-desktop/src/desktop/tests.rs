@@ -405,30 +405,34 @@ fn autosave_restores_tree_invalid_input_and_checks_source_version() {
 }
 
 #[test]
-fn rune_reads_and_exports_csharp_draft() {
-    // The smoke probe supplies a freshly seeded C# database and reads the returned copy.
-    let Some(directory) = std::env::var_os("RDGEN_CSHARP_RUNE") else {
-        return;
-    };
-    let dir = Path::new(&directory);
-    if std::env::var_os("RDGEN_CSHARP_RUNE_CHILD").is_none() {
+fn rune_reads_and_exports_sqlite_draft() {
+    let marker = "RDGEN_SQLITE_RUNE";
+    let Some(directory) = std::env::var_os(marker) else {
+        let dir = tempfile::tempdir().unwrap();
         let process = std::process::Command::new(std::env::current_exe().unwrap())
-            .current_dir(dir)
-            .env("RDGEN_CSHARP_RUNE_CHILD", "1")
+            .current_dir(dir.path())
+            .env(marker, dir.path())
             .args([
                 "--exact",
-                "desktop::tests::rune_reads_and_exports_csharp_draft",
+                "desktop::tests::rune_reads_and_exports_sqlite_draft",
                 "--nocapture",
             ])
             .status()
             .unwrap();
         assert!(process.success());
         return;
-    }
+    };
+    let dir = Path::new(&directory);
     assert_eq!(
         dir.canonicalize().unwrap(),
         std::env::current_dir().unwrap().canonicalize().unwrap()
     );
+    let file = dir.join("ST-002.md");
+    fs::write(&file, include_str!("../../../draft-db/probe/ST-002.md")).unwrap();
+    let source = Workspace::from_picker(&file).unwrap();
+    let empty = dir.join("empty.db");
+    draft_db::bootstrap(&empty).unwrap();
+    draft_db::save_copy(&empty, Path::new("template.db"), source.document(), None).unwrap();
     let original = fs::read("template.db").unwrap();
     let mut rt = with_drafts();
     tab(&mut rt, 2);
@@ -454,6 +458,12 @@ fn rune_reads_and_exports_csharp_draft() {
             .as_ref()
             .is_ok_and(|msg| msg.contains("Сохранена копия"))
     });
+    let mut copies = fs::read_dir("out").unwrap();
+    let copy = copies.next().unwrap().unwrap().path();
+    assert!(copies.next().is_none());
+    let saved = draft_db::load(&copy, "ST-002").unwrap().unwrap();
+    assert_eq!(saved.document(), rt.state.workspace.document());
+    assert_eq!(saved.document().title(), "Проверка Rune");
     assert_eq!(fs::read("template.db").unwrap(), original);
     assert!(!Path::new("docs/ST-002.md").exists());
 }

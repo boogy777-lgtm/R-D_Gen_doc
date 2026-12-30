@@ -123,7 +123,7 @@ fn placeholder_rows_do_not_prevent_seeding_or_get_deleted() {
 }
 
 #[test]
-fn footer_migration_matches_csharp() {
+fn footer_migration_preserves_existing_rows() {
     let dir = tempdir().unwrap();
     let path = dir.path().join("template.db");
     execute(&path, &SCHEMA.replace("footer_text TEXT,", ""));

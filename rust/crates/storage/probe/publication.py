@@ -44,7 +44,7 @@ def probe(binary, root, mode, fault):
     dest = root / job["output"]["dir"]
     dest.parent.mkdir()
     input_path = docs / "ST-001.md"
-    original = (FIXTURES / "csharp" / "ST-001.md").read_bytes()
+    original = (FIXTURES / "reference" / "ST-001.md").read_bytes()
     if mode == "update":
         input_path.write_bytes(original)
         read = success(invoke(binary, root, "inspect", "--input", "docs/ST-001.md"))

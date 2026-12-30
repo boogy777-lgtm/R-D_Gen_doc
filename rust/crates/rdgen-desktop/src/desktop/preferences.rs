@@ -144,10 +144,7 @@ pub(super) fn page(s: &State, k: &Kit) -> (El, El) {
         .read_only(busy)
         .on_edit(|s: &mut State| &mut s.config.author)
         .build(k);
-    let hint = concat!(
-        "Пути отсчитываются от рабочей папки. Внешние каталоги доступны только для чтения. ",
-        "Настройки C# останутся без изменений."
-    );
+    let hint = "Пути отсчитываются от рабочей папки. Внешние каталоги доступны только для чтения.";
     let mut fields = col()
         .w_full()
         .gap(10.)

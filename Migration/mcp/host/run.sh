@@ -7,6 +7,7 @@ mkdir -p "$2"
 proof=$(realpath "$2")
 here=$(realpath "$(dirname "$0")")
 server=$(realpath "${RDGEN_MCP:-rust/target/debug/rdgen-mcp}")
+editor=$(realpath "$(dirname "$server")/rdgen-desktop")
 cli="$root/app/usr/share/opencode/opencode-cli"
 desktop="$root/app/usr/bin/opencode"
 profile=$(mktemp -d)
@@ -17,8 +18,29 @@ export OPENCODE_SERVER_PASSWORD="$(python3 -c 'import secrets;print(secrets.toke
 export LP_NUM_THREADS=3 RAYON_NUM_THREADS=3
 workspace="$HOME/project"
 mkdir -p "$workspace/docs" "$XDG_CONFIG_HOME/opencode"
-"$server" --init --workspace "$workspace" > "$HOME/init.json"
+cleanup() {
+  for pid in "${gui:-}" "${host:-}" "${provider:-}" "${editor_pid:-}"; do
+    if [[ -n "$pid" ]]; then kill "$pid" 2>/dev/null || true; fi
+  done
+  wait || true
+  rm -rf "$profile"
+}
+trap cleanup EXIT
 cp "$here/../ST-001.md" "$workspace/docs/"
+"$editor" --workspace "$workspace" > "$proof/editor.log" 2>&1 & editor_pid=$!
+for i in {1..120}; do
+  kill -0 "$editor_pid"
+  if timeout 10s "$server" --cli schema --workspace "$workspace" --json > "$HOME/schema.json" 2> "$HOME/schema.log"; then
+    break
+  fi
+  sleep 0.25
+done
+test -s "$HOME/schema.json"
+jq -e '.ok and (.types | index("ST") != null)' "$HOME/schema.json" >/dev/null
+# Keep the editor running but outside the OpenCode screenshot and OCR area.
+for win in $(xdotool search --onlyvisible --pid "$editor_pid" 2>/dev/null || true); do
+  xdotool windowmove "$win" 1700 0
+done
 engine="$XDG_STATE_HOME/co.anomaly.opencode/browser-engine"
 mkdir -p "$engine"
 if [[ -d "$root/engine" ]]; then cp -a "$root/engine" "$engine/158.0.7.76"; fi
@@ -36,13 +58,6 @@ jq -n --arg py "$(command -v python3)" --arg adapter "$here/adapter.py" --arg se
 }' > "$XDG_CONFIG_HOME/opencode/opencode.json"
 python3 "$here/adapter.py" serve "$provider_port" "$proof/provider.jsonl" > "$HOME/provider.log" 2>&1 & provider=$!
 "$cli" serve --hostname 127.0.0.1 --port 4148 > "$HOME/server.log" 2>&1 & host=$!
-cleanup() {
-  if [[ -n "${gui:-}" ]]; then kill "$gui" 2>/dev/null || true; fi
-  kill "$host" "$provider" 2>/dev/null || true
-  wait || true
-  rm -rf "$profile"
-}
-trap cleanup EXIT
 for i in {1..20}; do
   sleep 1
   "$cli" mcp list --server "$url" > "$HOME/mcp.txt" 2>&1 || continue
@@ -73,5 +88,5 @@ fi
 python3 "$here/interact.py" "$proof"
 
 if [[ "${RDGEN_PUBLISH_TEST:-}" == 1 ]]; then
-  python3 "$here/publish.py" "$proof" "$server"
+  python3 "$here/publish.py" "$proof" "$editor" "$editor_pid"
 fi
