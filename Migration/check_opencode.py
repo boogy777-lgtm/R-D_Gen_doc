@@ -1,6 +1,6 @@
 """Linux probe using @opencode/cli-linux-x64 2.6.7 and a scripted local model.
 
-Run in a graphical test session with OpenCode, rdgen (beside rdgen-desktop) and release.json.
+Run in a graphical test session with OpenCode, rdgen (beside GenDoc) and release.json.
 Only the supplied synthetic test job is supported. No account or real model is used.
 """
 from hashlib import sha256
@@ -91,7 +91,7 @@ def check(opencode, rdgen, work, server, *, edit, detailed=False):
         raise ValueError("Expected the built Linux rdgen binary")
     args = [opencode, "run", "--standalone", "--format", "json", "--title", "RDGEN QA",
             "--model", MODEL, "Test the synthetic isolated ST release."]
-    editor = subprocess.Popen([rdgen.with_name("rdgen-desktop"), "--workspace", work],
+    editor = subprocess.Popen([rdgen.with_name("GenDoc"), "--workspace", work],
                               cwd=work, env={**os.environ, "RUNE_CPU_FIRST": "only"})
     try:
         until = time.monotonic() + 45

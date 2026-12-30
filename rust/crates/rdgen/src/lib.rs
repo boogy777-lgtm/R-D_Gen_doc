@@ -13,7 +13,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 const OFFLINE: &str = "APP_NOT_RUNNING";
 const DISCONNECTED: &str = "APP_DISCONNECTED";
-const HINT: &str = "Откройте эту рабочую папку в rdgen-desktop и повторите подключение.";
+const HINT: &str = "Откройте эту рабочую папку в GenDoc и повторите подключение.";
 
 fn fail(code: &str, message: &str, exit: u8) -> ExitCode {
     println!(

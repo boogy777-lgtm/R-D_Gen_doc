@@ -168,7 +168,7 @@ def interact(server, desktop, output, work, reports):
 
 def exercise(root, output, work):
     server = root / "rdgen-mcp.exe"
-    binary = root / "rdgen-desktop.exe"
+    binary = root / "GenDoc.exe"
     reports = {"imports": executable_imports(server), "approvalExecutables": {}}
     work.mkdir(exist_ok=True)
     offline(server, work)

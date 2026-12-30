@@ -34,7 +34,7 @@ def check(dest):
         exe, flag, workspace = cfg["command"]
         assert flag == "--workspace" and Path(exe).is_absolute() and Path(workspace).is_absolute()
         assert Path(exe).samefile(root / "rdgen-mcp.exe") and Path(workspace).samefile(work)
-        with editor(root / "rdgen-desktop.exe", work, selected=True):
+        with editor(root / "GenDoc.exe", work, selected=True):
             client = Server(Path(ds["command"]), work)
             try:
                 assert client.tool("open", document="ST-001", section="4.1")["document"] == "ST-001"

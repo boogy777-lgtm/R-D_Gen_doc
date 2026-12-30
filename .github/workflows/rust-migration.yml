@@ -53,6 +53,15 @@ jobs:
           cargo build --locked --release -p rdgen-engine --features test-driver --bin rdgen-probe --target x86_64-pc-windows-msvc
         env:
           CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: "-C target-feature=+crt-static"
+      - name: Verify the editor file name and Windows version resources
+        run: |
+          $editor = Get-Item "target/x86_64-pc-windows-msvc/release/GenDoc.exe"
+          $info = $editor.VersionInfo
+          if ($editor.Name -cne "GenDoc.exe" -or $info.OriginalFilename -cne $editor.Name -or
+              $info.FileDescription -cne "GenDoc" -or $info.ProductName -cne "GenDoc" -or
+              $info.FileVersion -ne $env:RDGEN_PILOT_VERSION -or $info.ProductVersion -ne $env:RDGEN_PILOT_VERSION) {
+            throw "Unexpected Windows editor identity: $info"
+          }
       - name: Confirm and cancel MCP jobs in the native Rune window
         run: python -B ../Migration/mcp/native.py target/x86_64-pc-windows-msvc/release "$env:RUNNER_TEMP/evidence/mcp-native"
       - name: Check the two-file distribution, connection loss, restart and approval
@@ -74,7 +83,7 @@ jobs:
           python -B Migration/verify.py $env:RDGEN_BIN $env:RDGEN_CORPUS
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $env:RDGEN_RELEASE = Join-Path $env:RDGEN_CORPUS 'reference/ST-001-r1'
-          cargo test --locked --manifest-path rust/Cargo.toml -p rdgen-desktop --bin rdgen-desktop rune_cli_seven_forms -- --ignored --nocapture
+          cargo test --locked --manifest-path rust/Cargo.toml -p rdgen-desktop --bin GenDoc rune_cli_seven_forms -- --ignored --nocapture
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python -B Migration/corpus.py $env:RDGEN_CORPUS "$env:RUNNER_TEMP/evidence/comparison"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
@@ -111,15 +120,15 @@ jobs:
       - name: Measure four sizes inside Rune Runtime and capture real editor frames
         working-directory: .
         run: |
-          $artifacts = cargo test --locked --manifest-path rust/Cargo.toml -p rdgen-desktop --bin rdgen-desktop --no-run --message-format json
+          $artifacts = cargo test --locked --manifest-path rust/Cargo.toml -p rdgen-desktop --bin GenDoc --no-run --message-format json
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $exe = $artifacts | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.executable -and $_.target.name -eq 'rdgen-desktop' } | Select-Object -Last 1 -ExpandProperty executable
+          $exe = $artifacts | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.executable -and $_.target.name -eq 'GenDoc' } | Select-Object -Last 1 -ExpandProperty executable
           if (!$exe) { throw "No Rune test executable" }
           cargo build --locked --manifest-path rust/Cargo.toml -p rdgen-desktop --features tooling
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python Migration/rune_probe.py "$env:RUNNER_TEMP/evidence" --bench "$exe"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          python rust/crates/rdgen-desktop/capture_editor.py rust/target/debug/rdgen-desktop.exe "$env:RUNNER_TEMP/evidence/screens" --workers 2
+          python rust/crates/rdgen-desktop/capture_editor.py rust/target/debug/GenDoc.exe "$env:RUNNER_TEMP/evidence/screens" --workers 2
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Locate or install Inno Setup
         timeout-minutes: 5

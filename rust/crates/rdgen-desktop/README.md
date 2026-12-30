@@ -5,7 +5,7 @@
 ```powershell
 cargo build --locked -p rdgen-desktop
 cargo test --locked --workspace --all-targets
-$desktop = (Resolve-Path target/debug/rdgen-desktop.exe).Path
+$desktop = (Resolve-Path target/debug/GenDoc.exe).Path
 $work = New-Item -ItemType Directory -Path (Join-Path $env:TEMP ([guid]::NewGuid().ToString()))
 Push-Location $work
 try { & $desktop } finally { Pop-Location }
@@ -65,7 +65,7 @@ try { & $desktop } finally { Pop-Location }
 ```powershell
 cargo build --locked -p rdgen-desktop --features tooling
 $env:RUNE_CPU_FIRST = "only"
-& target/debug/rdgen-desktop.exe --snap target/st.png --scene editor --size 900x600 --scale 1 --theme light
+& target/debug/GenDoc.exe --snap target/st.png --scene editor --size 900x600 --scale 1 --theme light
 ```
 
 ## Галерея компонентов · M1
@@ -90,7 +90,7 @@ $env:RUNE_CPU_FIRST = "only"
 ```powershell
 cargo build --locked -p rdgen-desktop --features tooling --bins --examples
 $env:RUNE_CPU_FIRST = "only"
-$desktop = "target/debug/rdgen-desktop.exe"
+$desktop = "target/debug/GenDoc.exe"
 $compare = "target/debug/examples/compare_frames.exe"
 $env:RDGEN_GALLERY = "1"
 & $desktop --snap target/form.png --scene form --size 900x600 --scale 1 --theme light
@@ -152,8 +152,8 @@ python crates/rdgen-desktop/capture.py $desktop $compare target/audit-01 --refer
 В рабочем каталоге rust выполните следующие команды.
 
 ```powershell
-cargo build --locked -p rdgen-desktop --features tooling --bin rdgen-desktop
-python crates/rdgen-desktop/capture_editor.py target/debug/rdgen-desktop.exe target/editor-frames
+cargo build --locked -p rdgen-desktop --features tooling --bin GenDoc
+python crates/rdgen-desktop/capture_editor.py target/debug/GenDoc.exe target/editor-frames
 ```
 
 Стенд снимает 176 кадров, проверяет размеры PNG и различие двух тем, сохраняет SHA-256 в report.json. Python нужен только тестовому стенду. Эталон Apple UI Kit, экранный диктор, системный IME и диалог Windows требуют отдельной проверки.

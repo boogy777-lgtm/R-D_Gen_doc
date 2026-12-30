@@ -4,6 +4,10 @@ version = "0.1.0"
 edition = "2024"
 publish = false
 
+[[bin]]
+name = "GenDoc"
+path = "src/main.rs"
+
 [dependencies]
 rdgen-service = { path = "../rdgen-service" }
 rdgen-approval = { path = "../rdgen-approval" }

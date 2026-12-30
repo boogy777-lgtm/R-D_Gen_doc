@@ -4,7 +4,7 @@
 
 ## Работа с редактором
 
-1. Скачайте `rdgen-desktop.exe` из [выпусков Windows x64](https://github.com/boogy777-lgtm/R-D_Gen_doc/releases). Для командной строки и MCP понадобится также `rdgen-mcp.exe` из того же выпуска.
+1. Скачайте [GenDoc.exe](https://github.com/boogy777-lgtm/R-D_Gen_doc/releases/latest/download/GenDoc.exe) для Windows x64. Для командной строки и MCP понадобится также [rdgen-mcp.exe](https://github.com/boogy777-lgtm/R-D_Gen_doc/releases/latest/download/rdgen-mcp.exe) из того же выпуска.
 2. Запустите редактор. При первом открытии он создаст базу справочников, хранилище восстановления и папку документов для Obsidian.
 3. Оставьте редактор открытым на время работы из терминала или чата. Все клиенты одного проекта должны указывать одну рабочую папку.
 
@@ -12,7 +12,7 @@
 
 ```powershell
 $work = "D:\RDGen\Workspace"
-.\rdgen-desktop.exe --workspace $work
+.\GenDoc.exe --workspace $work
 ```
 
 После открытия окна выполните в терминале

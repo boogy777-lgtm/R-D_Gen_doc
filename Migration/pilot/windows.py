@@ -15,7 +15,7 @@ import time
 
 APP_ID = "RDGenDoc.RustPilot.x64"
 SETUP = "rdgen-pilot-win-x64-setup.exe"
-EXES = ("rdgen.exe", "rdgen-desktop.exe", "rdgen-mcp.exe")
+EXES = ("rdgen.exe", "GenDoc.exe", "rdgen-mcp.exe")
 
 
 def executable_imports(executable: Path):
@@ -318,7 +318,12 @@ def install_cycle(stage, current, version, run_cli, verify):
     missing = docs / "_справочники/подразделения.base"
     missing.unlink()
     before = snapshot(work)
+    # Recreate the previous installation layout without shipping its executable.
+    previous = home / "rdgen-desktop.exe"
+    (home / "GenDoc.exe").rename(previous)
     install("reinstall")
+    if previous.exists():
+        raise RuntimeError("Installer left two editor executables")
     preserved(work, before)
     with editor(home / EXES[1], work) as (_, restarted):
         if not missing.is_file() or run_cli(home, work) != cli:

@@ -223,7 +223,7 @@ def exercise(browser, conn, source, out):
 
 @contextmanager
 def editor(server, workspace):
-    binary = server.with_name("rdgen-desktop" + server.suffix)
+    binary = server.with_name("GenDoc" + server.suffix)
     probe = [server, "--cli", "schema", "--workspace", workspace, "--json"]
 
     def ready():

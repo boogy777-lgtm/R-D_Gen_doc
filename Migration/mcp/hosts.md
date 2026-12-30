@@ -16,12 +16,12 @@
 
 ## Подключение OpenCode Desktop
 
-Установите `rdgen-desktop.exe` и `rdgen-mcp.exe` одной версии. В комплекте пилота также есть `rdgen.exe` для командной строки. Для учебного проекта выполните в PowerShell
+Установите `GenDoc.exe` и `rdgen-mcp.exe` одной версии. В комплекте пилота также есть `rdgen.exe` для командной строки. Для учебного проекта выполните в PowerShell
 
 ```powershell
 C:/RDGen/rdgen-mcp.exe --demo C:/RDGen/Pilot
 if ($LASTEXITCODE -ne 0) { throw 'Выберите новое имя проекта' }
-C:/RDGen/rdgen-desktop.exe --workspace C:/RDGen/Pilot/Workspace
+C:/RDGen/GenDoc.exe --workspace C:/RDGen/Pilot/Workspace
 ```
 
 Команда `--demo` только создаёт учебные файлы и настройки. При первом открытии редактор подготавливает рабочую папку. Для проверки выполните `C:/RDGen/rdgen-mcp.exe --cli schema --workspace C:/RDGen/Pilot/Workspace --json`. После ответа с `"ok":true` откройте в OpenCode каталог `C:/RDGen/Pilot`. Оставьте редактор открытым до завершения работы хоста.
@@ -63,7 +63,7 @@ C:/RDGen/rdgen-desktop.exe --workspace C:/RDGen/Pilot/Workspace
 
 ### Проверка штатного клиента DSH
 
-Для теста подготовьте новую учебную папку командой `rdgen-mcp --demo /absolute/path/pilot`. До запуска теста оставьте эту папку закрытой. Скопируйте в одноразовый каталог [dsh.mjs](https://github.com/boogy777-lgtm/R-D_Gen_doc/blob/main/Migration/mcp/host/dsh.mjs) и [editor.mjs](https://github.com/boogy777-lgtm/R-D_Gen_doc/blob/main/Migration/mcp/host/editor.mjs), установите `npm install --ignore-scripts @deepseek-ai/dsh-mcp-client@0.4.0-rc.1 @deepseek-ai/dsh-session-data-persisted@0.4.0-rc.1` и выполните `node dsh.mjs /absolute/path/rdgen-mcp --workspace /absolute/path/pilot/Workspace`. Сценарий запускает `rdgen-desktop` из каталога клиента, дожидается готовности редактора и подключает стандартный `McpClientHost`. По завершении он закрывает редактор. Сценарий проверяет регистрацию, чтение ST-001 и отключение при освобождении экземпляра. В рабочем профиле Cordis сначала откройте папку в редакторе и подключите плагин с такими параметрами
+Для теста подготовьте новую учебную папку командой `rdgen-mcp --demo /absolute/path/pilot`. До запуска теста оставьте эту папку закрытой. Скопируйте в одноразовый каталог [dsh.mjs](https://github.com/boogy777-lgtm/R-D_Gen_doc/blob/main/Migration/mcp/host/dsh.mjs) и [editor.mjs](https://github.com/boogy777-lgtm/R-D_Gen_doc/blob/main/Migration/mcp/host/editor.mjs), установите `npm install --ignore-scripts @deepseek-ai/dsh-mcp-client@0.4.0-rc.1 @deepseek-ai/dsh-session-data-persisted@0.4.0-rc.1` и выполните `node dsh.mjs /absolute/path/rdgen-mcp --workspace /absolute/path/pilot/Workspace`. Сценарий запускает `GenDoc` из каталога клиента, дожидается готовности редактора и подключает стандартный `McpClientHost`. По завершении он закрывает редактор. Сценарий проверяет регистрацию, чтение ST-001 и отключение при освобождении экземпляра. В рабочем профиле Cordis сначала откройте папку в редакторе и подключите плагин с такими параметрами
 
 ```yaml
 - name: '@deepseek-ai/dsh-mcp-client'
