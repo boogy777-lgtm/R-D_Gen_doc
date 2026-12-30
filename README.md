@@ -2,11 +2,16 @@
 
 Редактор технической документации на Rust. Поддерживает семь типов документов, разделы и приложения, таблицы и лист регистрации изменений. Хранит исходники в Markdown, выпускает DOCX и ведёт локальные черновики в SQLite.
 
-## Работа с редактором
+## Быстрый запуск с OpenCode 2.x
 
-1. Скачайте [GenDoc.exe](https://github.com/boogy777-lgtm/R-D_Gen_doc/releases/latest/download/GenDoc.exe) для Windows x64. Для командной строки и MCP понадобится также [rdgen-mcp.exe](https://github.com/boogy777-lgtm/R-D_Gen_doc/releases/latest/download/rdgen-mcp.exe) из того же выпуска.
-2. Запустите редактор. При первом открытии он создаст базу справочников, хранилище восстановления и папку документов для Obsidian.
-3. Оставьте редактор открытым на время работы из терминала или чата. Все клиенты одного проекта должны указывать одну рабочую папку.
+1. Распакуйте [GenDoc-win-x64.zip](https://github.com/boogy777-lgtm/R-D_Gen_doc/releases/latest/download/GenDoc-win-x64.zip) в отдельную папку, доступную для записи. В ней должны лежать рядом [GenDoc.exe](https://github.com/boogy777-lgtm/R-D_Gen_doc/releases/latest/download/GenDoc.exe), [GenDoc_CLI.exe](https://github.com/boogy777-lgtm/R-D_Gen_doc/releases/latest/download/GenDoc_CLI.exe) и [opencode.json](https://github.com/boogy777-lgtm/R-D_Gen_doc/releases/latest/download/opencode.json).
+2. Запустите `GenDoc.exe` из этой папки. При первом открытии он создаст базу справочников, хранилище восстановления и папку документов для Obsidian.
+3. Откройте в OpenCode эту же папку как проект и оставьте редактор открытым. Настройки подключения уже включены в комплект. В терминале из папки проекта выполните `opencode mcp list`. Дождитесь статуса `gendoc connected`.
+4. Сохраните документ в GenDoc. Для проверки попросите в чате открыть его по коду и показать незаполненные поля.
+
+Для работы только в редакторе достаточно `GenDoc.exe`. При обновлении замените в настройках подключения имя `rdgen-mcp.exe` на `GenDoc_CLI.exe`. Не заменяйте существующий файл конфигурации целиком. [Порядок подключения и пример для отдельной папки](Migration/standalone/README.md).
+
+## Отдельная рабочая папка
 
 Пример для PowerShell
 
@@ -18,10 +23,10 @@ $work = "D:\RDGen\Workspace"
 После открытия окна выполните в терминале
 
 ```powershell
-.\rdgen-mcp.exe --cli schema --workspace $work --json
+.\GenDoc_CLI.exe --cli schema --workspace $work --json
 ```
 
-Для подключения хоста MCP укажите исполняемый файл `rdgen-mcp.exe` и аргументы `--workspace D:\RDGen\Workspace`. В расширенном комплекте также есть клиент `rdgen.exe`. Команды `rdgen schema` и `rdgen-mcp --cli schema` обращаются к одному обработчику.
+Для подключения хоста MCP укажите исполняемый файл `GenDoc_CLI.exe` и аргументы `--workspace D:\RDGen\Workspace`. В расширенном комплекте также есть клиент `rdgen.exe`. Команды `rdgen schema` и `GenDoc_CLI --cli schema` обращаются к одному обработчику.
 
 | Событие | Действие |
 |---|---|

@@ -1,0 +1,16 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "experimental": {
+    "mcp_apps": true
+  },
+  "mcp": {
+    "servers": {
+      "gendoc": {
+        "type": "local",
+        "command": ["./GenDoc_CLI.exe", "--workspace", "."],
+        "protocol": "legacy",
+        "codemode": false
+      }
+    }
+  }
+}

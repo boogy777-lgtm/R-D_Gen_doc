@@ -15,11 +15,32 @@ pub(super) fn input(s: &State, k: &Kit, key: &str, label: &str, rows: usize) -> 
         (key == "author").then_some(&s.config.current.author),
     );
     rune::memo(format!("entry-{key}"), version, || {
-        field(s, k, key, label, rows)
+        ui::field(
+            k,
+            label,
+            s.rejected.get(key).map(String::as_str),
+            control(s, k, key, label, rows),
+        )
     })
 }
 
-fn field(s: &State, k: &Kit, key: &str, label: &str, rows: usize) -> El {
+pub(super) fn input_with_select(s: &State, k: &Kit, key: &str, label: &str, select: El) -> El {
+    // Keep the label and any validation message outside the row of controls.
+    let error = s.rejected.get(key).map(String::as_str);
+    let mut input = control(s, k, key, label, 1);
+    if let Some(message) = error {
+        input = input.append_control_description(message);
+    }
+    let controls = row()
+        .w_full()
+        .center_y()
+        .gap(6.)
+        .child(input.grow(1.).flex_basis(0.).min_w(0.))
+        .child(select);
+    ui::field(k, label, error, controls)
+}
+
+fn control(s: &State, k: &Kit, key: &str, label: &str, rows: usize) -> El {
     let buffer = &s.inputs[key];
     let error = s.rejected.get(key).map(String::as_str);
     let bind = std::rc::Rc::<str>::from(key);
@@ -51,25 +72,20 @@ fn field(s: &State, k: &Kit, key: &str, label: &str, rows: usize) -> El {
             .on_change(move |s: &mut State, _| s.changed(&update))
             .build(k)
     };
-    ui::field(
-        k,
-        label,
-        error,
-        ui::input_frame(k, field, error.is_none())
-            .key(format!("field-{key}"))
-            .chain_on_focus_within_change(move |s: &mut State, focused, tx| {
-                if focused {
-                    if rows > 1 {
-                        tx.scroll_into_view(format!("field-{focus_key}"));
-                    }
-                    // Stop automatic numbering as soon as the user focuses the code.
-                    if focus_key.as_ref() == super::CODE {
-                        s.automatic_code = false;
-                    }
-                    s.last_field = Some(focus_key.to_string());
+    ui::input_frame(k, field, error.is_none())
+        .key(format!("field-{key}"))
+        .chain_on_focus_within_change(move |s: &mut State, focused, tx| {
+            if focused {
+                if rows > 1 {
+                    tx.scroll_into_view(format!("field-{focus_key}"));
                 }
-            }),
-    )
+                // Stop automatic numbering as soon as the user focuses the code.
+                if focus_key.as_ref() == super::CODE {
+                    s.automatic_code = false;
+                }
+                s.last_field = Some(focus_key.to_string());
+            }
+        })
 }
 
 pub(super) fn pair(left: El, right: El) -> El {

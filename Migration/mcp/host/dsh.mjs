@@ -12,7 +12,7 @@ import { NativeToolRegistry } from '@deepseek-ai/dsh-tools/pipeline'
 import { McpClientHost } from '@deepseek-ai/dsh-mcp-client'
 
 const [command, ...args] = process.argv.slice(2)
-assert(command && args.length === 2 && args[0] === '--workspace', 'node dsh.mjs <rdgen-mcp> --workspace <demo>')
+assert(command && args.length === 2 && args[0] === '--workspace', 'node dsh.mjs <GenDoc_CLI> --workspace <demo>')
 const server = realpathSync(command)
 args[1] = realpathSync(args[1])
 await withEditor(server, args[1], exercise)

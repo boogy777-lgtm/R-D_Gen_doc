@@ -8,7 +8,7 @@ import sys
 import tempfile
 
 from native import HERE, Server, executable_imports, offline
-from windows import EXES, check_disconnected, cli_command, editor, runtime_env, snapshot
+from windows import EXES, MCP_CLIENT, check_disconnected, cli_command, editor, runtime_env, snapshot
 
 
 def check(dest):
@@ -21,7 +21,7 @@ def check(dest):
         work = demo / "Workspace"
         initial = snapshot(work)
         assert list(initial) == ["docs/ST-001.md"]
-        offline(root / "rdgen-mcp.exe", work)
+        offline(root / MCP_CLIENT, work)
         check_disconnected(root / "rdgen.exe", work)
         assert snapshot(work) == initial
         source = work / "docs/ST-001.md"
@@ -33,7 +33,7 @@ def check(dest):
         assert [ds["command"], *ds["args"]] == cfg["command"]
         exe, flag, workspace = cfg["command"]
         assert flag == "--workspace" and Path(exe).is_absolute() and Path(workspace).is_absolute()
-        assert Path(exe).samefile(root / "rdgen-mcp.exe") and Path(workspace).samefile(work)
+        assert Path(exe).samefile(root / MCP_CLIENT) and Path(workspace).samefile(work)
         with editor(root / "GenDoc.exe", work, selected=True):
             client = Server(Path(ds["command"]), work)
             try:
@@ -45,7 +45,7 @@ def check(dest):
                 assert result["ok"] and result["doc_id"] == "ST-001"
             finally:
                 client.close()
-        offline(root / "rdgen-mcp.exe", work)
+        offline(root / MCP_CLIENT, work)
         source.write_bytes(b"keep")
         assert sp.run(command, cwd=root, timeout=60).returncode == 2
         assert source.read_bytes() == b"keep"

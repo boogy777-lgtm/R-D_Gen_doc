@@ -2,6 +2,11 @@
 name = "rdgen-mcp"
 version = "0.1.0"
 edition = "2024"
+build = "../../windows-resource.rs"
+
+[[bin]]
+name = "GenDoc_CLI"
+path = "src/main.rs"
 
 [dependencies]
 rdgen = { path = "../rdgen" }
@@ -10,3 +15,6 @@ serde_json = "1"
 [dev-dependencies]
 tempfile = "3"
 rdgen-service = { path = "../rdgen-service" }
+
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"

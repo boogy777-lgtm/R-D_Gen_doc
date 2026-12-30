@@ -2,10 +2,10 @@
 mod demo;
 use std::process::ExitCode;
 
-const USAGE: &str = "rdgen-mcp --workspace PATH
-rdgen-mcp --cli COMMAND [OPTIONS]
-rdgen-mcp --init --workspace PATH [--json]
-rdgen-mcp --demo NEW_PROJECT_FOLDER
+const USAGE: &str = "GenDoc_CLI --workspace PATH
+GenDoc_CLI --cli COMMAND [OPTIONS]
+GenDoc_CLI --init --workspace PATH [--json]
+GenDoc_CLI --demo NEW_PROJECT_FOLDER
 Откройте ту же рабочую папку в GenDoc.";
 
 fn main() -> ExitCode {
@@ -13,7 +13,8 @@ fn main() -> ExitCode {
     match args.as_slice() {
         [mode] if mode == "--version" || mode == "-V" => {
             println!(
-                "rdgen-mcp {}",
+                "{} {}",
+                env!("CARGO_BIN_NAME"),
                 option_env!("RDGEN_PILOT_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"))
             );
         }

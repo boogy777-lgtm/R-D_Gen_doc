@@ -69,7 +69,7 @@ class Connection:
         item = self.rpc("resources/read", {"uri": URI})["contents"][0]
         assert item["mimeType"] == MIME
         self.html = item["text"]
-        assert self.html.replace("\r\n", "\n") == HTML, "Rebuild rdgen-mcp after the HTML changes."
+        assert self.html.replace("\r\n", "\n") == HTML, "Rebuild GenDoc after the HTML changes."
         return init
 
     def call(self, name, args):

@@ -15,7 +15,8 @@ import time
 
 APP_ID = "RDGenDoc.RustPilot.x64"
 SETUP = "rdgen-pilot-win-x64-setup.exe"
-EXES = ("rdgen.exe", "GenDoc.exe", "rdgen-mcp.exe")
+MCP_CLIENT = "GenDoc_CLI.exe"
+EXES = ("rdgen.exe", "GenDoc.exe", MCP_CLIENT)
 
 
 def executable_imports(executable: Path):
@@ -114,7 +115,7 @@ def capture_window(handle, owner, destination):
 
 
 def cli_command(client, *args):
-    prefix = ["--cli"] if client.name == "rdgen-mcp.exe" else []
+    prefix = ["--cli"] if client.name == MCP_CLIENT else []
     return [client, *prefix, *args, "--json"]
 
 
@@ -195,7 +196,7 @@ def editor(binary: Path, work: Path, capture=None, *, selected=False):
                  "docs/_справочники/типы_документов.base", "docs/_справочники/подразделения.base")
         while not all((work / f).is_file() for f in ready) and time.monotonic() - started < 45:
             time.sleep(0.05)
-        for name in ("rdgen.exe", "rdgen-mcp.exe"):
+        for name in ("rdgen.exe", MCP_CLIENT):
             client = binary.parent / name
             if client.is_file():
                 wait_client(client, work)
@@ -318,12 +319,13 @@ def install_cycle(stage, current, version, run_cli, verify):
     missing = docs / "_справочники/подразделения.base"
     missing.unlink()
     before = snapshot(work)
-    # Recreate the previous installation layout without shipping its executable.
-    previous = home / "rdgen-desktop.exe"
-    (home / "GenDoc.exe").rename(previous)
+    # Recreate the earlier installation layout without shipping old executables.
+    previous = {"GenDoc.exe": "rdgen-desktop.exe", MCP_CLIENT: "rdgen-mcp.exe"}
+    for new, old in previous.items():
+        (home / new).rename(home / old)
     install("reinstall")
-    if previous.exists():
-        raise RuntimeError("Installer left two editor executables")
+    if any((home / old).exists() for old in previous.values()):
+        raise RuntimeError("Installer left a superseded editor or client")
     preserved(work, before)
     with editor(home / EXES[1], work) as (_, restarted):
         if not missing.is_file() or run_cli(home, work) != cli:
