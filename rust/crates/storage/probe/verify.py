@@ -1,16 +1,16 @@
-"""Generate clean C# defaults and compare them to the Rust CLI in a temporary vault."""
-import argparse
+"""Verify the provisioned Obsidian vault and all five catalogues in a fresh workspace."""
+from contextlib import closing
 import json
 import os
 from pathlib import Path
-import shutil
+import sqlite3
 import subprocess
 import tempfile
 
 
 HERE = Path(__file__).resolve().parent
 SEED = HERE.parent / "src/obsidian-v1.json"
-RESERVED = "_справочники/дисциплины/CON.md"
+SQL = HERE.parents[1] / "draft-db/src"
 
 
 def files(root):
@@ -42,77 +42,61 @@ def check_interruption(binary, work, expected):
     # A kill can leave an unpublished tempfile. No partial Markdown or Base may survive.
     published = {p: b for p, b in files(work / "docs").items() if p.endswith((".base", ".md"))}
     if published != expected:
-        raise RuntimeError("Recovered vault differs from C#")
+        raise RuntimeError("Recovered vault differs from the seed")
     print(f"SIGXFSZ after {len(expected) - result['created']} files, "
           f"recovered {result['created']} files.")
 
 
+def expected_bytes(name, text):
+    if os.name == "nt":
+        text = text.replace("\n", "\r\n")
+        if name.endswith(".md"):
+            text = text.rstrip("\r\n") + "\n"
+    return text.encode("utf-8-sig")
+
+
+def catalogues(seed):
+    # Compare parsed card codes and labels to the independent SQLite seeds.
+    with closing(sqlite3.connect(":memory:")) as db:
+        for name in ("schema", "seed_types", "seed_departments"):
+            db.executescript((SQL / f"{name}.sql").read_text(encoding="utf-8"))
+        yield "types", db.execute("SELECT code, label_ru FROM doc_type_registry ORDER BY code").fetchall()
+        yield "departments", db.execute("SELECT domain, position FROM org_structure ORDER BY domain").fetchall()
+    for key, name in (("statuses", "статусы"), ("roles", "роли"), ("disciplines", "дисциплины")):
+        labels = seed[f"_справочники/{name}.md"].splitlines()
+        yield key, sorted((s[2:], s[2:]) for s in labels if s.startswith("- "))
+
+
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--refresh", action="store_true",
-                        help="Replace the tracked snapshot with fresh C# output")
-    args = parser.parse_args()
-    root = HERE.parents[3]
+    seed = json.loads(SEED.read_text(encoding="utf-8"))
+    expected = {p: expected_bytes(p, text) for p, text in seed.items()}
+    if len(expected) != 113 or "_справочники/дисциплины/CON.md" in expected:
+        raise RuntimeError("Unexpected seed size or a reserved device path")
+    build = subprocess.check_output(
+        ["cargo", "build", "--locked", "-p", "rdgen-engine", "--features", "test-driver",
+         "--bin", "rdgen-probe", "--message-format", "json"], cwd=HERE.parents[2])
+    artifacts = (json.loads(line) for line in build.splitlines())
+    binary = next(item["executable"] for item in artifacts
+                  if item.get("executable") and item["target"]["name"] == "rdgen-probe")
     with tempfile.TemporaryDirectory(prefix="rdgen-index-") as scratch:
         tmp = Path(scratch)
-        lib = tmp / "lib"
-        lib.mkdir()
-        for dll in ("AvaloniaApp.dll", "CommunityToolkit.Mvvm.dll", "YamlDotNet.dll"):
-            shutil.copyfile(root / "bin/Debug/net10.0" / dll, lib / dll)
-        for name in ("Probe.csproj", "Program.cs"):
-            shutil.copyfile(HERE / (name + ".txt"), tmp / name)
-        subprocess.run(["dotnet", "build", "Probe.csproj", "--source", "lib"],
-                       cwd=tmp, check=True)
-        sandbox = tmp / "bin/Debug/net10.0"
-        probe = sandbox / ("Probe.exe" if os.name == "nt" else "Probe")
-        docs = sandbox / "docs"
-        reference = json.loads(subprocess.check_output([probe, "defaults"], cwd=sandbox))
-        if os.name == "nt":
-            # Never ask the legacy generator to write a reserved Windows device.
-            if args.refresh:
-                parser.error("Use Linux to refresh the snapshot from the C# generator")
-            snapshot = json.loads(SEED.read_text(encoding="utf-8"))
-            expected = {}
-            for name, text in snapshot.items():
-                text = text.replace("\n", "\r\n")
-                if name.endswith(".md"):
-                    text = text.rstrip("\r\n") + "\n"
-                expected[name] = text.encode("utf-8-sig")
-        else:
-            generated = json.loads(subprocess.check_output([probe, "generate"], cwd=sandbox))
-            if generated != reference:
-                raise RuntimeError("C# generated rows differ from ReferenceData")
-            expected = files(docs)
-            # C# merges this discipline from ReferenceData at read time.
-            expected.pop(RESERVED)
-            snapshot = {p: text.decode("utf-8-sig").replace("\r\n", "\n")
-                        for p, text in expected.items()}
-            if args.refresh:
-                SEED.write_text(json.dumps(snapshot, ensure_ascii=False, indent=2,
-                                           sort_keys=True) + "\n", encoding="utf-8", newline="\n")
-            if json.loads(SEED.read_text(encoding="utf-8")) != snapshot:
-                raise RuntimeError("C# seed changed. Review it before running --refresh.")
-            docs.rename(tmp / "reference")
-        build = subprocess.check_output(
-            ["cargo", "build", "--locked", "--message-format", "json", "--manifest-path",
-             root / "rust/crates/rdgen/Cargo.toml"], cwd=sandbox)
-        artifacts = (json.loads(line) for line in build.splitlines())
-        binary = next(item["executable"] for item in artifacts
-                      if item.get("executable") and item["target"]["name"] == "rdgen")
+        docs = tmp / "docs"
         command = [binary, "index", "--json"]
-        preview = json.loads(subprocess.check_output(command, cwd=sandbox))
-        if docs.exists():
-            raise RuntimeError("Read-only index command wrote files")
-        subprocess.run([*command, "--if-match", preview["etag"]], cwd=sandbox, check=True)
+        preview = json.loads(subprocess.check_output(command, cwd=tmp))
+        if docs.exists() or preview["pending"] != len(expected):
+            raise RuntimeError("Unexpected initial read-only index")
+        result = json.loads(subprocess.check_output(
+            [*command, "--if-match", preview["etag"]], cwd=tmp))
         got = files(docs)
         different = sorted(p for p in got.keys() | expected.keys()
                            if got.get(p) != expected.get(p))
-        if different:
+        if different or result["pending"] != 0 or result["created"] != len(expected):
             raise RuntimeError(f"Different or missing files: {different}")
-        if json.loads(subprocess.check_output([probe], cwd=sandbox)) != reference:
-            raise RuntimeError("C# ReferenceDataService returned different rows")
-        print(f"{len(got)} identical files. C# readback passed.",
-              {k: len(rows) for k, rows in reference.items()})
+        for key, rows in catalogues(seed):
+            reply = json.loads(subprocess.check_output([*command, "--catalog", key], cwd=tmp))
+            if [(r["code"], r["label"]) for r in reply["rows"]] != rows:
+                raise RuntimeError(f"Catalogue differs from defaults: {key}")
+        print(f"{len(got)} identical files. All five catalogues match.")
         if os.name == "posix":
             check_interruption(binary, tmp / "interrupted", expected)
 

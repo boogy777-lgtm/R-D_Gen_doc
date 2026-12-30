@@ -1,4 +1,4 @@
-//! Markers shared by both directions, aligned with MarkdownSyntaxDictionary.cs.
+//! Document markers shared by the reader and writer.
 pub const PURPOSE: &str = "## 1 Цель";
 pub const SCOPE: &str = "## 2 Область применения";
 pub const TERMS: &str = "## 3 Термины и определения";

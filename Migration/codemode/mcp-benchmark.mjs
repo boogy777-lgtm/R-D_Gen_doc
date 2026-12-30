@@ -10,13 +10,14 @@ import { createInterface } from "node:readline"
 import { once } from "node:events"
 import { CodeMode, Tool } from "@opencode/codemode"
 import { Effect, Schema } from "effect"
+import { withEditor } from "../mcp/host/editor.mjs"
 import { getEncoding } from "js-tiktoken"
 
 const [cli, server] = process.argv.slice(2, 4).map(p => resolve(p))
 const parity = process.argv[4] === "--parity" ? resolve(process.argv[5]) : null
 const pairs = parity ? 0 : Number(process.argv[4] ?? 5)
 assert(cli && server && (parity || (Number.isInteger(pairs) && pairs > 0 && pairs <= 100)),
-  "node mcp-benchmark.mjs <rdgen> <rdgen-mcp> [cold/warm pairs]")
+  "node mcp-benchmark.mjs <rdgen-probe> <rdgen-mcp> [cold/warm pairs]")
 const work = mkdtempSync(join(tmpdir(), "rdgen-benchmark-"))
 const enc = parity ? null : getEncoding("o200k_base")
 const json = JSON.stringify
@@ -37,7 +38,7 @@ const options = {cwd:work, windowsHide:true, timeout:120000}
 const sourcePath = join(work, file)
 const review = ["4","4.1","5","6","7","8","7","6","5","4.1"]
 const largeReview = [2,11,50,101,250,500,1000,2500,4000,5000].map(n => "4." + n)
-const inspect = section => "rdgen inspect --input " + file + " --select missing --node s" + section + " --json"
+const inspect = section => "rdgen-mcp --cli inspect --input " + file + " --select missing --node s" + section + " --json"
 const allowed = new Set([...review,...largeReview].map(inspect))
 const runArgs = ["run","--request","-","--json","--dry-run"]
 const initialJob = JSON.parse(readFileSync(new URL("../fixtures/release.json", import.meta.url), "utf8"))
@@ -59,7 +60,7 @@ function fixture(base, large) {
   const subsections = md.match(/^## 4\.\d+ /gm)?.length
   assert.equal(subsections,large ? 5000 : 1)
   writeFileSync(sourcePath,md)
-  const info = control(inspect("4.1").split(" ").slice(1))
+  const info = control(inspect("4.1").split(" ").slice(2))
   assert.equal(info.node.id,"s4.1")
   const job = {
     v:1, request_id:"benchmark", source:{file,if_match:info.etag},
@@ -182,7 +183,8 @@ function mcp(apps) {
 function codeMode(f) {
   let active, runtime
   async function cliCall(args,input) {
-    const child = spawn(cli,args,options)
+    const command = ["--cli",...args,"--workspace",work]
+    const child = spawn(server,command,options)
     const peak = rust(child)
     let output = ""
     child.stdout.setEncoding("utf8")
@@ -192,20 +194,20 @@ function codeMode(f) {
     const [exitCode] = await done
     assert.equal(exitCode,0)
     active.rustPeaks.push(peak())
-    active.cli.push({name:args[0],rx:bytes(output),tx:bytes(json(args))+bytes(input ?? "")})
+    active.cli.push({name:args[0],rx:bytes(output),tx:bytes(json(command))+bytes(input ?? "")})
     return {output,exitCode,truncated:false}
   }
   const output = Schema.Struct({output:Schema.String,exitCode:Schema.Number,truncated:Schema.Boolean})
   const shell = Tool.make({
-    description:"Run an allowed rdgen command",
+    description:"Run an allowed rdgen-mcp --cli command",
     input:Schema.Struct({command:Schema.String,timeout:Schema.optionalKey(Schema.Number)}),output,
     execute:({command})=>Effect.promise(()=>{
       assert(allowed.has(command))
-      return cliCall(command.split(" ").slice(1))
+      return cliCall(command.split(" ").slice(2))
     }),
   })
   const request = Tool.make({
-    description:"Pass one dry-run JSON request to rdgen on stdin",
+    description:"Pass one dry-run JSON request to rdgen-mcp --cli on stdin",
     input:Schema.Struct({action:Schema.String,content:Schema.String}),output,
     execute:({action,content})=>Effect.promise(()=>{
       assert.equal(action,"run")
@@ -321,7 +323,7 @@ function record(t,schema,result,f,identity) {
 function summarize(rows) {
   const metrics = ["totalMs","setupMs","actionMs","estimatedInputTokens","estimatedOutputTokens",
     "visibleSchemaTokens","mcpRxBytes","uiRxBytes","uiHtmlBytes","modelMcpRxBytes",
-    "cliRxBytes","rustPeakKiB","harnessRssKiB","modelToolSteps","additionalModelSteps"]
+    "cliRxBytes","rustPeakKiB","desktopPeakKiB","harnessRssKiB","modelToolSteps","additionalModelSteps"]
   const groups = Map.groupBy(rows,r=>json([r.task,r.subsections,r.mode,r.phase]))
   for(const [key,items] of groups) {
     const [task,subsections,mode,phase]=JSON.parse(key)
@@ -374,9 +376,11 @@ async function checkAcceptance(dir) {
   } finally { await client.close() }
 }
 
-async function benchmark() {
+async function benchmark(editor, executable) {
+  const desktopPeak = meter(editor)
   emit({type:"environment", pairs, node:process.version,platform:process.platform,arch:process.arch,
-    tokenizer:"o200k_base", provider:null, cliSha256:hash(readFileSync(cli)),serverSha256:hash(readFileSync(server)),
+    tokenizer:"o200k_base", provider:null, probeSha256:hash(readFileSync(cli)),serverSha256:hash(readFileSync(server)),
+    desktopSha256:hash(readFileSync(executable)),
     lockSha256:hash(readFileSync(new URL("./package-lock.json",import.meta.url)))})
   const baseFile=control(["run","--request","-","--json"],initialJob).files.md.path
   const base=readFileSync(join(work,baseFile),"utf8")
@@ -404,7 +408,7 @@ async function benchmark() {
               expected ??= result.checksum
               assert.equal(result.checksum,expected,"Different review or output across modes")
               assert.equal(hash(readFileSync(sourcePath)),f.sourceSha256,"Source changed")
-              rows.push(record(t,client.schema(),result,f,{task,subsections:f.subsections,pair,mode,phase}))
+              rows.push(record(t,client.schema(),result,f,{task,subsections:f.subsections,pair,mode,phase,desktopPeakKiB:desktopPeak()}))
             }
           } finally { await client?.close() }
         }
@@ -415,7 +419,5 @@ async function benchmark() {
 }
 
 try {
-  control(["init","--json"])
-  if (parity) await checkAcceptance(parity)
-  else await benchmark()
+  await withEditor(server, work, parity ? () => checkAcceptance(parity) : benchmark)
 } finally { rmSync(work,{recursive:true,force:true}) }

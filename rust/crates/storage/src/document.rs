@@ -34,7 +34,7 @@ impl Writer {
 }
 
 impl Writer {
-    /// Rust-owned overlay. The original C# configuration remains read-only.
+    /// Write the settings overlay only. Leave workspace appsettings files intact.
     pub fn write_preferences(&self, bytes: &[u8], expected: Option<&str>) -> Result<()> {
         let path = ".rdgen-state/settings.json";
         let target = checked(path)?;

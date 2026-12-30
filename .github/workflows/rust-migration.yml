@@ -1,25 +1,20 @@
-name: Rust migration
+name: Rust CI
 on:
   pull_request:
-    paths:
-      - 'rust/**'
-      - 'Migration/**'
-      - 'AvaloniaApp.Tests/*RoundTripTests.cs'
-      - '.github/workflows/rust-migration.yml'
+  workflow_call:
+  workflow_dispatch:
 permissions:
   contents: read
   actions: read
 jobs:
   verify:
     runs-on: windows-latest
-    timeout-minutes: 60
+    timeout-minutes: 65
     env:
       CARGO_PROFILE_DEV_DEBUG: "0"
       CARGO_PROFILE_TEST_DEBUG: "0"
       CARGO_INCREMENTAL: "0"
       PYTHONUTF8: "1"
-      AVALONIA_TELEMETRY_OPTOUT: "1"
-      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
       RDGEN_PILOT_VERSION: "0.1.0.${{ github.run_number }}"
     defaults:
       run:
@@ -27,6 +22,10 @@ jobs:
         working-directory: rust
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install "--only-binary=:all:" Pillow==11.3.0 psutil==7.0.0
       - run: rustup toolchain install stable --profile minimal --component clippy,rustfmt
       - uses: actions/cache@v4
         with:
@@ -40,19 +39,23 @@ jobs:
             pilot-v1-${{ runner.os }}-
       - run: cargo fmt --all -- --check
       - run: python check-boundaries.py
-      - run: cargo clippy --locked --workspace --all-targets --features rdgen-mcp/standalone -- -D warnings
+      - run: cargo clippy --locked --workspace --all-targets --features rdgen-engine/test-driver -- -D warnings
       - run: |
           New-Item -ItemType Directory -Force "$env:RUNNER_TEMP/evidence" | Out-Null
-          cargo test --locked --workspace --features rdgen-mcp/standalone | Tee-Object "$env:RUNNER_TEMP/evidence/rust-tests.log"
+          cargo test --locked --workspace --features rdgen-engine/test-driver | Tee-Object "$env:RUNNER_TEMP/evidence/rust-tests.log"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Send Unicode between Rune and the Windows clipboard
         run: cargo test --locked -p rdgen-desktop --test clipboard -- --ignored --nocapture
-      - run: cargo build --locked --release --features rdgen-mcp/standalone --target x86_64-pc-windows-msvc
+      - name: Build the editor and thin clients, then the separate test driver
+        run: |
+          cargo build --locked --release --workspace --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo build --locked --release -p rdgen-engine --features test-driver --bin rdgen-probe --target x86_64-pc-windows-msvc
         env:
           CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: "-C target-feature=+crt-static"
       - name: Confirm and cancel MCP jobs in the native Rune window
         run: python -B ../Migration/mcp/native.py target/x86_64-pc-windows-msvc/release "$env:RUNNER_TEMP/evidence/mcp-native"
-      - name: Run each release image alone, including cold start, restart and native approval
+      - name: Check the two-file distribution, connection loss, restart and approval
         run: python -B ../Migration/mcp/standalone.py target/x86_64-pc-windows-msvc/release "$env:RUNNER_TEMP/evidence/standalone"
       - name: Package the exact pair tested in isolation
         run: python -B ../Migration/standalone/package.py target/x86_64-pc-windows-msvc/release "$env:RUNNER_TEMP/evidence/standalone" "$env:RUNNER_TEMP/rdgen-standalone"
@@ -62,66 +65,40 @@ jobs:
           path: ${{ runner.temp }}/rdgen-standalone
           if-no-files-found: error
           retention-days: 14
-      - uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: '10.0.x'
-      - name: Verify the native release with the C# parser and OpenXmlValidator
+      - name: Verify the seven forms and 56 document fixtures before and after reopening
         working-directory: .
         run: |
-          $bin = Resolve-Path rust/target/x86_64-pc-windows-msvc/release/rdgen.exe
-          $sandbox = Join-Path $env:RUNNER_TEMP rdgen
-          New-Item -ItemType Directory -Path $sandbox | Out-Null
-          Copy-Item Migration/fixtures/release.json $sandbox
-          Push-Location $sandbox
-          try {
-            & $bin run --request release.json --json
-            if ($LASTEXITCODE) { exit $LASTEXITCODE }
-            $env:RDGEN_RELEASE = (Resolve-Path out/ST-001-r1).Path
-          } finally {
-            Pop-Location
-          }
-          $env:RDGEN_BIN = $bin.Path
+          $env:RDGEN_BIN = (Resolve-Path rust/target/x86_64-pc-windows-msvc/release/rdgen-probe.exe).Path
           $env:RDGEN_CORPUS = Join-Path $env:RUNNER_TEMP evidence/corpus
           $env:RDGEN_ACCEPTANCE = Join-Path $env:RUNNER_TEMP evidence/acceptance
+          python -B Migration/verify.py $env:RDGEN_BIN $env:RDGEN_CORPUS
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $env:RDGEN_RELEASE = Join-Path $env:RDGEN_CORPUS 'reference/ST-001-r1'
           cargo test --locked --manifest-path rust/Cargo.toml -p rdgen-desktop --bin rdgen-desktop rune_cli_seven_forms -- --ignored --nocapture
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          dotnet test AvaloniaApp.Tests --logger "trx;LogFileName=original.trx" --results-directory "$env:RUNNER_TEMP/evidence"
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          python Migration/corpus.py $env:RDGEN_CORPUS "$env:RUNNER_TEMP/evidence/comparison"
+          python -B Migration/corpus.py $env:RDGEN_CORPUS "$env:RUNNER_TEMP/evidence/comparison"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           cargo test --locked --manifest-path rust/Cargo.toml -p rdgen-desktop rune_releases_form_and_saved_file_separately
-      - name: Verify C# smoke and SQLite draft copies
+      - name: Verify SQLite drafts and the Obsidian vault
         working-directory: .
         run: |
-          $dest = "bin/Debug/net10.0/docs/_шаблоны"
-          New-Item -ItemType Directory -Force -Path $dest | Out-Null
-          Copy-Item "Migration/fixtures/T_Стандарт.md" $dest
-          $log = dotnet run --no-build --project AvaloniaApp.csproj -- --smoke
-          $code = $LASTEXITCODE
-          $log | Write-Output
-          if ($code -or ($log -match 'FAILED') -or -not ($log -match '^SUMMARY: pass=[1-9][0-9]* fail=0$')) {
-            throw "Smoke failed or incomplete"
-          }
-          if (-not ($log -match '^ST\s+\|\s+[1-9][0-9]*\s+\|\s+0$')) {
-            throw "No validated ST template"
-          }
-          python rust/crates/draft-db/probe/verify.py
-      - name: Verify the Obsidian vault and C# reference data
-        run: python crates/storage/probe/verify.py
+          python -B rust/crates/draft-db/probe/verify.py
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -B rust/crates/storage/probe/verify.py
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
-      - name: Exercise OpenCode Code Mode against rdgen.exe
+      - name: Exercise Code Mode fixtures
         working-directory: Migration/codemode
         run: |
           npm ci --no-audit --no-fund --ignore-scripts
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          node verify.mjs ../../rust/target/x86_64-pc-windows-msvc/release/rdgen.exe | Tee-Object "$env:RUNNER_TEMP/evidence/code-mode.jsonl"
+          node verify.mjs ../../rust/target/x86_64-pc-windows-msvc/release/rdgen-probe.exe | Tee-Object "$env:RUNNER_TEMP/evidence/code-mode.jsonl"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Compare seven MCP previews with Rune and CLI on the same runner
         working-directory: Migration/codemode
         run: |
-          node mcp-benchmark.mjs ../../rust/target/x86_64-pc-windows-msvc/release/rdgen.exe ../../rust/target/x86_64-pc-windows-msvc/release/rdgen-mcp.exe --parity "$env:RUNNER_TEMP/evidence/acceptance" | Tee-Object "$env:RUNNER_TEMP/evidence/mcp-parity.jsonl"
+          node mcp-benchmark.mjs ../../rust/target/x86_64-pc-windows-msvc/release/rdgen-probe.exe ../../rust/target/x86_64-pc-windows-msvc/release/rdgen-mcp.exe --parity "$env:RUNNER_TEMP/evidence/acceptance" | Tee-Object "$env:RUNNER_TEMP/evidence/mcp-parity.jsonl"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Verify the portable server in a separate Unicode directory
         run: python -B ../Migration/mcp/package.py target/x86_64-pc-windows-msvc/release "$env:RUNNER_TEMP/rdgen-mcp-win-x64"
@@ -144,23 +121,12 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python rust/crates/rdgen-desktop/capture_editor.py rust/target/debug/rdgen-desktop.exe "$env:RUNNER_TEMP/evidence/screens" --workers 2
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-      - name: Download the archived PR 22 Windows pilot for upgrade
-        if: github.head_ref == 'migration/swarm-019-pilot'
-        uses: actions/download-artifact@v4
-        with:
-          github-token: ${{ github.token }}
-          run-id: 52146898977
-          name: rdgen-pilot-win-x64
-          path: ${{ runner.temp }}/pilot-028
       - name: Build and verify Windows pilot
         working-directory: .
         run: |
           if (!(Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe") -and !(Get-Command ISCC.exe -ErrorAction SilentlyContinue)) {
             choco install innosetup -y --no-progress
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          }
-          if ($env:GITHUB_HEAD_REF -eq 'migration/swarm-019-pilot') {
-            $env:RDGEN_PREVIOUS_INSTALLER = Join-Path $env:RUNNER_TEMP 'pilot-028/rdgen-pilot-win-x64-setup.exe'
           }
           python -B Migration/pilot/build.py
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
@@ -182,7 +148,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: rdgen-st-test
-          path: ${{ runner.temp }}/rdgen/out/ST-001-r1/
+          path: ${{ runner.temp }}/evidence/corpus/reference/ST-001-r1/
           if-no-files-found: error
           retention-days: 7
       - name: Save partial compiler cache for the next attempt
@@ -209,15 +175,15 @@ jobs:
           key: pilot-io-${{ runner.os }}-${{ hashFiles('rust/Cargo.lock') }}-${{ github.sha }}
           restore-keys: |
             pilot-io-${{ runner.os }}-${{ hashFiles('rust/Cargo.lock') }}-
-      - run: cargo build --locked --manifest-path rust/Cargo.toml -p rdgen
+      - run: cargo build --locked --manifest-path rust/Cargo.toml -p rdgen-engine --features test-driver
         env:
           CARGO_PROFILE_DEV_DEBUG: "0"
       - name: Abort and replay release and update with OS write limits
         shell: bash
         run: |
           set -o pipefail
-          python3 rust/crates/storage/probe/publication.py rust/target/debug/rdgen | tee publication.json
-          python3 -B Migration/bootstrap_probe.py rust/target/debug/rdgen | tee bootstrap.json
+          python3 rust/crates/storage/probe/publication.py rust/target/debug/rdgen-probe | tee publication.json
+          python3 -B Migration/bootstrap_probe.py rust/target/debug/rdgen-probe | tee bootstrap.json
       - uses: actions/upload-artifact@v4
         with:
           name: linux-io
@@ -242,7 +208,7 @@ jobs:
       - name: Compare all 56 pairs on the same host and fonts
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libreoffice-writer imagemagick fonts-liberation2 fonts-crosextra-carlito fonts-crosextra-caladea
+          sudo apt-get install -y --no-install-recommends libreoffice-writer fonts-liberation2 fonts-crosextra-carlito fonts-crosextra-caladea
           python -m pip install PyMuPDF==1.25.5
           soffice --version
           python Migration/corpus.py evidence/corpus visual --render
@@ -273,7 +239,7 @@ jobs:
           restore-keys: |
             vault-linux-${{ hashFiles('rust/Cargo.lock') }}-
             pilot-io-Linux-${{ hashFiles('rust/Cargo.lock') }}-
-      - run: cargo build --locked --manifest-path rust/Cargo.toml -p rdgen
+      - run: cargo build --locked --manifest-path rust/Cargo.toml -p rdgen-engine --features test-driver
         env:
           CARGO_PROFILE_DEV_DEBUG: "0"
       - name: Install pinned Obsidian on the disposable runner
@@ -285,7 +251,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends ./obsidian.deb python3-yaml xvfb xauth dbus-x11 imagemagick fonts-liberation
       - name: Open a fresh vault and query six views in Obsidian
         run: |
-          xvfb-run -a -s '-screen 0 1680x1050x24 -nolisten tcp' dbus-run-session -- python3 Migration/obsidian/verify.py rust/target/debug/rdgen "$RUNNER_TEMP/obsidian-evidence"
+          xvfb-run -a -s '-screen 0 1680x1050x24 -nolisten tcp' dbus-run-session -- python3 Migration/obsidian/verify.py rust/target/debug/rdgen-probe "$RUNNER_TEMP/obsidian-evidence"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -295,6 +261,7 @@ jobs:
           retention-days: 14
 
   compare-rune:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
@@ -327,8 +294,11 @@ jobs:
           retention-days: 14
   mcp-measurements:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 40
     env:
+      RUNE_CPU_FIRST: only
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
       CARGO_INCREMENTAL: "0"
     steps:
       - uses: actions/checkout@v4
@@ -349,15 +319,20 @@ jobs:
           npm ci --no-audit --no-fund --ignore-scripts
           npm run build
           git diff --exit-code --stat -- editor.html
-      - run: cargo build --locked --release --manifest-path rust/Cargo.toml -p rdgen -p rdgen-mcp
+      - run: sudo apt-get update -qq && sudo apt-get install -y xvfb xauth libxkbcommon-x11-0 libxcb-xkb1 fonts-dejavu-core
+      - name: Test live IPC on Linux and build the native editor for host probes
+        working-directory: rust
+        run: |
+          cargo test --locked -p rdgen-mcp -p rdgen-ipc -p rdgen-service
+          cargo build --locked -p rdgen-engine --features rdgen-engine/test-driver -p rdgen -p rdgen-mcp -p rdgen-desktop
       - name: Replay identical edits and ten transitions on two document sizes
         working-directory: Migration/codemode
         run: |
           mkdir -p "$RUNNER_TEMP/measurements"
           npm ci --no-audit --no-fund --ignore-scripts
-          bin=../../rust/target/release
-          node verify.mjs "$bin/rdgen" > "$RUNNER_TEMP/measurements/code-mode.jsonl"
-          node --max-old-space-size=384 mcp-benchmark.mjs "$bin/rdgen" "$bin/rdgen-mcp" 10 > "$RUNNER_TEMP/measurements/benchmark.jsonl"
+          bin=../../rust/target/debug
+          node verify.mjs "$bin/rdgen-probe" > "$RUNNER_TEMP/measurements/code-mode.jsonl"
+          xvfb-run -a node --max-old-space-size=384 mcp-benchmark.mjs "$bin/rdgen-probe" "$bin/rdgen-mcp" 10 > "$RUNNER_TEMP/measurements/benchmark.jsonl"
           test "$(wc -l < "$RUNNER_TEMP/measurements/benchmark.jsonl")" = 265
       - name: Check method negotiation and the app in an isolated Chromium frame
         working-directory: rust
@@ -367,7 +342,7 @@ jobs:
           pip install playwright==1.62.0
           python -m playwright install --only-shell chromium
           python -B crates/rdgen-mcp/ui/tests/sandbox.py
-          python -B crates/rdgen-mcp/ui/tests/stdio_browser.py --server target/release/rdgen-mcp --out "$RUNNER_TEMP/measurements/frame"
+          xvfb-run -a python -B crates/rdgen-mcp/ui/tests/stdio_browser.py --server target/debug/rdgen-mcp --out "$RUNNER_TEMP/measurements/frame"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

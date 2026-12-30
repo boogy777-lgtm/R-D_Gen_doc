@@ -1,56 +1,51 @@
-"""Verify the two release executables separately, without the pilot installation."""
+"""Verify the shipped pair with no installer, build tree or test driver present."""
 import json
 import os
 from pathlib import Path
 import shutil
-import subprocess as sp
 import sys
 import tempfile
 
-from native import exercise, executable_imports, runtime_env
-from windows import digest, native_window, preserved, snapshot
+from native import exercise, executable_imports
+from windows import digest, editor, preserved, snapshot
 
 
 def desktop(binary, output):
     # No pilot-version.json and no arguments. Bootstrap must use the current folder.
     home = binary.parent
     report = {"imports": executable_imports(binary)}
-    report["first"] = native_window(binary, home, output / "desktop.png")
+    with editor(binary, home, output / "desktop.png") as (_, first):
+        report["first"] = first
     assert len(list((home / "docs").rglob("*.md"))) == 110
     before = snapshot(home)
-    report["restart"] = native_window(binary, home)
+    with editor(binary, home) as (_, restart):
+        report["restart"] = restart
     preserved(home, before)
     report["filesPreserved"] = len(before)
     return report
 
 
-def mcp(binary, output):
-    home = binary.parent
-    cli = sp.run([binary, "--cli", "schema", "--json"], cwd=home, env=runtime_env(),
-                 stdout=sp.PIPE, check=True, timeout=30)
-    schema = json.loads(cli.stdout)
-    assert schema["ok"] and schema["v"] == 1
-    assert set(schema["types"]) == {"Code", "Policy", "BP", "ST", "PM", "WM", "Basis"}
-    assert list(home.iterdir()) == [binary]
-    exercise(home, output, home.parent / "Рабочая папка", standalone=True)
-    assert list(home.iterdir()) == [binary]
-    return {"types": schema["types"], "native": "native.json"}
-
-
 def check(directory, output):
     reports = {}
-    for program, probe in (("rdgen-desktop.exe", desktop), ("rdgen-mcp.exe", mcp)):
-        # Destroy the first directory before testing the other program.
-        with tempfile.TemporaryDirectory() as test:
-            home = Path(test).resolve(strict=True) / "Автономный запуск"
-            home.mkdir()
-            binary = home / program
-            expected = digest(directory / program)
-            shutil.copyfile(directory / program, binary)
-            assert list(home.iterdir()) == [binary] and digest(binary) == expected
-            reports[program] = {"sha256": expected, **probe(binary, output)}
+    with tempfile.TemporaryDirectory() as test:
+        root = Path(test).resolve(strict=True)
+        home = root / "Сборка"
+        home.mkdir()
+        for name in ("rdgen-desktop.exe", "rdgen-mcp.exe"):
+            binary = home / name
+            expected = digest(directory / name)
+            shutil.copyfile(directory / name, binary)
             assert digest(binary) == expected
-            print(f"Standalone {program} SHA-256 {expected} OK")
+            reports[name] = {"sha256": expected}
+        pair = snapshot(home)
+        report = exercise(home, output, root / "Рабочая папка")
+        assert snapshot(home) == pair
+        reports["rdgen-mcp.exe"].update(types=report["types"], native="native.json")
+        # Confirm editor startup and restart without either client.
+        (home / "rdgen-mcp.exe").unlink()
+        binary = home / "rdgen-desktop.exe"
+        reports[binary.name].update(desktop(binary, output))
+        assert digest(binary) == reports[binary.name]["sha256"]
     (output / "standalone.json").write_text(json.dumps(reports, indent=2, ensure_ascii=False), encoding="utf-8")
 
 

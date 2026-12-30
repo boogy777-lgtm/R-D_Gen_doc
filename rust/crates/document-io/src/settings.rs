@@ -1,4 +1,4 @@
-//! C# appsettings files are compatibility inputs. Never open ConnectionStrings.DraftsDb.
+//! Workspace appsettings files are read-only inputs. Never open ConnectionStrings.DraftsDb.
 //! Relative paths always resolve from the isolated workspace used by both clients.
 use serde_json::{Value, json};
 

@@ -98,8 +98,7 @@ fn encode_body(data: &document_core::Snapshot) -> String {
         out.push('\n');
     }
 
-    // Keep dotted H2 paths readable by the original C# parser. Import also
-    // accepts the deeper heading levels produced by DocumentBodyToMarkdown.
+    // Write dotted paths as H2 headings. Import accepts deeper headings too.
     for s in &data.sections {
         let mut heading = format!("{SECTION}{}", s.number);
         if !s.title.is_empty() {

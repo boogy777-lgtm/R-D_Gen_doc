@@ -1,4 +1,4 @@
-"""Build and verify two portable kits and a per-user Inno pilot on Windows CI."""
+"""Build and verify a portable kit and per-user Inno installer on Windows CI."""
 import hashlib
 import json
 import os
@@ -10,7 +10,8 @@ import tomllib
 import zipfile
 
 from notices import notices
-from windows import EXES, SETUP, compile_setup, executable_imports, install_cycle, native_window, runtime_env
+from windows import (EXES, SETUP, check_disconnected, cli_command, compile_setup, editor,
+                     executable_imports, install_cycle, runtime_env)
 
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = "x86_64-pc-windows-msvc"
@@ -58,8 +59,8 @@ def pack(path, payload):
     return verified
 
 
-def invoke(home, work, *args):
-    command = [home / EXES[0], *args, "--json"]
+def invoke(client, work, *args):
+    command = cli_command(client, *args)
     result = subprocess.run(command, cwd=work, env=runtime_env(), capture_output=True, timeout=60)
     if result.returncode:
         raise RuntimeError(f"{args} failed: {result.stdout!r} {result.stderr!r}")
@@ -74,26 +75,26 @@ def exercise_cli(home, work):
     job = work / "release.json"
     if not job.exists():
         shutil.copyfile(home / "examples/release.json", job)
-    if set(invoke(home, work, "schema")["types"]) != TYPES:
+    if set(invoke(home / EXES[0], work, "schema")["types"]) != TYPES:
         raise RuntimeError("Unexpected document catalog")
     request = ["--request", job.name]
-    result = invoke(home, work, "run", *request)
+    result = invoke(home / EXES[0], work, "run", *request)
     for action in ("status", "run"):
-        repeat = invoke(home, work, action, *request)
+        repeat = invoke(home / EXES[0], work, action, *request)
         if repeat["state"] != "completed" or result["files"] != repeat["files"]:
             raise RuntimeError("Request replay produced a different release")
     for kind in ("md", "docx"):
         file = result["files"][kind]
         if checksum(work / file["path"]) != file["sha256"]:
             raise RuntimeError(f"Manifest differs for {kind}")
-    read = invoke(home, work, "inspect", "--input", result["files"]["md"]["path"],
+    read = invoke(home / EXES[0], work, "inspect", "--input", result["files"]["md"]["path"],
                   "--select", "body.sections,missing", "--limit", "2")
     if read["doc_id"] != "ST-001" or len(read["sections"]) != 2 or read["missing"]:
         raise RuntimeError(f"Unexpected released document: {read}")
     return result["files"]
 
 
-def add_examples(payload, work, examples):
+def add_examples(payload, work, examples, probe):
     """Keep the seven training profiles outside the live vault."""
     profiles = {
         "Code": (0, "Принципы поведения"),
@@ -113,13 +114,13 @@ def add_examples(payload, work, examples):
             f"---\ndoc_type: {kind}\napprover_role: Комиссия\n---\n"
             '<% tp.file.include("[[Shield_training]]") %>\n# {{Title}}\n'
             f"## 4 {section}\n<% tp.file.cursor(1) %>\n", encoding="utf-8")
-    items = invoke(payload, work, "templates")["templates"]
+    items = invoke(probe, work, "templates")["templates"]
     if {r["doc_type"]: r["hms_level"] for r in items} != {k: v[0] for k, v in profiles.items()}:
         raise RuntimeError("Unexpected training profiles")
     for kind, name in examples.items():
         doc = work / "docs" / name
         before = checksum(doc)
-        result = invoke(payload, work, "templates", "--input", "docs/" + name)
+        result = invoke(probe, work, "templates", "--input", "docs/" + name)
         preview = result["preview"]
         if (f"Учебный пример · {doc.stem}" not in preview or profiles[kind][1] not in preview
                 or "{{Title}}" in preview or "tp.file." in preview or checksum(doc) != before):
@@ -130,16 +131,18 @@ def add_examples(payload, work, examples):
 def prepare(payload, work, binary, examples):
     payload.mkdir()
     work.mkdir()
-    shutil.copy2(binary / EXES[0], payload / EXES[0])
+    probe = binary / "rdgen-probe.exe"
+    for name in EXES:
+        shutil.copy2(binary / name, payload / name)
     schemas = payload / "schemas"
     schemas.mkdir()
-    protocol = invoke(payload, work, "schema", "--protocol")["protocol"]
+    protocol = invoke(probe, work, "schema", "--protocol")["protocol"]
     for entry in ("request", "response"):
         if "$schema" not in protocol[entry]:
             raise RuntimeError(f"No {entry} schema")
         write_json(schemas / f"{entry}.schema.json", protocol[entry])
     for kind in sorted(TYPES):
-        write_json(schemas / f"{kind}.json", invoke(payload, work, "schema", "--type", kind))
+        write_json(schemas / f"{kind}.json", invoke(probe, work, "schema", "--type", kind))
     samples = payload / "examples"
     samples.mkdir()
     for fixture in ("draft.json", "release.json", "T_Стандарт.md"):
@@ -159,7 +162,7 @@ def prepare(payload, work, binary, examples):
     samples.mkdir()
     for md in sorted(examples.rglob("*.md")):
         shutil.copyfile(md, docs / md.name)
-        kind = invoke(payload, work, "inspect", "--input", "docs/" + md.name)["type"]
+        kind = invoke(probe, work, "inspect", "--input", "docs/" + md.name)["type"]
         if kind in seen or kind not in TYPES:
             raise ValueError(f"Unexpected example {md.name}: {kind}")
         seen[kind] = md.name
@@ -172,7 +175,7 @@ def prepare(payload, work, binary, examples):
             shutil.copyfile(src, samples / src.name)
     if seen.keys() != TYPES:
         raise RuntimeError(f"Missing document examples: {TYPES - seen.keys()}")
-    add_examples(payload, work, seen)
+    add_examples(payload, work, seen, probe)
 
 
 def package(stage, output, binary, corpus, build, commit):
@@ -188,42 +191,38 @@ def package(stage, output, binary, corpus, build, commit):
                     target=TARGET, cargoLock=checksum(payload / "Cargo.lock"))
     write_json(payload / "pilot-version.json", metadata)
 
-    def try_zip(kind):
-        bundle = output / f"rdgen-pilot-win-x64-{kind}.zip"
-        expected = pack(bundle, payload)
-        extracted = stage / kind
-        with zipfile.ZipFile(bundle) as archive:
-            archive.extractall(extracted)
-        verify(extracted, expected)
-        work = extracted / "Workspace"
-        work.mkdir()
-        results = {}
-        if kind == "portable":
-            results["gui"] = native_window(extracted / EXES[1], work, output / "native-editor.png")
-            results["selected"] = native_window(extracted / EXES[1], stage / "Мои документы", selected=True)
-        else:
-            results["init"] = invoke(extracted, work, "init")
-            if results["init"]["obsidian"]["created"] != 113:
-                raise RuntimeError("Standalone CLI failed to initialize")
-        results["cli"] = exercise_cli(extracted, work)
-        again = invoke(extracted, work, "init")
-        if again["obsidian"]["created"] or again["database"]["created"] or again["recovery_created"]:
-            raise RuntimeError("Restart unexpectedly recreated workspace data")
-        return results, expected
-
-    evidence = dict(metadata)
-    evidence["standalone"], _ = try_zip("cli")
-    shutil.copyfile(binary / EXES[1], payload / EXES[1])
     shutil.copytree(ROOT / "Assets", payload / "Assets")
     launcher = (ROOT / "Migration/pilot/Start-Editor.cmd").read_text(encoding="ascii")
     (payload / "Start-Editor.cmd").write_text(launcher, encoding="ascii", newline="\r\n")
-    previous = os.environ.get("RDGEN_PREVIOUS_INSTALLER")
-    baseline = Path(previous) if previous else None
-    evidence["portable"], expected = try_zip("portable")
+    if {p.relative_to(payload).as_posix() for p in payload.rglob("*.exe")} != set(EXES):
+        raise RuntimeError("Unexpected executable in the portable kit")
+    bundle = output / "rdgen-pilot-win-x64-portable.zip"
+    expected = pack(bundle, payload)
+    extracted = stage / "portable"
+    with zipfile.ZipFile(bundle) as archive:
+        archive.extractall(extracted)
+    verify(extracted, expected)
+    work = extracted / "Workspace"
+    work.mkdir()
+    client = extracted / EXES[0]
+    app = extracted / EXES[1]
+    check_disconnected(client, work)
+    with editor(app, work, output / "native-editor.png") as (_, gui):
+        result = exercise_cli(extracted, work)
+        again = invoke(client, work, "init")
+        if again["obsidian"]["created"] or again["database"]["created"] or again["recovery_created"]:
+            raise RuntimeError("Restart unexpectedly recreated workspace data")
+    check_disconnected(client, work)
+    selected = stage / "Мои документы"
+    with editor(app, selected, selected=True) as (_, alternate):
+        check_disconnected(client, work)
+        if set(invoke(client, selected, "schema")["types"]) != TYPES:
+            raise RuntimeError("CLI connected to the wrong workspace")
+    evidence = dict(metadata)
+    evidence["portable"] = {"gui": gui, "cli": result, "selected": alternate}
     current = compile_setup(stage, version)
-    evidence["setup"] = install_cycle(stage, baseline, current, version, exercise_cli,
-                                      lambda home: verify(home, expected), invoke,
-                                      ROOT / "bin/Debug/net10.0/template.db")
+    evidence["setup"] = install_cycle(stage, current, version, exercise_cli,
+                                      lambda home: verify(home, expected))
     for exe in EXES:
         shutil.copyfile(payload / exe, output / exe)
     shutil.copyfile(current, output / SETUP)
@@ -240,7 +239,8 @@ def main():
     if not 1 <= build <= 65535:
         raise ValueError("Build number outside Windows four-part version range")
     temp = Path(os.environ["RUNNER_TEMP"]).resolve()
-    binary = ROOT / "rust" / "target" / TARGET / "release"
+    target = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "rust" / "target")).resolve()
+    binary = target / TARGET / "release"
     corpus = temp / "evidence/corpus/full/rust"
     destination = temp / "pilot"
     if destination.exists():

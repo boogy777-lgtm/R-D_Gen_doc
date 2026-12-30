@@ -2,8 +2,8 @@ use document_core::{Command, Document, TYPES};
 use markdown::{decode, encode};
 use serde_json::{Value, json};
 
-const CSHARP: &str = include_str!("../../../../Migration/fixtures/csharp/ST-001.md");
-const CONTRACT: &str = include_str!("../../../../Migration/fixtures/csharp/contract.json");
+const REFERENCE: &str = include_str!("../../../../Migration/fixtures/reference/ST-001.md");
+const CONTRACT: &str = include_str!("../../../../Migration/fixtures/reference/contract.json");
 const RELEASE: &str = include_str!("../../../../Migration/fixtures/release.json");
 
 fn command(value: Value) -> Command {
@@ -11,7 +11,7 @@ fn command(value: Value) -> Command {
 }
 
 #[test]
-fn seven_types_match_csharp_starters_and_roundtrip() {
+fn seven_types_match_reference_starters_and_roundtrip() {
     let expected: Value = serde_json::from_str(CONTRACT).unwrap();
     assert_eq!(TYPES.len(), expected["Types"].as_object().unwrap().len());
     for kind in TYPES {
@@ -30,12 +30,12 @@ fn seven_types_match_csharp_starters_and_roundtrip() {
 }
 
 #[test]
-fn csharp_tree_and_st_release_have_same_edited_fields() {
-    let source = decode(CSHARP).unwrap();
+fn reference_tree_and_st_release_have_same_edited_fields() {
+    let source = decode(REFERENCE).unwrap();
     assert_eq!(source.sections()[1].number, "4.1");
     assert_eq!(source.sections()[1].parent_id.as_deref(), Some("s4"));
     assert_eq!(source.snapshot().appendices.len(), 1);
-    assert_eq!(encode(&source).unwrap(), CSHARP);
+    assert_eq!(encode(&source).unwrap(), REFERENCE);
     let release: Value = serde_json::from_str(RELEASE).unwrap();
     let mut doc = Document::new("ST", "ST-001").unwrap();
     for op in release["ops"].as_array().unwrap() {
@@ -112,8 +112,8 @@ fn malformed_or_ambiguous_documents_do_not_silently_change_model() {
 }
 
 #[test]
-fn empty_csharp_starter_term_is_not_data_and_a_broken_log_cannot_be_truncated() {
-    let source = CSHARP.replace("- **ЛРИ** — Лист регистрации изменений", "-  — ");
+fn empty_reference_starter_term_is_not_data_and_a_broken_log_cannot_be_truncated() {
+    let source = REFERENCE.replace("- **ЛРИ** — Лист регистрации изменений", "-  — ");
     let doc = decode(&source).unwrap();
     assert!(doc.terms().is_empty());
     assert_eq!(encode(&doc).unwrap(), source);
@@ -220,7 +220,7 @@ fn editable_trailing_blocks_and_real_starter_content_roundtrip_in_every_form() {
 }
 
 #[test]
-fn csharp_empty_heading_and_captions_in_a_section_survive_edit() {
+fn reference_empty_heading_and_captions_in_a_section_survive_edit() {
     let raw = "---\ndoc_id: PM-1\ndoc_type: PM\n---\n\n## 4\n\n### Таблица 1: Состав\n\nТекст\n\n### 4.1\n\n### Первичное обучение\n\nСодержание";
     let mut doc = decode(raw).unwrap();
     assert_eq!(doc.sections().len(), 2);
@@ -265,7 +265,7 @@ fn metadata_edits_preserve_body_bytes_after_recovery_and_migrate_only_touched_le
 
 #[test]
 fn imported_log_edits_rewrite_the_body_with_the_new_revision() {
-    let mut doc = decode(CSHARP).unwrap();
+    let mut doc = decode(REFERENCE).unwrap();
     doc.apply(command(json!({"op":"revision.append","value":{
         "date":"28.12.2026","author":"Автор","reviewer":"Проверил","description":"Новая запись"
     }})))
@@ -277,7 +277,7 @@ fn imported_log_edits_rewrite_the_body_with_the_new_revision() {
 
 #[test]
 fn fresh_optional_fields_stay_empty_without_losing_imported_prompts() {
-    let imported = decode(CSHARP).unwrap();
+    let imported = decode(REFERENCE).unwrap();
     let data = imported.snapshot();
     assert!(!data.primary_training.is_empty());
     assert!(!data.recurrent_training.is_empty());
@@ -312,7 +312,7 @@ fn opaque_blocks_and_yaml_survive_combined_edit_but_zero_filled_pages_are_reject
 }
 
 #[test]
-fn avalonia_iso_and_localized_log_dates_compare_without_touching_user_spelling() {
+fn iso_and_localized_log_dates_compare_without_touching_user_spelling() {
     let append = |date| {
         command(json!({"op":"revision.append","value":{
             "date":date,"author":"Новый автор","reviewer":"Эксперт","description":"Согласовано"
@@ -323,7 +323,7 @@ fn avalonia_iso_and_localized_log_dates_compare_without_touching_user_spelling()
         ("2024-02-29", "2024-02-29"),
         ("29.02.2024", "2024-02-29"),
     ] {
-        let raw = CSHARP
+        let raw = REFERENCE
             .replacen("27.12.2026", header, 1)
             .replace("| 27.12.2026 |", &format!("| {row} |"));
         let mut doc = decode(&raw).unwrap();
@@ -339,7 +339,7 @@ fn avalonia_iso_and_localized_log_dates_compare_without_touching_user_spelling()
         assert_eq!(reread.change_log()[1].date, "2026-03-01");
         assert_eq!(reread.meta("effective_date"), "2026-03-01");
     }
-    let raw = CSHARP.replacen("27.12.2026", "2026-12-28", 1);
+    let raw = REFERENCE.replacen("27.12.2026", "2026-12-28", 1);
     let mut doc = decode(&raw).unwrap();
     assert!(doc.missing().contains(&"body.change_log"));
     assert!(doc.apply(append("2026-12-29")).is_err());

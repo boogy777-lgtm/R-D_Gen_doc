@@ -62,7 +62,7 @@ fn field(s: &State, k: &Kit, key: &str, label: &str, rows: usize) -> El {
                     if rows > 1 {
                         tx.scroll_into_view(format!("field-{focus_key}"));
                     }
-                    // Match SettingsTab.GotFocus even before the first key.
+                    // Stop automatic numbering as soon as the user focuses the code.
                     if focus_key.as_ref() == super::CODE {
                         s.automatic_code = false;
                     }
@@ -139,6 +139,7 @@ fn collection(s: &State, k: &Kit, log: bool) -> El {
 }
 
 fn sidebar(s: &State, k: &Kit) -> El {
+    let focus = k.c.border_focus;
     let nav = Tree::new(
         |s: &State| &s.tree,
         |s: &mut State| &mut s.tree,
@@ -146,6 +147,14 @@ fn sidebar(s: &State, k: &Kit) -> El {
     )
     .name("Разделы")
     .style(ui::outline_style(k))
+    // The tree is one tab stop. Show keyboard focus on its current row.
+    .row_el(move |_, _, item, row| {
+        if item.cursor {
+            row.focus_ring_for("tree", 1., -1., focus)
+        } else {
+            row
+        }
+    })
     .on_select(|s: &mut State, id, _| {
         s.select_section(id);
         s.message = Ok(String::new());
@@ -153,6 +162,7 @@ fn sidebar(s: &State, k: &Kit) -> El {
     .on_toggle(|s: &mut State, _, _, _| s.tree_revision += 1)
     .scroll_bar(true)
     .build(s, k)
+    .no_focus_ring()
     // Rune shows clipped labels on hover. Mirror keyboard selection in the status bar.
     .chain_on_focus_within_change(|s: &mut State, focused, _| s.outline_focused = focused)
     .grow(1.)

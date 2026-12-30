@@ -1,4 +1,4 @@
-//! Only the declarative subset of Obsidian Templater used by TemplateLoader.cs.
+//! Only the declarative subset of Obsidian Templater is supported.
 //! Never evaluate template code or interpret an include name as a path.
 const UNSUPPORTED: &str = "Проверьте включение. Поддерживается tp.file.include(\"[[Shield_XX]]\").";
 pub(crate) const SHIELD: &str = "<!-- rdgen:shield ";

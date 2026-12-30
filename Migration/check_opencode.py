@@ -1,11 +1,12 @@
 """Linux probe using @opencode/cli-linux-x64 2.6.7 and a scripted local model.
 
-Run with Python 3.10+ and pass the OpenCode binary, rdgen binary and release.json.
+Run in a graphical test session with OpenCode, rdgen (beside rdgen-desktop) and release.json.
 Only the supplied synthetic test job is supported. No account or real model is used.
 """
 from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -90,8 +91,20 @@ def check(opencode, rdgen, work, server, *, edit, detailed=False):
         raise ValueError("Expected the built Linux rdgen binary")
     args = [opencode, "run", "--standalone", "--format", "json", "--title", "RDGEN QA",
             "--model", MODEL, "Test the synthetic isolated ST release."]
-    started = time.monotonic()
-    run = subprocess.run(args, cwd=work, env=env, capture_output=True, timeout=90)
+    editor = subprocess.Popen([rdgen.with_name("rdgen-desktop"), "--workspace", work],
+                              cwd=work, env={**os.environ, "RUNE_CPU_FIRST": "only"})
+    try:
+        until = time.monotonic() + 45
+        while subprocess.run([rdgen, "schema", "--json"], cwd=work, capture_output=True, timeout=5).returncode:
+            if editor.poll() is not None or time.monotonic() >= until:
+                raise RuntimeError("The test editor did not open the workspace")
+            time.sleep(0.1)
+        started = time.monotonic()
+        run = subprocess.run(args, cwd=work, env=env, capture_output=True, timeout=90)
+    finally:
+        if editor.poll() is None:
+            editor.kill()
+        editor.wait()
     elapsed = round(1000 * (time.monotonic() - started))
     if run.returncode:
         raise RuntimeError(run.stderr.decode()[-1500:])

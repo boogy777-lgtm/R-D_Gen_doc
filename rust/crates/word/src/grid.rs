@@ -1,4 +1,4 @@
-//! Markdig grid tables are an export-only projection. Feed their cell text back
+//! Grid tables are an export-only projection. Feed their cell text back
 //! through the regular inline parser. Keep geometry separately by byte offset,
 //! so neither reserved markers nor private HTML leak into user Markdown.
 use docx_rs::{TableCell, VMergeType};

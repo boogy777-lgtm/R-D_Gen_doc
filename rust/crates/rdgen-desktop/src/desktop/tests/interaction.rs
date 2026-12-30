@@ -861,6 +861,46 @@ fn appendix_padding_belongs_to_the_card_and_not_the_scroll_view() {
 }
 
 #[test]
+fn deleting_a_section_keeps_focus_on_the_selected_row_without_framing_the_tree() {
+    use rune::PaintCommand;
+
+    fn check(rt: &mut Runtime<State>, selected: &str, keyboard: bool) {
+        assert_eq!(rt.state.active, selected);
+        assert!(rt.state.tree.is_selected(selected));
+        let frame = rt.frame_snapshot(0.).snapshot;
+        let elements = rt.elements();
+        let idx = |key| {
+            elements
+                .iter()
+                .position(|e| e.key.as_deref() == Some(key))
+                .unwrap()
+        };
+        let tree = idx("tree");
+        let row = idx(selected);
+        assert!(elements[tree].focused);
+        let outlined = |index| {
+            frame.commands.iter().any(|op| {
+                matches!(op, PaintCommand::Outline { element_index: Some(i), .. } if *i == index)
+            })
+        };
+        assert!(!outlined(tree));
+        assert_eq!(outlined(row), keyboard);
+    }
+
+    for dark in [false, true] {
+        let mut rt = app().headless_runtime((900., 600.), Env::new(dark, 1.));
+        settle(&mut rt);
+        click(&mut rt, "s4");
+        click(&mut rt, "remove-section");
+        click(&mut rt, "discard-confirm");
+        assert_eq!(rt.state.workspace.document().sections().len(), 4);
+        check(&mut rt, "s4", false);
+        key(&mut rt, Key::Down);
+        check(&mut rt, "s5", true);
+    }
+}
+
+#[test]
 fn file_close_and_outline_navigation_keep_keyboard_context() {
     let mut rt = runtime();
     click(&mut rt, "file");

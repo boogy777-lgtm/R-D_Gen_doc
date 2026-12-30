@@ -67,11 +67,57 @@ impl Client {
         serde_json::from_str(response["result"]["content"][0]["text"].as_str().unwrap()).unwrap()
     }
 }
-fn workspace() -> tempfile::TempDir {
+// Host and clients must be different processes. The fixture runs the editor's
+// production service with a private CWD, without a window or automatic seeding.
+#[test]
+fn editor_fixture() {
+    if std::env::var_os("RDGEN_SERVICE_FIXTURE").is_some() {
+        let _host = rdgen_service::Host::start().unwrap();
+        println!("SERVICE_READY");
+        std::io::stdout().flush().unwrap();
+        let mut line = String::new();
+        std::io::stdin().read_line(&mut line).unwrap();
+    }
+}
+
+struct Workspace(Child, tempfile::TempDir);
+impl Workspace {
+    fn path(&self) -> &Path {
+        self.1.path()
+    }
+}
+impl Drop for Workspace {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+fn workspace() -> Workspace {
     let tmp = tempfile::tempdir().unwrap();
     fs::create_dir(tmp.path().join("docs")).unwrap();
     fs::write(tmp.path().join("docs/ST-001.md"), ST).unwrap();
-    tmp
+    let mut child = Command::new(std::env::current_exe().unwrap())
+        .current_dir(tmp.path())
+        .env("RDGEN_SERVICE_FIXTURE", "1")
+        .args(["--exact", "editor_fixture", "--nocapture"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut reader = BufReader::new(child.stdout.take().unwrap());
+    loop {
+        let mut line = String::new();
+        assert_ne!(
+            reader.read_line(&mut line).unwrap(),
+            0,
+            "service failed to start"
+        );
+        if line.contains("SERVICE_READY") {
+            break;
+        }
+    }
+    Workspace(child, tmp)
 }
 
 #[test]
@@ -248,52 +294,82 @@ fn read_only_creation_and_search_across_all_profiles() {
 }
 
 #[test]
-fn one_renamed_binary_initializes_only_when_requested_and_exposes_cli_v1() {
+fn unavailable_editor_fails_before_reading_stdin_and_never_touches_disk() {
     let dir = tempfile::tempdir().unwrap();
-    let exe = dir
-        .path()
-        .join(format!("Сервер{}", std::env::consts::EXE_SUFFIX));
-    fs::copy(env!("CARGO_BIN_EXE_rdgen-mcp"), &exe).unwrap();
-    let work = dir.path().join("Учебные документы");
-    let start = || {
-        let mut cmd = Command::new(&exe);
-        cmd.current_dir(dir.path()).env("PATH", "");
-        cmd
-    };
-    let open = start().arg("--workspace").arg(&work).output().unwrap();
-    assert!(!open.status.success());
-    assert!(!work.exists());
-    let wrong = start().arg("--init").output().unwrap();
-    assert!(!wrong.status.success());
-    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
-    let response = start()
-        .args(["--init", "--workspace"])
-        .arg(&work)
-        .output()
-        .unwrap();
-    let init: Value = serde_json::from_slice(&response.stdout).unwrap();
-    assert!(response.status.success(), "{init}");
-    assert_eq!(init["v"], 1);
-    assert_eq!(init["database"]["created"], true);
-    assert!(work.join("template.db").is_file());
-    assert!(work.join(".rdgen-state/recovery.db").is_file());
-    assert!(work.join("docs/documents.base").is_file());
-    let schema = start()
-        .args(["--cli", "schema", "--type", "ST", "--json"])
-        .output()
-        .unwrap();
-    let value: Value = serde_json::from_slice(&schema.stdout).unwrap();
-    assert!(schema.status.success(), "{value}");
-    assert_eq!(value["type"], "ST");
-    let bad = start().args(["--cli", "invalid"]).output().unwrap();
-    assert!(!bad.status.success());
-    assert_eq!(
-        serde_json::from_slice::<Value>(&bad.stdout).unwrap()["ok"],
-        false
-    );
+    for path in [dir.path(), &dir.path().join("missing")] {
+        for args in [
+            vec![],
+            vec!["--cli", "run", "--request", "-"],
+            vec!["--init"],
+        ] {
+            let output = Command::new(env!("CARGO_BIN_EXE_rdgen-mcp"))
+                .args(&args)
+                .arg("--workspace")
+                .arg(path)
+                .output()
+                .unwrap();
+            assert_eq!(output.status.code(), Some(6));
+            if args.is_empty() {
+                assert!(output.stdout.is_empty());
+                assert!(String::from_utf8_lossy(&output.stderr).contains("APP_NOT_RUNNING"));
+            } else {
+                let v: Value = serde_json::from_slice(&output.stdout).unwrap();
+                assert_eq!(v["errors"][0]["code"], "APP_NOT_RUNNING");
+            }
+        }
+    }
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
 }
 
-#[cfg(feature = "standalone")]
+#[test]
+fn only_the_selected_live_workspace_processes_commands() {
+    let dir = workspace();
+    let other = tempfile::tempdir().unwrap();
+    let exe = other
+        .path()
+        .join(format!("Клиент{}", std::env::consts::EXE_SUFFIX));
+    fs::copy(env!("CARGO_BIN_EXE_rdgen-mcp"), &exe).unwrap();
+    let run = |cwd: &Path, args: &[&str]| {
+        let out = Command::new(&exe)
+            .current_dir(cwd)
+            .env("PATH", "")
+            .args(args)
+            .output()
+            .unwrap();
+        serde_json::from_slice::<Value>(&out.stdout).unwrap()
+    };
+    assert_eq!(
+        run(other.path(), &["--cli", "schema"])["errors"][0]["code"],
+        "APP_NOT_RUNNING"
+    );
+    let init = run(
+        other.path(),
+        &["--init", "--workspace", dir.path().to_str().unwrap()],
+    );
+    assert_eq!(init["database"]["created"], true, "{init}");
+    assert!(dir.path().join("template.db").is_file());
+    assert!(dir.path().join(".rdgen-state/recovery.db").is_file());
+    assert!(dir.path().join("docs/documents.base").is_file());
+    assert_eq!(
+        run(dir.path(), &["--cli", "schema", "--type", "ST", "--json"])["type"],
+        "ST"
+    );
+    assert_eq!(run(dir.path(), &["--cli", "invalid"])["ok"], false);
+    assert_eq!(fs::read_dir(other.path()).unwrap().count(), 1);
+    let mut c = Client::start(dir.path(), None);
+    drop(dir);
+    // Keep host stdin open. Losing the editor must terminate the adapter too.
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(8);
+    loop {
+        if let Some(status) = c.0.try_wait().unwrap() {
+            assert_eq!(status.code(), Some(6));
+            break;
+        }
+        assert!(std::time::Instant::now() < until);
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
 #[test]
 fn malformed_native_requests_never_emit_an_approval() {
     let dir = tempfile::tempdir().unwrap();
@@ -304,12 +380,10 @@ fn malformed_native_requests_never_emit_an_approval() {
         .stdout(Stdio::piped())
         .spawn()
         .unwrap();
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(&serde_json::to_vec(&json!({"token":"0".repeat(32),"approved":true})).unwrap())
-        .unwrap();
+    let _ =
+        child.stdin.take().unwrap().write_all(
+            &serde_json::to_vec(&json!({"token":"0".repeat(32),"approved":true})).unwrap(),
+        );
     let answer = child.wait_with_output().unwrap();
     assert!(answer.stdout.is_empty());
     assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
@@ -336,6 +410,7 @@ fn one_executable_can_prepare_a_fresh_local_demo_without_overwriting_edits() {
     let work = demo.join("Workspace");
     let file = work.join("docs/ST-001.md");
     assert_eq!(fs::read_to_string(&file).unwrap(), ST);
+    assert!(!work.join("template.db").exists());
     let config =
         |name| serde_json::from_slice::<Value>(&fs::read(demo.join(name)).unwrap()).unwrap();
     let oc = config("opencode.json");

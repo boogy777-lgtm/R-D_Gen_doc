@@ -13,13 +13,14 @@ import time
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "pilot"))
-from windows import runtime_env, verify_workspace, executable_imports
+from windows import (capture_window, check_disconnected, cli_command, editor, executable_imports,
+                     runtime_env, verify_workspace)
 
 
 class Server:
     def __init__(self, binary, workspace):
         self.proc = sp.Popen([binary, "--workspace", workspace], cwd=binary.parent, env=runtime_env(),
-                             stdin=sp.PIPE, stdout=sp.PIPE, encoding="utf-8")
+                             stdin=sp.PIPE, stdout=sp.PIPE, stderr=sp.PIPE, encoding="utf-8")
         self.sequence = 0
         self.rpc("initialize", {
             "protocolVersion": "2025-11-25",
@@ -35,7 +36,10 @@ class Server:
             data["id"] = self.sequence
         print(json.dumps(data), file=self.proc.stdin, flush=True)
         if not notify:
-            reply = json.loads(self.proc.stdout.readline())
+            line = self.proc.stdout.readline()
+            if not line:
+                raise RuntimeError(f"MCP disconnected: {self.proc.stderr.read()}")
+            reply = json.loads(line)
             assert reply["id"] == self.sequence and "result" in reply, reply
             return reply["result"]
 
@@ -55,17 +59,41 @@ class Server:
         return hashlib.sha256(html).hexdigest()
 
     def close(self):
-        self.proc.stdin.close()
         try:
+            self.proc.stdin.close()
             self.proc.wait(timeout=10)
-        except sp.TimeoutExpired:
-            self.proc.kill()
-            self.proc.wait()
-            raise
+        finally:
+            if self.proc.poll() is None:
+                self.proc.kill()
+                self.proc.wait()
+            self.proc.stdout.close()
+            self.proc.stderr.close()
 
 
-def press(server, capture, accept, *, standalone):
-    # The window must belong to this particular MCP child. Do not send global input.
+def assert_unavailable(proc, code):
+    # Keep stdin open. The adapter must notice a missing or disconnected peer
+    # without waiting for another protocol message from the host.
+    try:
+        assert proc.wait(timeout=15) == 6, proc.returncode
+        failure = proc.stderr.read()
+        assert code in failure, failure
+        assert not proc.stdout.read(), "Protocol output after a lost connection"
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+
+
+def offline(binary, work):
+    check_disconnected(binary, work)
+    with sp.Popen([binary, "--workspace", work], cwd=binary.parent, env=runtime_env(),
+                  stdin=sp.PIPE, stdout=sp.PIPE, stderr=sp.PIPE, encoding="utf-8") as proc:
+        assert_unavailable(proc, "APP_NOT_RUNNING")
+
+
+def press(server, capture, accept, desktop):
+    # Only this editor's confirmation process may receive targeted input.
+    import psutil
     user = ctypes.WinDLL("user32", use_last_error=True)
     user.FindWindowW.argtypes = [w.LPCWSTR, w.LPCWSTR]
     user.FindWindowW.restype = w.HWND
@@ -81,18 +109,13 @@ def press(server, capture, accept, *, standalone):
     if not handle:
         raise RuntimeError(f"No native prompt. Status {server.tool('status', document='ST-001')}")
     user.GetWindowThreadProcessId(handle, ctypes.byref(pid))
-    query = ("[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; "
-             f"Get-CimInstance Win32_Process -Filter 'ProcessId={pid.value}' | "
-             "Select-Object ParentProcessId,ExecutablePath,CommandLine | ConvertTo-Json -Compress")
-    child = json.loads(sp.check_output(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", query],
-                                       timeout=20))
-    assert child["ParentProcessId"] == server.proc.pid
-    assert child["CommandLine"].split()[-1].strip('"') == "--confirm-mcp"
-    if standalone:
-        assert Path(child["ExecutablePath"]).samefile(server.proc.args[0])
+    child = psutil.Process(pid.value)
+    assert child.ppid() == desktop.pid
+    assert child.cmdline()[-1] == "--confirm-mcp"
+    executable = Path(child.exe())
+    assert executable.samefile(desktop.args[0])
     time.sleep(0.6)
-    sp.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-File", HERE.parent / "pilot/capture.ps1",
-            str(handle), str(pid.value), capture], check=True, timeout=30)
+    capture_window(handle, pid.value, capture)
     bounds = w.RECT()
     assert user.GetClientRect(handle, ctypes.byref(bounds))
     scale = bounds.right / 810
@@ -104,18 +127,10 @@ def press(server, capture, accept, *, standalone):
         assert owner.value == pid.value
         assert user.PostMessageW(handle, msg, buttons, x | (y << 16))
         time.sleep(0.1)
-    return Path(child["ExecutablePath"]).name
+    return executable.name
 
 
-def exercise(root, output, work, *, standalone=False):
-    server = root / "rdgen-mcp.exe"
-    reports = {"imports": executable_imports(server), "approvalExecutables": {}}
-    if standalone:
-        assert not work.exists()
-        sp.run([server, "--init", "--workspace", work], cwd=root, env=runtime_env(), check=True, timeout=60)
-        reports["before"] = verify_workspace(work)
-    else:
-        sp.run([root / "rdgen.exe", "init", "--workspace", work, "--json"], env=runtime_env(), check=True)
+def interact(server, desktop, output, work, reports):
     source = work / "docs/ST-001.md"
     shutil.copyfile(HERE / source.name, source)
     initial = source.read_bytes()
@@ -132,8 +147,7 @@ def exercise(root, output, work, *, standalone=False):
             pending = mcp.tool("submit", **params)
             assert pending["state"] == "pending"
             name = mode if consent else "cancel"
-            reports["approvalExecutables"][name] = press(mcp, output / f"{name}.png", consent,
-                                                          standalone=standalone)
+            reports["approvalExecutables"][name] = press(mcp, output / f"{name}.png", consent, desktop)
             for _ in range(100):
                 job = mcp.tool("status", document="ST-001", request_id=dry["request_id"])
                 if job["state"] != "pending":
@@ -150,14 +164,42 @@ def exercise(root, output, work, *, standalone=False):
                 assert job["state"] == "rejected" and source.read_bytes() == initial, job
     finally:
         mcp.close()
-    mcp = Server(server, work)
+
+
+def exercise(root, output, work):
+    server = root / "rdgen-mcp.exe"
+    binary = root / "rdgen-desktop.exe"
+    reports = {"imports": executable_imports(server), "approvalExecutables": {}}
+    work.mkdir(exist_ok=True)
+    offline(server, work)
+    assert not list(work.iterdir())
+    active = None
     try:
-        assert mcp.tool("status", document="ST-001") == reports["release"]
-        assert (work / reports["release"]["manifest"]).is_file()
-        assert len(list((work / "out").iterdir())) == 1
+        with editor(binary, work, selected=True) as (desktop, first):
+            reports["before"] = first["workspace"]
+            schema = json.loads(sp.check_output(cli_command(server, "schema", "--workspace", work),
+                                                cwd=root, env=runtime_env(), timeout=20))
+            reports["types"] = schema["types"]
+            assert set(schema["types"]) == {"Code", "Policy", "BP", "ST", "PM", "WM", "Basis"}
+            interact(server, desktop, output, work, reports)
+            active = Server(server, work)
+            assert active.tool("status", document="ST-001") == reports["release"]
+        assert_unavailable(active.proc, "APP_DISCONNECTED")
+        reports["disconnected"] = True
     finally:
-        mcp.close()
-    reports["after"] = verify_workspace(work)
+        if active is not None:
+            active.close()
+    offline(server, work)
+    with editor(binary, work, selected=True) as (_, restart):
+        mcp = Server(server, work)
+        try:
+            assert mcp.tool("status", document="ST-001") == reports["release"]
+            assert (work / reports["release"]["manifest"]).is_file()
+            assert len(list((work / "out").iterdir())) == 1
+        finally:
+            mcp.close()
+        reports["after"] = restart["workspace"]
+    reports["afterClose"] = verify_workspace(work)
     # Retain only the synthetic release, never the temporary project or its databases.
     release = output / "ST-001"
     release.mkdir()
@@ -173,6 +215,7 @@ def exercise(root, output, work, *, standalone=False):
         shutil.copyfile(path, release / path.name)
     shutil.copyfile(manifest, release / manifest.name)
     (output / "native.json").write_text(json.dumps(reports, indent=2, ensure_ascii=False), encoding="utf-8")
+    return reports
 
 
 if __name__ == "__main__":

@@ -213,7 +213,7 @@ pub fn render(
                 dest_url,
                 ..
             }) => {
-                // DocxBodyBuilder strips the brackets, retaining target and alias.
+                // Strip the brackets, retaining target and alias.
                 if let Some(link) = anchors.hyperlink(&dest_url) {
                     fmt.link = true;
                     link_start = Some((p.children.len(), link));

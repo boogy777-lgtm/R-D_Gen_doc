@@ -1,7 +1,7 @@
 use document_core::Document;
 use docx_rs::*;
 
-// Integer conversion follows DocxPageLayout and TableBlockConverter (567 dxa/cm).
+// Column widths in twentieths of a point (567 dxa/cm).
 const HEADER: [usize; 5] = [3679, 2319, 1440, 1377, 1451];
 pub const LRI: [usize; 5] = [1343, 901, 2063, 2109, 3849];
 
@@ -37,7 +37,7 @@ pub fn heading_style(i: i32) -> Style {
 }
 
 fn styles() -> Docx {
-    // Match DocxStylesFactory. Do not copy its Normal -> Normal inheritance cycle.
+    // Keep Normal as the root style without a self-reference.
     let normal = paragraph_style("Normal".into(), "Normal".into()).line_spacing(spacing());
     let mut out = Docx::new().add_style(normal);
     out.document_rels.has_numberings = true;

@@ -3,19 +3,10 @@ name = "rdgen-mcp"
 version = "0.1.0"
 edition = "2024"
 
-[features]
-standalone = ["dep:rdgen-approval"]
-
 [dependencies]
-rdgen-approval = { path = "../rdgen-approval", optional = true }
-bootstrap = { path = "../bootstrap" }
 rdgen = { path = "../rdgen" }
-storage = { path = "../storage" }
-rmcp = { version = "=3.17.0", default-features = false, features = ["server", "transport-io"] }
 serde_json = "1"
-serde = { version = "1", features = ["derive"] }
-tokio = { version = "1", features = ["rt", "macros", "sync"] }
-uuid = { version = "1", features = ["v4"] }
 
 [dev-dependencies]
 tempfile = "3"
+rdgen-service = { path = "../rdgen-service" }

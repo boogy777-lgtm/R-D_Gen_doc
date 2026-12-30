@@ -1,4 +1,4 @@
-//! Private crash recovery store. The C# schema cannot store unfinished edits,
+//! Private crash recovery store. The flat draft schema cannot store unfinished edits,
 //! nested sections, appendices or original YAML. Never attach the source DB.
 use crate::Error;
 use rusqlite::{
@@ -214,7 +214,7 @@ mod tests {
     use std::{fs, process::Command, thread, time::Instant};
 
     #[test]
-    fn refuses_csharp_schema_stale_snapshot_and_bad_checksum() {
+    fn refuses_flat_schema_stale_snapshot_and_bad_checksum() {
         let dir = tempfile::tempdir().unwrap();
         let other = dir.path().join("template.db");
         Connection::open(&other)

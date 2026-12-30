@@ -1,21 +1,23 @@
 use crate::{Error, Result};
 use std::{
+    cell::Cell,
     fs,
     io::{self, Read},
     path::{Path, PathBuf},
-    sync::atomic::{AtomicBool, Ordering},
 };
 
-static WORKSPACE_ONLY: AtomicBool = AtomicBool::new(false);
+thread_local! {
+    static WORKSPACE_ONLY: Cell<bool> = const { Cell::new(false) };
+}
 
-/// Irreversible for this process. Call once after bootstrap::select and
-/// before serving requests. Desktop file pickers still run in other processes.
+/// Remote operations run on dedicated worker threads. Keep file pickers on
+/// the editor thread independent of restrictions imposed on those workers.
 pub fn restrict_workspace() {
-    WORKSPACE_ONLY.store(true, Ordering::Release);
+    WORKSPACE_ONLY.set(true);
 }
 
 pub fn workspace_only() -> bool {
-    WORKSPACE_ONLY.load(Ordering::Acquire)
+    WORKSPACE_ONLY.get()
 }
 
 pub fn safe_name(name: &str) -> bool {

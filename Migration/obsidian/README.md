@@ -3,8 +3,8 @@
 На одноразовом Linux-стенде с установленным официальным Obsidian 1.16.2, Xvfb, D-Bus и ImageMagick выполните из корня репозитория
 
 ```sh
-cargo build --locked --manifest-path rust/Cargo.toml -p rdgen
-xvfb-run -a -s '-screen 0 1680x1050x24 -nolisten tcp' dbus-run-session -- python3 Migration/obsidian/verify.py rust/target/debug/rdgen /tmp/rdgen-obsidian-evidence
+cargo build --locked --manifest-path rust/Cargo.toml -p rdgen-engine --features test-driver
+xvfb-run -a -s '-screen 0 1680x1050x24 -nolisten tcp' dbus-run-session -- python3 Migration/obsidian/verify.py rust/target/debug/rdgen-probe /tmp/rdgen-obsidian-evidence
 ```
 
 Каталог результатов до запуска должен отсутствовать. Скрипт создаёт временную рабочую папку, вызывает `rdgen init`, выпускает семь документов по учебному образцу и копирует Markdown из `out/` в `docs/`. Клиент открывает папку впервые. Профиль клиента содержит только настройки для испытания, в том числе разрешение на использование штатного [Obsidian CLI](https://obsidian.md/help/cli). Скрипт не устанавливает плагины и не редактирует файлы хранилища.

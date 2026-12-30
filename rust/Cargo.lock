@@ -1037,16 +1037,9 @@ checksum = "20675572f6f24e9e76ef639bc5552774ed45f1c30e2951e1e99c59888861c539"
 name = "rdgen"
 version = "0.1.0"
 dependencies = [
- "bootstrap",
- "clap",
- "document-core",
- "document-io",
- "editor",
- "schemars",
- "serde",
+ "rdgen-ipc",
  "serde_json",
- "storage",
- "tempfile",
+ "tokio",
 ]
 
 [[package]]
@@ -1068,6 +1061,7 @@ dependencies = [
  "document-io",
  "draft-db",
  "rdgen-approval",
+ "rdgen-service",
  "rune",
  "serde",
  "serde_json",
@@ -1079,12 +1073,50 @@ dependencies = [
 ]
 
 [[package]]
-name = "rdgen-mcp"
+name = "rdgen-engine"
 version = "0.1.0"
 dependencies = [
  "bootstrap",
+ "clap",
+ "document-core",
+ "document-io",
+ "editor",
+ "schemars",
+ "serde",
+ "serde_json",
+ "storage",
+ "tempfile",
+]
+
+[[package]]
+name = "rdgen-ipc"
+version = "0.1.0"
+dependencies = [
+ "rustix",
+ "sha2",
+ "tempfile",
+ "tokio",
+ "uuid",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "rdgen-mcp"
+version = "0.1.0"
+dependencies = [
  "rdgen",
- "rdgen-approval",
+ "rdgen-service",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "rdgen-service"
+version = "0.1.0"
+dependencies = [
+ "bootstrap",
+ "rdgen-engine",
+ "rdgen-ipc",
  "rmcp",
  "serde",
  "serde_json",

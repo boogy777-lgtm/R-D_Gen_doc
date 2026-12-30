@@ -20,9 +20,8 @@ fn system_clipboard_exchanges_unicode_with_powershell() {
             "-STA",
             "-Command",
             r#"$ErrorActionPreference='Stop'
-           Add-Type -AssemblyName System.Windows.Forms
-           if ([Windows.Forms.Clipboard]::GetText() -cne $env:RDGEN_OUT) {exit 2}
-           [Windows.Forms.Clipboard]::SetText($env:RDGEN_IN)"#,
+           if ((Get-Clipboard -Raw) -cne $env:RDGEN_OUT) {exit 2}
+           Set-Clipboard -Value $env:RDGEN_IN"#,
         ])
         .env("RDGEN_OUT", from_rune)
         .env("RDGEN_IN", to_rune)

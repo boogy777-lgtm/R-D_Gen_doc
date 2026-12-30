@@ -1,4 +1,4 @@
-//! Offline verification and editing of isolated copies of the C# draft database.
+//! Offline verification and editing of isolated copies of the SQLite draft database.
 //! Only explicit bootstrap initializes a workspace. Snapshot and draft APIs
 //! always open the source read-only and never write Markdown.
 mod bootstrap;
@@ -38,7 +38,7 @@ pub enum Error {
     File(#[from] io::Error),
     #[error("Путь снимка занят или зарезервирован для журнала SQLite")]
     Occupied,
-    #[error("Схема таблицы {0} отличается от схемы C#")]
+    #[error("Структура таблицы {0} отличается от схемы template.db")]
     Schema(&'static str),
     #[error("Неизвестный формат или версия базы. Проверьте template.db в рабочей папке")]
     Version,
@@ -50,7 +50,7 @@ pub enum Error {
     Mismatch,
     #[error("База изменилась или код документа уже занят. Прочитайте черновик заново")]
     Conflict,
-    #[error("Схема C# не сохранит данные без потерь ({0}). Сохраните Markdown")]
+    #[error("Формат template.db не поддерживает эти данные ({0}). Сохраните Markdown")]
     Unsupported(&'static str),
     #[error("Повреждён черновик или неоднозначен порядок записей")]
     InvalidDraft,

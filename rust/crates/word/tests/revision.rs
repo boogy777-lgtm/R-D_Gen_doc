@@ -8,7 +8,6 @@ use zip::ZipArchive;
 
 #[test]
 fn escaped_lri_columns_survive_edits_markdown_and_docx() {
-    // Same punctuation as C# MarkdownCompatibilityTests.KeepAuthorsAndAppendixContentAcrossRepeatedSaves.
     let mut doc = Document::new("ST", "ST-010").unwrap();
     for op in [
         json!({"op":"revision.append","value":{"date":"11.12.2026","author":"Иванов","reviewer":"А","description":"Узел_1 | Узел_2"}}),

@@ -1,4 +1,4 @@
-"""Publish only the two executable images tested in isolation and their metadata."""
+"""Publish the tested editor, its client and their metadata."""
 import json
 import os
 from pathlib import Path
@@ -18,7 +18,9 @@ def build(binary, proof, dest):
     reports = json.loads((proof / "standalone.json").read_bytes())
     native = json.loads((proof / "native.json").read_bytes())
     assert set(reports) == {"rdgen-desktop.exe", "rdgen-mcp.exe"}
-    assert set(native["approvalExecutables"].values()) == {"rdgen-mcp.exe"}
+    assert set(native["approvalExecutables"]) == {"cancel", "save", "release"}
+    assert set(native["approvalExecutables"].values()) == {"rdgen-desktop.exe"}
+    assert native["disconnected"]
     assert native["cancel"]["state"] == "rejected"
     assert native["save"]["state"] == native["release"]["state"] == "completed"
     dest.mkdir()

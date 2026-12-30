@@ -158,8 +158,8 @@ fn template_profile_cannot_be_substituted_silently() {
 }
 
 #[test]
-fn csharp_markdown_yields_the_same_ordered_paragraphs_and_parts() {
-    let source = include_str!("../../../../Migration/fixtures/csharp/ST-001.md");
+fn reference_markdown_yields_the_same_ordered_paragraphs_and_parts() {
+    let source = include_str!("../../../../Migration/fixtures/reference/ST-001.md");
     let doc = markdown::decode(source).unwrap();
     let bytes = DocxExporter::new("ST", TEMPLATE)
         .unwrap()
@@ -177,7 +177,7 @@ fn csharp_markdown_yields_the_same_ordered_paragraphs_and_parts() {
         assert!(package.by_name(name).is_ok(), "{name}");
     }
     let expected: std::collections::BTreeMap<String, Vec<String>> =
-        serde_json::from_str(include_str!("csharp-paragraphs.json")).unwrap();
+        serde_json::from_str(include_str!("reference-paragraphs.json")).unwrap();
     for (name, expected) in expected {
         let xml = part(&bytes, &name);
         let actual = paragraphs(&xml);

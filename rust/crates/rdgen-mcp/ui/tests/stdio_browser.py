@@ -1,9 +1,10 @@
 """Use an isolated Chromium frame and the actual stdio server with no native writes.
 
 The frame boundary is a fixture transport. This is supplementary evidence, not
-an OpenCode or DSH run. Python Playwright, Chromium and rdgen-mcp are required.
+an OpenCode or DSH run. Requires Playwright, Chromium and both desktop and MCP executables.
 """
 import argparse
+from contextlib import contextmanager
 import hashlib
 import json
 import os
@@ -220,6 +221,40 @@ def exercise(browser, conn, source, out):
     }
 
 
+@contextmanager
+def editor(server, workspace):
+    binary = server.with_name("rdgen-desktop" + server.suffix)
+    probe = [server, "--cli", "schema", "--workspace", workspace, "--json"]
+
+    def ready():
+        result = subprocess.run(probe, capture_output=True, timeout=10)
+        if result.returncode == 6 and b"APP_NOT_RUNNING" in result.stderr + result.stdout:
+            return False
+        result.check_returncode()
+        schema = json.loads(result.stdout)
+        assert schema["ok"] and "ST" in schema["types"]
+        return True
+
+    assert not ready(), "Disconnected client unexpectedly succeeded"
+    with subprocess.Popen([binary, "--workspace", workspace], stdin=subprocess.DEVNULL,
+                          stdout=subprocess.DEVNULL) as process:
+        try:
+            deadline = time.monotonic() + 45
+            while not ready():
+                if process.poll() is not None or time.monotonic() >= deadline:
+                    raise RuntimeError("Editor did not become ready")
+                time.sleep(0.15)
+            yield binary
+            assert process.poll() is None, "Editor exited during the browser test"
+        finally:
+            process.terminate()
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                process.kill()
+    assert not ready(), "Client remained connected after closing the editor"
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--server", required=True, type=Path)
@@ -235,21 +270,30 @@ def main():
         if not upper.exists():
             upper.write_text(source.read_text(encoding="utf-8").replace(
                 "title: Проверка комплекта документации", "title: Другой файл"), encoding="utf-8")
-        browser = pw.chromium.launch(executable_path=os.environ.get("RDGEN_CHROMIUM"))
-        with subprocess.Popen([str(args.server.resolve()), "--workspace", tmp], stdin=subprocess.PIPE,
-                              stdout=subprocess.PIPE) as process:
-            try:
-                conn = Connection(process)
-                metadata = conn.connect()
-                report = exercise(browser, conn, source, args.out)
-                report["server"] = metadata["serverInfo"]
-                report["protocol"] = metadata["protocolVersion"]
-                report["server_sha256"] = digest(args.server.read_bytes())
-                (args.out / "test-frame.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
-                print("OK", len(conn.trace), "stdio requests")
-            finally:
-                process.stdin.close()
-                browser.close()
+        server = args.server.resolve(strict=True)
+        with editor(server, tmp) as binary:
+            browser = pw.chromium.launch(executable_path=os.environ.get("RDGEN_CHROMIUM"))
+            with subprocess.Popen([server, "--workspace", tmp], stdin=subprocess.PIPE,
+                                  stdout=subprocess.PIPE) as process:
+                try:
+                    conn = Connection(process)
+                    metadata = conn.connect()
+                    report = exercise(browser, conn, source, args.out)
+                    report["server"] = metadata["serverInfo"]
+                    report["protocol"] = metadata["protocolVersion"]
+                    report["server_sha256"] = digest(server.read_bytes())
+                    report["desktop_sha256"] = digest(binary.read_bytes())
+                    (args.out / "test-frame.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+                    print("OK", len(conn.trace), "stdio requests")
+                finally:
+                    process.stdin.close()
+                    try:
+                        process.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        process.kill()
+                        raise
+                    finally:
+                        browser.close()
 
 
 if __name__ == "__main__":

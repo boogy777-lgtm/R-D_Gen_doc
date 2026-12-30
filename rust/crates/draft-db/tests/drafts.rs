@@ -42,7 +42,7 @@ fn insert_from_wal_and_update_preserve_unedited_columns_and_rows() {
     drop(db);
     let db = Connection::open(&copy).unwrap();
     db.execute_batch(
-        "UPDATE documents SET aliases='[1]',tags='[2]',version='legacy',created_at='csharp'
+        "UPDATE documents SET aliases='[1]',tags='[2]',version='legacy',created_at='2024-01-02T03:04:05Z'
          WHERE doc_id='ST-002';",
     )
     .unwrap();
@@ -81,7 +81,7 @@ fn insert_from_wal_and_update_preserve_unedited_columns_and_rows() {
     assert!(
         db.prepare(
             "SELECT 1 FROM documents WHERE doc_id='ST-002' AND id=2
-        AND aliases='[1]' AND tags='[2]' AND version='legacy' AND created_at='csharp'"
+        AND aliases='[1]' AND tags='[2]' AND version='legacy' AND created_at='2024-01-02T03:04:05Z'"
         )
         .unwrap()
         .exists([])

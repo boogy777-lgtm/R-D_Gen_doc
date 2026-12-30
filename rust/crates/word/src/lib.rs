@@ -1,4 +1,4 @@
-//! WordprocessingML adapter shared by all document types. Requires neither Word nor Avalonia.
+//! WordprocessingML adapter shared by all document types. No Word installation required.
 mod anchors;
 mod blocks;
 mod diagrams;
@@ -48,8 +48,7 @@ fn split_frontmatter(text: &str) -> Result<(&str, &str), String> {
 }
 
 impl DocxExporter {
-    /// TemplateCatalog loads a single T_Стандарт.md and looks it up by doc_type.
-    /// DocxProfile.Create ignores the template for Basis and absent definitions.
+    /// Match the template by doc_type. Basis always uses the minimal profile.
     pub fn new(doc_type: &str, template: &str) -> Result<Self, String> {
         if !TYPES.contains(&doc_type) {
             return Err("Неизвестный тип документа".into());

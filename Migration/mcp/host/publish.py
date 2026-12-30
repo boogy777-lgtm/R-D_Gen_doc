@@ -13,6 +13,7 @@ from zipfile import ZipFile
 
 proof = Path(sys.argv[1])
 binary = Path(sys.argv[2]).resolve(strict=True)
+editor_pid = int(sys.argv[3])
 workspace = Path.cwd()
 source = workspace / "docs/ST-001.md"
 original = Path(__file__).resolve().parents[1] / "ST-001.md"
@@ -98,8 +99,8 @@ def wait_for(predicate, failure):
 
 
 def confirm(mode):
-    # Prove this is the expected child of our instrumented server. Never match
-    # a window by title alone, and never approve a request from another PID.
+    # Bind the submission to the traced client and the dialog to its editor.
+    # Reject an unrelated editor, workspace or child even with the same window title.
     expected = ["s4.1"] if mode == "save" else []
     entry = wait_for(lambda: next((r for r in reversed(rows()) if r.get("tool") == "rdgen_submit"
                                    and r.get("mode") == mode), None), "No matching submission")
@@ -110,7 +111,9 @@ def confirm(mode):
     if mode == "save":
         assert source.read_bytes() == original.read_bytes()
     assert not list((workspace / "out").rglob("*.docx"))
-    parent = entry["server_pid"]
+    editor = Path("/proc") / str(editor_pid)
+    assert (editor / "exe").resolve(strict=True) == binary
+    assert (editor / "cmdline").read_bytes().split(b"\0")[1:3] == [b"--workspace", os.fsencode(workspace)]
 
     def window():
         for path in Path("/proc").glob("[0-9]*/exe"):
@@ -118,7 +121,7 @@ def confirm(mode):
                 if path.resolve(strict=True) != binary:
                     continue
                 pid = path.parent.name
-                if int((path.parent / "stat").read_text().split(") ")[1].split()[1]) != parent:
+                if int((path.parent / "stat").read_text().split(") ")[1].split()[1]) != editor_pid:
                     continue
                 if b"--confirm-mcp" not in (path.parent / "cmdline").read_bytes().split(b"\0"):
                     continue
