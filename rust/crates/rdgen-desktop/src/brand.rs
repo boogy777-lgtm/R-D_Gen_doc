@@ -31,12 +31,19 @@ impl Default for Brand {
 }
 
 impl Brand {
-    pub fn logo(&self, width: f32) -> El {
-        el().key("logo")
+    /// Keep logo dimensions and control positions stable in both appearances.
+    pub fn logo_tile(&self, k: &apple_kit::Kit, width: f32, key: &'static str) -> El {
+        let logo = el()
+            .key(key)
             .role("img")
             .label("БурСервис")
             .size(width, width * 101.0 / 1293.0)
-            .pixels_fit(&self.logo, SurfaceFit::Fit)
+            .pixels_fit(&self.logo, SurfaceFit::Fit);
+        let mut tile = rune::row().px(9.).py(8.).radius(k.radius.md);
+        if k.dark {
+            tile = tile.fill(k.c.text_strong);
+        }
+        tile.child(logo.help("Burservis"))
     }
 
     pub fn mark(&self) -> El {

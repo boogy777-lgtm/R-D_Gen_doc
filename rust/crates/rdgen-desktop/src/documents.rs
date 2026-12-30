@@ -96,8 +96,8 @@ pub fn view(s: &Gallery, k: &Kit, layer: &mut Vec<El>) -> El {
     let search = ui::search_field(k, &d.search, "Поиск по коду или названию")
         .on_edit(|s: &mut Gallery| &mut s.documents.search)
         .on_change(|s: &mut Gallery, _| s.documents.filter())
-        .build(k)
-        .key("search");
+        .build(k);
+    let search = ui::input_frame(k, search, true).key("search");
     let mut table = Table::new(
         |s: &Gallery| &s.documents.table,
         |s: &mut Gallery| &mut s.documents.table,

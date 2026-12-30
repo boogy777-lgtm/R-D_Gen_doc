@@ -190,7 +190,7 @@ fn view(s: &Gallery, cx: &mut Cx<Gallery>) -> El {
     let k = if dark { &s.dark } else { &s.light };
     let mut layer = vec![];
     if s.popup == Popup::About {
-        desktop::about::show(&s.brand, &s.light, &mut layer, |s: &mut Gallery, _| {
+        desktop::about::show(&s.brand, k, &mut layer, |s: &mut Gallery, _| {
             s.popup = Popup::None;
         });
     }
@@ -199,7 +199,7 @@ fn view(s: &Gallery, cx: &mut Cx<Gallery>) -> El {
         .build(k)
         .key("about");
     let tools = ui::toolbar("Галерея")
-        .child(s.brand.logo(160.0))
+        .child(s.brand.logo_tile(k, 160., "logo"))
         .child(
             text("Галерея компонентов")
                 .font(k.ty.ui_medium)
@@ -229,12 +229,16 @@ fn view(s: &Gallery, cx: &mut Cx<Gallery>) -> El {
                     .color(k.c.text_base),
             )
             .child(
-                ui::text_editor(&s.preview, "Предпросмотр")
-                    .rows(14)
-                    .read_only(true)
-                    .on_edit(|s: &mut Gallery| &mut s.preview)
-                    .build(k)
-                    .key("preview"),
+                ui::input_frame(
+                    k,
+                    ui::text_editor(&s.preview, "Предпросмотр")
+                        .rows(14)
+                        .read_only(true)
+                        .on_edit(|s: &mut Gallery| &mut s.preview)
+                        .build(k),
+                    false,
+                )
+                .key("preview"),
             ),
     };
     let body = col()
@@ -331,15 +335,15 @@ fn form(s: &Gallery, k: &Kit, layer: &mut Vec<El>) -> El {
         .placeholder("Название документа")
         .on_edit(|s: &mut Gallery| &mut s.title)
         .on_change(|s: &mut Gallery, _| s.refresh())
-        .build(k)
-        .key("title");
+        .build(k);
+    let title = ui::input_frame(k, title, !blank).key("title");
     let body = ui::text_editor(s.body(), s.section_label())
         .rows(s.rows)
         .placeholder("Введите текст раздела")
         .on_edit(|s: &mut Gallery| &mut s.bodies[s.active])
         .on_change(|s: &mut Gallery, _| s.refresh())
-        .build(k)
-        .key("body");
+        .build(k);
+    let body = ui::input_frame(k, body, true).key("body");
     let fields = col()
         .w_full()
         .gap(20.0)

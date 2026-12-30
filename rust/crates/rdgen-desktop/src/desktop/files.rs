@@ -276,7 +276,8 @@ pub(super) fn render(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     let search = ui::search_field(k, &files.search, "Код или название")
         .on_edit(|s: &mut State| &mut s.files.search)
         .on_change(|s: &mut State, _| s.files.filter())
-        .build(k)
+        .build(k);
+    let search = ui::input_frame(k, search, true)
         .key("find")
         .flex_basis(0.)
         .min_w(0.)
@@ -397,14 +398,18 @@ pub(super) fn render(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
                         .key("suggest-id"),
                 )
                 .child(
-                    ui::text_field(&files.code, "Код нового документа")
-                        .placeholder(format!("Например, {kind}-002"))
-                        .on_edit(|s: &mut State| &mut s.files.code)
-                        .on_change(|s: &mut State, _| s.files.proposed = None)
-                        .on_submit(State::create_selected_type)
-                        .build(k)
-                        .key("new-id")
-                        .w(235.),
+                    ui::input_frame(
+                        k,
+                        ui::text_field(&files.code, "Код нового документа")
+                            .placeholder(format!("Например, {kind}-002"))
+                            .on_edit(|s: &mut State| &mut s.files.code)
+                            .on_change(|s: &mut State, _| s.files.proposed = None)
+                            .on_submit(State::create_selected_type)
+                            .build(k),
+                        true,
+                    )
+                    .key("new-id")
+                    .w(235.),
                 )
                 .child(
                     Button::new("Создать")

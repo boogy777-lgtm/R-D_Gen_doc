@@ -1,13 +1,14 @@
 //! Shared Rune controls for the document editor and approval window.
 #![forbid(unsafe_code)]
 
-use rune::{El, ScrollSpec, TextEdit, col, row};
+use rune::{Color, El, ScrollSpec, TextEdit, col, row};
 pub use rune_headless::root;
 pub use rune_kit_core::{
-    Button, ButtonVariant, Cell, Checkbox, Combobox, ComboboxOption, ComboboxState, Dialog,
-    DialogMetrics, Field, Kit, Link, LinkUnderline, MenuItem, Popover, SegmentedControl, Select,
-    SelectOption, SortDir, State, Switch, Table, TableColumn, TableState, TextArea, TextInput,
-    Tree, TreeModel, context_menu,
+    Badge, BadgeVariant, Button, ButtonVariant, Cell, Checkbox, Combobox, ComboboxOption,
+    ComboboxState, Dialog, DialogMetrics, Field, IconButton, IconButtonVariant, Kit, Link,
+    LinkUnderline, MenuItem, Popover, SegmentedControl, Select, SelectOption, SortDir, State,
+    Switch, Table, TableColumn, TableState, TextArea, TextInput, Tree, TreeModel, context_menu,
+    glyphs,
 };
 use rune_kit_core::{ScrollBar, TreeStyle};
 
@@ -20,7 +21,7 @@ pub fn panel(k: &Kit) -> El {
     col()
         .fill(k.c.bg_base)
         .border(1., k.c.border_base)
-        .radius(k.radius.md)
+        .radius(k.radius.lg)
         .padding(14.)
         .gap(12.0)
 }
@@ -31,8 +32,8 @@ pub fn form_panel(k: &Kit) -> El {
 }
 
 pub fn outline_style(k: &Kit) -> TreeStyle {
-    let mut style = TreeStyle::from_kit(k).label(k.ty.ui, k.c.text_base, k.c.text_strong);
-    style.selected = k.c.hover;
+    let mut style = TreeStyle::from_kit(k).label(k.ty.ui, k.c.text_base, k.c.info.fg);
+    style.selected = k.c.info.bg;
     style.row_height = k.text_size(23.);
     style
 }
@@ -70,6 +71,22 @@ pub fn field(k: &Kit, label: &str, error: Option<&str>, control: El) -> El {
         .gap(4.)
 }
 
+/// Replace Rune's full-surface hover wash with a paint-only edge. Native
+/// focus and invalid outlines retain priority, including during text selection.
+pub fn input_frame(k: &Kit, control: El, hover_enabled: bool) -> El {
+    if k.forced.is_some() {
+        return control;
+    }
+    let control = control
+        .hover(Color::TRANSPARENT)
+        .border(1., k.c.border_strong);
+    if hover_enabled {
+        control.hover_border(k.c.border_hover).focus_within_flat()
+    } else {
+        control
+    }
+}
+
 pub fn text_field(value: &TextEdit, name: &str) -> TextInput {
     TextInput::new(value)
         .selection_color(theme::selection())
@@ -105,7 +122,7 @@ pub fn group_heading(k: &Kit, title: &str, description: &str) -> El {
             rune::text(title)
                 .role("heading")
                 .font(k.ty.body_medium)
-                .color(k.c.text_accent)
+                .color(k.c.text_strong)
                 .wrap()
                 .w_full(),
         )
