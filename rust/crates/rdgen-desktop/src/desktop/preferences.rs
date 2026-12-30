@@ -141,6 +141,7 @@ pub(super) fn page(s: &State, k: &Kit) -> (El, El) {
     let busy = s.config.loading.is_busy() || s.job.is_some();
     let label = "Автор новых редакций";
     let author = ui::text_field(&s.config.author, label)
+        .placeholder("ФИО")
         .read_only(busy)
         .on_edit(|s: &mut State| &mut s.config.author)
         .build(k);

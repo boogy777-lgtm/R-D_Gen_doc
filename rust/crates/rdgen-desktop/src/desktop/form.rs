@@ -63,10 +63,14 @@ fn control(s: &State, k: &Kit, key: &str, label: &str, rows: usize) -> El {
     } else {
         ui::text_field(buffer, label)
             .invalid(error.is_some())
-            .placeholder(if key == "author" && !s.config.current.author.is_empty() {
-                &s.config.current.author
-            } else {
-                label
+            .placeholder(match key {
+                "author" if !s.config.current.author.trim().is_empty() => {
+                    format!("ФИО · {}", s.config.current.author)
+                }
+                "author" | "reviewer" | "last.author" | "last.reviewer" | "meta.approver" => {
+                    "ФИО".to_owned()
+                }
+                _ => label.to_owned(),
             })
             .on_edit(move |s: &mut State| s.inputs.get_mut(bind.as_ref()).expect("bound field"))
             .on_change(move |s: &mut State, _| s.changed(&update))

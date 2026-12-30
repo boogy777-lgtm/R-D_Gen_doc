@@ -349,6 +349,15 @@ def test_fields(browser):
     expect(title).to_have_attribute("aria-invalid", "false")
     expect(q(".field-error:visible")).to_have_count(0)
     expect(q("#missing")).to_be_visible()
+    for role in ("author", "reviewer"):
+        person = q(f'input[data-revision="{role}"]')
+        person.fill("Иванов И.И.")
+        assert not person.evaluate("e => e.matches(':placeholder-shown')")
+        person.press("Control+a")
+        person.press("Backspace")
+        expect(person).to_have_value("")
+        expect(person).to_have_attribute("placeholder", "ФИО")
+        assert person.evaluate("e => e.matches(':placeholder-shown')")
     description = q('textarea[data-revision="description"]')
     lines = "Пункт 4\n\nУточнено основание"
     description.fill(lines)
