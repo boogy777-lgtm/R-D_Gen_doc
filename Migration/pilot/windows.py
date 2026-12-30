@@ -289,6 +289,7 @@ def install_cycle(stage, current, version, run_cli, verify):
     options = ["/VERYSILENT", "/NORESTART", "/SUPPRESSMSGBOXES"]
 
     def install(label):
+        print(f"Checking installation ({label})")
         subprocess.run([current, *options, "/SP-", f"/DIR={home}", f"/LOG={stage / (label + '.log')}"],
                        check=True, timeout=180)
         recorded = json.loads((home / "pilot-version.json").read_bytes())["version"]
@@ -325,6 +326,7 @@ def install_cycle(stage, current, version, run_cli, verify):
     preserved(work, before)
 
     installed = snapshot(work)
+    print("Checking uninstall and workspace preservation")
     log = stage / "uninstall.log"
     subprocess.run([home / "unins000.exe", *options, f"/LOG={log}"], check=True, timeout=180)
     close_ms = await_uninstall_log(log)

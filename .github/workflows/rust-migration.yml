@@ -121,15 +121,18 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python rust/crates/rdgen-desktop/capture_editor.py rust/target/debug/rdgen-desktop.exe "$env:RUNNER_TEMP/evidence/screens" --workers 2
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-      - name: Build and verify Windows pilot
+      - name: Locate or install Inno Setup
+        timeout-minutes: 5
         working-directory: .
         run: |
           if (!(Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe") -and !(Get-Command ISCC.exe -ErrorAction SilentlyContinue)) {
             choco install innosetup -y --no-progress
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
           }
-          python -B Migration/pilot/build.py
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Build and verify Windows pilot
+        timeout-minutes: 10
+        working-directory: .
+        run: python -u -B Migration/pilot/build.py
       - uses: actions/upload-artifact@v4
         with:
           name: rdgen-pilot-win-x64

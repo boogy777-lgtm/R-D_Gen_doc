@@ -1,4 +1,5 @@
 """Build and verify a portable kit and per-user Inno installer on Windows CI."""
+import faulthandler
 import hashlib
 import json
 import os
@@ -179,6 +180,7 @@ def prepare(payload, work, binary, examples):
 
 
 def package(stage, output, binary, corpus, build, commit):
+    print("Preparing the Windows payload, schemas and examples")
     payload = stage / "payload"
     prepare(payload, stage / "inspect", binary, corpus)
     imports = {exe: executable_imports(binary / exe) for exe in EXES}
@@ -197,6 +199,7 @@ def package(stage, output, binary, corpus, build, commit):
     if {p.relative_to(payload).as_posix() for p in payload.rglob("*.exe")} != set(EXES):
         raise RuntimeError("Unexpected executable in the portable kit")
     bundle = output / "rdgen-pilot-win-x64-portable.zip"
+    print("Packaging and checking the portable archive")
     expected = pack(bundle, payload)
     extracted = stage / "portable"
     with zipfile.ZipFile(bundle) as archive:
@@ -206,6 +209,7 @@ def package(stage, output, binary, corpus, build, commit):
     work.mkdir()
     client = extracted / EXES[0]
     app = extracted / EXES[1]
+    print("Checking portable startup, CLI replay and restart")
     check_disconnected(client, work)
     with editor(app, work, output / "native-editor.png") as (_, gui):
         result = exercise_cli(extracted, work)
@@ -214,12 +218,14 @@ def package(stage, output, binary, corpus, build, commit):
             raise RuntimeError("Restart unexpectedly recreated workspace data")
     check_disconnected(client, work)
     selected = stage / "Мои документы"
+    print("Checking workspace isolation")
     with editor(app, selected, selected=True) as (_, alternate):
         check_disconnected(client, work)
         if set(invoke(client, selected, "schema")["types"]) != TYPES:
             raise RuntimeError("CLI connected to the wrong workspace")
     evidence = dict(metadata)
     evidence["portable"] = {"gui": gui, "cli": result, "selected": alternate}
+    print("Compiling the installer")
     current = compile_setup(stage, version)
     evidence["setup"] = install_cycle(stage, current, version, exercise_cli,
                                       lambda home: verify(home, expected))
@@ -257,4 +263,9 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    # Report the waiting call even if an external tool or a window stops responding.
+    faulthandler.dump_traceback_later(120, repeat=True)
+    try:
+        main()
+    finally:
+        faulthandler.cancel_dump_traceback_later()
