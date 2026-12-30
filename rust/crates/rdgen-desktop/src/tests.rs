@@ -181,6 +181,12 @@ fn gallery_uses_the_same_about_dialog_in_dark_mode() {
     click(&mut rt, "dark");
     click(&mut rt, "about");
     assert_eq!(rt.state.popup, Popup::About);
+    let elements = rt.elements();
+    let dialog = elements
+        .iter()
+        .find(|e| e.key.as_deref() == Some("sheet-dialog"))
+        .unwrap();
+    assert_eq!(dialog.fill, rt.state.dark.c.bg_base);
     assert!(rt.find("about-logo").is_some());
     assert!(rt.find("about-obsidian").is_some());
     press(&mut rt, Key::Escape);

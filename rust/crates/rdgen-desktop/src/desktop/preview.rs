@@ -53,7 +53,7 @@ impl State {
 pub(super) fn controls(s: &State, k: &Kit) -> El {
     let mut controls = row().w_full().gap(8.).center_y().child(
         text("Markdown текущей формы")
-            .color(k.c.text_accent)
+            .color(k.c.text_strong)
             .font(k.ty.body_medium)
             .grow(1.),
     );

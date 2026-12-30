@@ -1,50 +1,31 @@
-//! Views/AboutWindow.axaml uses a white surface even when the editor is dark.
+//! The editor and component gallery share one About dialog and the active Kit.
 use crate::brand::Brand;
-use apple_kit::{Button, Dialog, DialogMetrics, Kit, Link, LinkUnderline};
-use rune::{Color, El, TextStyle, Tx, col, el, row, text};
+use apple_kit::{Badge, Button, Dialog, Kit, Link, LinkUnderline};
+use rune::{El, TextStyle, Tx, col, el, row, text};
 
 const COMPANY: &str = "https://www.burservis.ru/niokr";
 const OBSIDIAN: &str = "https://obsidian.md";
 
 pub(crate) fn show<S: 'static>(
     brand: &Brand,
-    light: &Kit,
+    k: &Kit,
     layer: &mut Vec<El>,
     dismiss: fn(&mut S, &mut Tx),
 ) {
-    // Both the original artwork and the light theme are fixed for the window.
-    layer.push(rune::memo("about-layer", (), || {
-        panel(brand, light, dismiss)
+    layer.push(rune::memo("about-layer", k.dark, || {
+        panel(brand, k, dismiss)
     }));
 }
 
-fn panel<S: 'static>(brand: &Brand, light: &Kit, dismiss: fn(&mut S, &mut Tx)) -> El {
-    let mut k = light.clone();
-    k.metrics.dialog = Some(DialogMetrics {
-        radius: k.radius.xl,
-        padding: 10.,
-        fill: Some(k.c.bg_base),
-        border_width: 1.,
-        border_color: Some(k.c.border_base),
-        ..DialogMetrics::kit(light)
-    });
-
-    k.c.bg_button_neutral = Color::WHITE;
+fn panel<S: 'static>(brand: &Brand, k: &Kit, dismiss: fn(&mut S, &mut Tx)) -> El {
     let accent = k.c.text_accent;
     let muted = k.c.text_faint;
     let font = |size, weight| TextStyle::new(k.text_size(size), weight);
     let version = option_env!("RDGEN_PILOT_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"));
-    let badge = row()
-        .radius(12.)
-        .fill(k.c.hover)
-        .border(1., k.c.border_active)
-        .px(10.)
-        .py(4.)
-        .child(
-            text(format!("v{version}"))
-                .font(font(12., 600.))
-                .color(accent),
-        );
+    let badge = Badge::new(format!("v{version}"))
+        .colors(k.c.info.bg, k.c.info.fg, None)
+        .font(k.ty.ui_medium)
+        .build(k);
     let author = row()
         .center_y()
         .gap(4.)
@@ -52,14 +33,14 @@ fn panel<S: 'static>(brand: &Brand, light: &Kit, dismiss: fn(&mut S, &mut Tx)) -
         .child(
             text("Семенишин Руслан")
                 .font(font(13., 600.))
-                .color(Color::srgb(0x111827)),
+                .color(k.c.text_strong),
         );
     let company = Link::new(COMPANY)
         .href(COMPANY)
         .font(font(13., 400.))
         .color(accent)
         .underline(LinkUnderline::Always)
-        .build(&k)
+        .build(k)
         .key("about-company");
     let obsidian = Link::new("Powered by Obsidian")
         .href(OBSIDIAN)
@@ -67,7 +48,7 @@ fn panel<S: 'static>(brand: &Brand, light: &Kit, dismiss: fn(&mut S, &mut Tx)) -
         .font(font(12., 400.))
         .color(muted)
         .leading(brand.obsidian())
-        .build(&k)
+        .build(k)
         .gap(8.)
         .px(4.)
         .py(2.)
@@ -75,24 +56,23 @@ fn panel<S: 'static>(brand: &Brand, light: &Kit, dismiss: fn(&mut S, &mut Tx)) -
     let content = col()
         .items_center()
         .gap(12.)
-        .child(brand.logo(200.).key("about-logo").help("Burservis"))
+        .child(brand.logo_tile(k, 200., "about-logo"))
         .child(
             text("Генератор документации")
                 .role("heading")
                 .font(font(20., 700.))
-                .color(k.c.bg_accent),
+                .color(k.c.text_strong),
         )
         .child(badge)
         .child(author)
         .child(company)
-        .child(el().w_full().h(1.).my(4.).fill(Color::srgb(0xE5E7EB)))
+        .child(el().w_full().h(1.).my(4.).fill(k.c.border_muted))
         .child(obsidian)
         .child(
             Button::new("ОК")
                 .on_press(dismiss)
-                .build(&k)
-                .px(28.)
-                .py(6.)
+                .build(k)
+                .w(88.)
                 .default_button()
                 .autofocus()
                 .key("sheet-ok"),
@@ -105,7 +85,7 @@ fn panel<S: 'static>(brand: &Brand, light: &Kit, dismiss: fn(&mut S, &mut Tx)) -
         .close_label("Закрыть")
         .on_close_tx(dismiss)
         .body_scrollable(true)
-        .child(col().w_full().items_center().padding(24.).child(content))
-        .build(&k, &mut layer);
+        .child(col().w_full().items_center().px(24.).pb(24.).child(content))
+        .build(k, &mut layer);
     el().absolute(0., 0.).w_full().h_full().children(layer)
 }

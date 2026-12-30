@@ -1,20 +1,24 @@
 use super::{Action, State, files, form};
-use apple_kit::{self as ui, Button, ButtonVariant, Dialog, Kit, Switch};
+use apple_kit::{self as ui, Badge, BadgeVariant, Button, ButtonVariant, Dialog, Kit, Switch};
 use rune::{Cx, El, TextStyle, Tx, col, el, row, text};
 
 const TABS: [&str; 4] = ["Документ", "Настройки", "Документы", "Markdown"];
 
 fn preview(s: &State, k: &Kit, height: f32) -> El {
     ui::panel(k).child(super::preview::controls(s, k)).child(
-        ui::text_editor(&s.preview, "Markdown текущей формы")
-            .rows(14)
-            .max_height((height - 232.).max(200.))
-            .read_only(true)
-            .on_edit(|s: &mut State| &mut s.preview)
-            .build(k)
-            .key("preview")
-            .min_h(0.)
-            .grow(1.),
+        ui::input_frame(
+            k,
+            ui::text_editor(&s.preview, "Markdown текущей формы")
+                .rows(14)
+                .max_height((height - 232.).max(200.))
+                .read_only(true)
+                .on_edit(|s: &mut State| &mut s.preview)
+                .build(k),
+            false,
+        )
+        .key("preview")
+        .min_h(0.)
+        .grow(1.),
     )
 }
 
@@ -182,18 +186,17 @@ pub(super) fn render(s: &State, cx: &mut Cx<State>) -> El {
         .w_full()
         .h_full()
         .fill(k.c.page)
-        .child(rune::memo("brand-strip", dark, || brand_strip(s, k)))
         .child(toolbar)
         .child(
             col()
                 .w_full()
-                .px(8.)
-                .py(4.)
-                .gap(4.)
+                .px(12.)
+                .py(6.)
+                .gap(8.)
                 .grow(1.)
                 .min_h(0.)
-                .child(document_header(s, k, height < 680.))
-                .child(tabs)
+                .child(document_header(s, k))
+                .child(navigation(s, k, tabs))
                 .child(
                     col()
                         .key("content")
@@ -211,144 +214,112 @@ pub(super) fn render(s: &State, cx: &mut Cx<State>) -> El {
                 ),
         )
         .child(
-            row()
-                .w_full()
-                .px(8.)
-                .py(4.)
-                .fill(k.c.layer_02)
-                .border_sides([1., 0., 0., 0.], k.c.border_muted)
-                .child(
-                    text(message)
-                        .wrap()
-                        .w_full()
-                        .font(k.ty.text_xsmall)
-                        .role(if error { "alert" } else { "status" })
-                        .color(if error { k.c.danger.fg } else { k.c.text_base }),
-                ),
+            row().w_full().px(16.).pb(6.).child(
+                text(message)
+                    .wrap()
+                    .w_full()
+                    .font(k.ty.text_xsmall)
+                    .role(if error { "alert" } else { "status" })
+                    .color(if error { k.c.danger.fg } else { k.c.text_muted }),
+            ),
         );
     ui::root(body, layer)
 }
 
-fn brand_strip(s: &State, k: &Kit) -> El {
-    let dark = k.dark;
-    row()
-        .w_full()
-        .h(36.)
-        .px(12.)
-        .gap(12.)
-        .center_y()
-        .fill(k.c.layer_01)
-        .border_sides([0., 0., 1., 0.], k.c.border_muted)
-        .child(s.brand.logo(160.).help("Burservis"))
-        .child(
-            text("Генератор документации")
-                .font(k.ty.body_medium)
-                .color(k.c.text_muted)
-                .grow(1.),
-        )
-        .child(
-            Switch::new(dark)
-                .label("Тёмная тема")
-                .on_toggle(move |s: &mut State| s.override_dark = Some(!dark))
-                .build(k)
-                .key("dark"),
-        )
-}
-
-// On short windows keep the revision beside the document, leaving room for the LRI fields.
-fn document_header(s: &State, k: &Kit, compact: bool) -> El {
+fn document_header(s: &State, k: &Kit) -> El {
     let doc = s.workspace.document();
-    let status = if s.dirty() {
-        "изменён"
-    } else if s.workspace.path().is_none() {
-        "новый"
+    let code = if doc.doc_id().is_empty() {
+        "Без кода".to_owned()
     } else {
-        "сохранён"
+        format!("№ {}", doc.doc_id())
     };
-    let revision = doc.change_log().last().map_or_else(
-        || "Нет записей в ЛРИ".to_owned(),
-        |last| format!("№ {} от {}", last.revision, last.date),
-    );
-    let badge = row()
-        .key("revision")
-        .gap(8.)
-        .center_y()
-        .child(
-            row()
-                .fill(k.c.bg_icon_button_contrast)
-                .radius(12.)
-                .px(10.)
-                .py(4.)
-                .child(
-                    text("Последняя редакция")
-                        .font(TextStyle::new(12., 600.))
-                        .color(k.c.submit_fg),
-                ),
-        )
-        .child(text(revision).font(k.ty.ui_medium).color(k.c.text_accent));
-    let code = format!("Документ №{}", doc.doc_id());
-    let title = doc.title();
-    let header = row()
+    let title = if doc.title().trim().is_empty() {
+        "Без названия"
+    } else {
+        doc.title()
+    };
+    row()
         .key("document-header")
         .w_full()
         .h(36.)
         .center_y()
-        .gap(16.)
-        .px(12.)
-        .fill(k.c.hover)
-        .border(1., k.c.border_active)
-        .radius(k.radius.md)
+        .gap(12.)
+        .px(4.)
         .child(
-            text(&code)
-                .help_when_truncated(&code)
-                .role("heading")
-                .font(TextStyle::new(16., 700.))
-                .color(k.c.text_accent)
-                .max_w(if compact { 320. } else { 460. })
-                .truncate(),
+            Badge::new(&code)
+                .colors(k.c.info.bg, k.c.info.fg, None)
+                .font(k.ty.ui_medium)
+                .truncate()
+                .a11y_label(format!("Документ {code}"))
+                .build(k)
+                .max_w(240.)
+                .help(code),
         )
         .child(
             text(title)
+                .key("document-title")
                 .help_when_truncated(title)
+                .role("heading")
+                .font(TextStyle::new(k.text_size(17.), 600.))
                 .color(k.c.text_strong)
-                .font(TextStyle::new(16., 400.))
                 .truncate()
                 .min_w(0.)
                 .grow(1.),
         )
-        .child(text(status).color(k.c.text_strong).font(k.ty.text_small));
-    if compact {
-        header.child(badge)
+}
+
+fn navigation(s: &State, k: &Kit, tabs: El) -> El {
+    let doc = s.workspace.document();
+    let (status, variant) = if s.dirty() {
+        ("Изменён", BadgeVariant::Warning)
+    } else if s.workspace.path().is_none() {
+        ("Новый", BadgeVariant::Subtle)
     } else {
-        col()
-            .w_full()
-            .gap(4.)
-            .child(
-                badge
-                    .w_full()
-                    .px(12.)
-                    .py(6.)
-                    .radius(k.radius.md)
-                    .fill(if k.dark {
-                        k.c.layer_01
-                    } else {
-                        rune::Color::srgb(0xFFF7ED)
-                    })
-                    .border_sides([0., 0., 1., 0.], k.c.bg_accent),
-            )
-            .child(header)
-    }
+        ("Сохранён", BadgeVariant::Success)
+    };
+    let revision = doc.change_log().last().map_or_else(
+        || "Нет записей в ЛРИ".to_owned(),
+        |last| format!("Редакция № {} от {}", last.revision, last.date),
+    );
+    row()
+        .w_full()
+        .center_y()
+        .gap(12.)
+        .pr(4.)
+        .child(tabs)
+        .child(el().grow(1.))
+        .child(
+            Badge::new(status)
+                .variant(variant)
+                .font(k.ty.text_small)
+                .build(k)
+                .key("document-status"),
+        )
+        .child(
+            text(&revision)
+                .key("revision")
+                .font(k.ty.text_small)
+                .color(k.c.text_muted)
+                .help_when_truncated(&revision)
+                .max_w(270.)
+                .truncate(),
+        )
 }
 
 fn buttons(s: &State, k: &Kit) -> El {
+    let dark = k.dark;
     let mut group = ui::toolbar("Документ")
-        .gap(8.)
-        .px(8.)
-        .py(4.)
+        .gap(6.)
+        .px(12.)
+        .h(50.)
         .fill(k.c.layer_01)
         .border_sides([0., 0., 1., 0.], k.c.border_muted)
+        .child(s.brand.logo_tile(k, 112., "logo"))
+        .child(el().w(1.).h(20.).mx(2.).fill(k.c.border_muted))
         .child(
             Button::new("Файл")
+                .icon(&ui::glyphs::FOLDER_OPEN)
+                .variant(ButtonVariant::Ghost)
                 .help("Открыть Markdown или экспортировать копию")
                 .disabled(s.job.is_some())
                 .on_press(|s: &mut State| s.dialog = Some(super::dialogs::Sheet::File))
@@ -359,6 +330,7 @@ fn buttons(s: &State, k: &Kit) -> El {
         group = group
             .child(
                 Button::new("Сохранить")
+                    .variant(ButtonVariant::Ghost)
                     .help("Сохранить Markdown")
                     .shortcut("mod+s")
                     .disabled(s.job.is_some())
@@ -368,14 +340,16 @@ fn buttons(s: &State, k: &Kit) -> El {
             )
             .child(
                 Button::new("Проверить поля")
+                    .icon(&ui::glyphs::CIRCLE_CHECK)
+                    .variant(ButtonVariant::Ghost)
                     .disabled(s.job.is_some())
                     .on_press(State::validate)
                     .build(k)
                     .key("validate"),
             )
-            .child(el().w(1.).h(24.).mx(4.).fill(k.c.border_muted))
             .child(
                 Button::new("Word из формы")
+                    .icon(&ui::glyphs::FILE_TEXT)
                     .help("Создать выпуск из текущей формы")
                     .shortcut("mod+e")
                     .variant(ButtonVariant::Submit)
@@ -394,11 +368,25 @@ fn buttons(s: &State, k: &Kit) -> El {
                 .key("release"),
         );
     }
-    group.child(el().grow(1.)).child(
-        Button::new("О программе")
-            .shortcut("F1")
-            .on_press(|s: &mut State| s.dialog = Some(super::dialogs::Sheet::About))
-            .build(k)
-            .key("about"),
-    )
+    group
+        .child(el().grow(1.))
+        .child(
+            Switch::new(dark)
+                .label("Тёмная тема")
+                .on_toggle(move |s: &mut State| s.override_dark = Some(!dark))
+                .build(k)
+                .key("dark"),
+        )
+        .child(
+            ui::IconButton::new(&ui::glyphs::INFO)
+                .label("О программе")
+                .help("О программе")
+                .variant(ui::IconButtonVariant::Ghost)
+                .width(32.)
+                .height(32.)
+                .shortcut("F1")
+                .on_press(|s: &mut State| s.dialog = Some(super::dialogs::Sheet::About))
+                .build(k)
+                .key("about"),
+        )
 }

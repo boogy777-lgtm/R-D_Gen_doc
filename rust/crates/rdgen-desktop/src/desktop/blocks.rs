@@ -262,7 +262,7 @@ pub(super) fn view(s: &State, k: &Kit) -> El {
             );
             base.child(
                 text("Приложения")
-                    .color(k.c.text_accent)
+                    .color(k.c.text_strong)
                     .font(k.ty.body_medium),
             )
             .child(
@@ -300,16 +300,9 @@ pub(super) fn view(s: &State, k: &Kit) -> El {
                 _ => unreachable!(),
             };
             base.key("appendix-card")
-                .fill(k.c.hover)
+                .fill(k.c.layer_01)
                 .radius(k.radius.md)
-                .border(
-                    1.,
-                    if k.dark {
-                        k.c.border_active
-                    } else {
-                        rune::Color::srgb(0xFFB59A)
-                    },
-                )
+                .border(1., k.c.border_base)
                 .padding(if matches!(node, Table(..)) { 8. } else { 10. })
                 .child(
                     actions

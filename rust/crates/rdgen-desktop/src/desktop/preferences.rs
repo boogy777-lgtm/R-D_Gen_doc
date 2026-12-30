@@ -99,7 +99,8 @@ fn directory(s: &State, k: &Kit, factory: bool) -> El {
                 &mut s.config.references
             }
         })
-        .build(k)
+        .build(k);
+    let control = ui::input_frame(k, control, !busy)
         .key(key)
         .min_w(0.)
         .grow(1.);
@@ -138,13 +139,33 @@ fn directory(s: &State, k: &Kit, factory: bool) -> El {
 
 pub(super) fn page(s: &State, k: &Kit) -> (El, El) {
     let busy = s.config.loading.is_busy() || s.job.is_some();
-    let mut fields = col().w_full().gap(10.)
-        .child(directory(s,k,true)).child(directory(s,k,false))
-        .child(ui::field(k,"Автор новых редакций",None,
-            ui::text_field(&s.config.author,"Автор новых редакций").read_only(busy).on_edit(|s:&mut State| &mut s.config.author)
-                .build(k).key("default-author")))
-        .child(text("Пути отсчитываются от рабочей папки. Внешние каталоги доступны только для чтения. Настройки C# останутся без изменений.")
-            .color(k.c.text_muted).font(k.ty.text_small).wrap().w_full());
+    let label = "Автор новых редакций";
+    let author = ui::text_field(&s.config.author, label)
+        .read_only(busy)
+        .on_edit(|s: &mut State| &mut s.config.author)
+        .build(k);
+    let hint = concat!(
+        "Пути отсчитываются от рабочей папки. Внешние каталоги доступны только для чтения. ",
+        "Настройки C# останутся без изменений."
+    );
+    let mut fields = col()
+        .w_full()
+        .gap(10.)
+        .child(directory(s, k, true))
+        .child(directory(s, k, false))
+        .child(ui::field(
+            k,
+            label,
+            None,
+            ui::input_frame(k, author, !busy).key("default-author"),
+        ))
+        .child(
+            text(hint)
+                .color(k.c.text_muted)
+                .font(k.ty.text_small)
+                .wrap()
+                .w_full(),
+        );
     if busy {
         fields = fields.child(
             text(if s.job.is_some() {

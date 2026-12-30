@@ -139,7 +139,7 @@ pub(super) fn show(s: &State, k: &Kit, layer: &mut Vec<El>) {
             ("Настройки приложения", page, buttons)
         }
         Sheet::File => ("Файл", super::picker::page(k), row()),
-        Sheet::About => return super::about::show(&s.brand, &s.light, layer, dismiss),
+        Sheet::About => return super::about::show(&s.brand, k, layer, dismiss),
         Sheet::Release => {
             let Some(path) = &s.release else { return };
             let details = col()

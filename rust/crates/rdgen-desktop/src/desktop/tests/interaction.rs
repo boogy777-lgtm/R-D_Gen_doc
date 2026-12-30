@@ -638,7 +638,7 @@ fn unchanged_panels_reuse_rune_elements_but_edits_and_tree_toggles_remain_visibl
 }
 
 #[test]
-fn about_preserves_original_layout_links_and_default_action() {
+fn about_follows_the_theme_and_preserves_layout_links_and_default_action() {
     let mut rt = runtime();
     click(&mut rt, "field-meta.title");
     key(&mut rt, Key::Function(1));
@@ -666,15 +666,25 @@ fn about_preserves_original_layout_links_and_default_action() {
             "{label}"
         );
     }
-    assert_eq!(control("sheet-ok").fill, rune::Color::WHITE);
-    assert_eq!(control("sheet-dialog").radius, 8.);
+    let k = &rt.state.light;
+    assert_eq!(control("sheet-ok").fill, k.c.bg_button_neutral);
+    assert_eq!(control("sheet-dialog").fill, k.c.bg_base);
+    assert_eq!(control("sheet-dialog").radius, k.radius.xl);
     assert!(control("sheet-ok").focused);
     key(&mut rt, Key::Enter);
     assert!(rt.state.dialog.is_none());
     assert!(rt.take_url_requests().is_empty());
     assert!(rt.state.inputs[TITLE].focused);
 
+    click(&mut rt, "dark");
     click(&mut rt, "about");
+    let elements = rt.elements();
+    let dialog = elements
+        .iter()
+        .find(|e| e.key.as_deref() == Some("sheet-dialog"))
+        .unwrap();
+    assert_eq!(dialog.fill, rt.state.dark.c.bg_base);
+    assert_eq!(dialog.radius, rt.state.dark.radius.xl);
     click(&mut rt, "about-company");
     click(&mut rt, "about-obsidian");
     assert_eq!(
@@ -686,13 +696,9 @@ fn about_preserves_original_layout_links_and_default_action() {
 }
 
 #[test]
-fn original_accents_and_tab_indicator_follow_the_active_theme() {
-    use rune::Color;
+fn editor_and_tabs_use_the_active_kit() {
     let mut rt = runtime();
-    for (dark, accent, fill, hover, pressed) in [
-        (false, 0xEA2C00, 0xCC2400, 0xA31D00, 0x7C1800),
-        (true, 0xFF4D1A, 0xFF4D1A, 0xFF6E40, 0xFFB59A),
-    ] {
+    for dark in [false, true] {
         if dark {
             click(&mut rt, "dark");
         }
@@ -701,9 +707,6 @@ fn original_accents_and_tab_indicator_follow_the_active_theme() {
         } else {
             &rt.state.light
         };
-        assert_eq!(k.c.border_focus, Color::srgb(accent));
-        assert_eq!(k.c.submit_hover, Color::srgb(hover));
-        assert_eq!(k.c.contrast_pressed, Color::srgb(pressed));
         let elements = rt.elements();
         let find = |key: &str| {
             elements
@@ -711,23 +714,73 @@ fn original_accents_and_tab_indicator_follow_the_active_theme() {
                 .find(|e| e.key.as_deref() == Some(key))
                 .unwrap()
         };
-        assert_eq!(find("document-header").radius, 4.);
-        assert_eq!(find("field-meta.title").radius, 4.);
-        assert_eq!(find("export-form").fill, Color::srgb(fill));
-        assert_eq!(find("selected-pipe").fill, Color::srgb(accent));
+        assert_eq!(find("field-meta.title").radius, k.radius.md);
+        assert_eq!(find("export-form").fill, k.c.bg_icon_button_contrast);
+        assert_eq!(
+            find("about").accessible_name.as_deref(),
+            Some("О программе")
+        );
+        assert_eq!(
+            find("indicator").fill,
+            k.metrics.segmented_look.unwrap().indicator_fill
+        );
         assert_eq!(elements.iter().filter(|e| e.role == "tab").count(), 4);
+        let x = find("indicator").rect[0];
         click(&mut rt, "segment1");
         assert_eq!(rt.state.tab, 1);
         let elements = rt.elements();
-        let pipe = elements
+        let indicator = elements
             .iter()
-            .find(|e| e.key.as_deref() == Some("selected-pipe"))
+            .find(|e| e.key.as_deref() == Some("indicator"))
             .unwrap();
-        assert!(pipe.path.contains("segment1"));
-        assert!(pipe.rect[2] > 0. && pipe.rect[3] > 0.);
+        assert!(indicator.rect[0] > x && indicator.rect[2] > 0. && indicator.rect[3] > 0.);
         click(&mut rt, "segment0");
         assert_eq!(rt.state.tab, 0);
     }
+}
+
+#[test]
+fn long_title_and_release_fit_the_narrow_toolbar() {
+    let mut rt = runtime();
+    rt.update(|s, _| {
+        scene(s, 0);
+        s.release = Some("out/ST-001.docx".into());
+    });
+    settle(&mut rt);
+    let title = "Программа и методика испытаний ".repeat(9);
+    fill(&mut rt, TITLE, &title);
+    let elements = rt.elements();
+    let rect = |key: &str| {
+        elements
+            .iter()
+            .find(|e| e.key.as_deref() == Some(key))
+            .unwrap()
+            .rect
+    };
+    for keys in [
+        &[
+            "file",
+            "save",
+            "validate",
+            "export-form",
+            "release",
+            "dark",
+            "about",
+        ][..],
+        &["tabs", "document-status", "revision"],
+        &["document-title"],
+    ] {
+        let mut edge = 0.;
+        for key in keys {
+            let [x, _, w, _] = rect(key);
+            assert!(
+                x >= edge - 1. && w > 0. && x + w <= 901.,
+                "{key} x={x} w={w} prev={edge}"
+            );
+            edge = x + w;
+        }
+    }
+    assert_eq!(rt.state.workspace.document().title(), title);
 }
 
 #[test]
@@ -795,7 +848,7 @@ fn appendix_padding_belongs_to_the_card_and_not_the_scroll_view() {
             .iter()
             .find(|e| e.key.as_deref() == Some("appendix-card"))
             .unwrap();
-        assert_eq!(card.radius, 4.);
+        assert_eq!(card.radius, rt.state.light.radius.md);
         let key = format!("field-{id}.title");
         let title = all.iter().find(|e| e.key.as_deref() == Some(&key)).unwrap();
         assert!(
@@ -882,4 +935,86 @@ fn catalog_refresh_keeps_the_type_picker_and_its_keyboard_selection() {
     click(&mut rt, "new");
     until(&mut rt, |s| s.job.is_none());
     assert_eq!(rt.state.workspace.document().doc_type(), "BP");
+}
+
+#[test]
+fn input_edges_follow_hover_focus_and_errors_without_resizing() {
+    use rune::{Color, PaintCommand};
+
+    // Inspect the resolved paint, including hover transitions, not only the view's base tokens.
+    fn edge(rt: &mut Runtime<State>, id: &str) -> ([f32; 4], Color, f32) {
+        settle(rt);
+        let frame = rt.frame_snapshot(0.).snapshot;
+        let elements = rt.elements();
+        let node = elements
+            .iter()
+            .position(|e| e.key.as_deref() == Some(id))
+            .unwrap();
+        let (color, width) = frame
+            .commands
+            .iter()
+            .rev()
+            .find_map(|op| match op {
+                PaintCommand::Border {
+                    element_index: Some(i),
+                    color,
+                    widths,
+                    ..
+                } if *i == node => Some((*color, widths[0])),
+                PaintCommand::Outline {
+                    element_index: Some(i),
+                    color,
+                    width,
+                    ..
+                } if *i == node => Some((*color, *width)),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("no frame for {id}"));
+        (elements[node].rect, color, width)
+    }
+
+    let title = "field-s4.1.title";
+    let body = "field-s4.1.body";
+    for dark in [false, true] {
+        let mut rt = app().headless_runtime((900., 600.), Env::new(dark, 1.));
+        rt.update(|s, _| scene(s, 0));
+        let c = if dark {
+            rt.state.dark.c
+        } else {
+            rt.state.light.c
+        };
+        settle(&mut rt);
+        let (bounds, color, width) = edge(&mut rt, title);
+        assert_eq!((color, width), (c.border_strong, 1.));
+        let (x, y) = rt.find(title).unwrap();
+        rt.pointer_move(x, y);
+        assert_eq!(edge(&mut rt, title), (bounds, c.border_hover, 1.));
+        assert!(!rt.state.inputs["s4.1.title"].focused);
+        click(&mut rt, title);
+        let focused = (bounds, c.border_focus, 2.);
+        assert_eq!(edge(&mut rt, title), focused);
+        let (x, y) = rt.find(body).unwrap();
+        rt.pointer_move(x, y);
+        assert_eq!(edge(&mut rt, title), focused);
+        let body_bounds = edge(&mut rt, body).0;
+        assert_eq!(edge(&mut rt, body), (body_bounds, c.border_hover, 1.));
+        key(&mut rt, Key::Tab);
+        assert_eq!(edge(&mut rt, body), (body_bounds, c.border_focus, 2.));
+        assert_eq!(edge(&mut rt, title), (bounds, c.border_strong, 1.));
+        fill(&mut rt, "s4.1.title", " ");
+        assert!(rt.state.rejected.contains_key("s4.1.title"));
+        assert_eq!(edge(&mut rt, title).1, c.danger.fg);
+        key(&mut rt, Key::Tab);
+        assert!(!rt.state.inputs["s4.1.title"].focused);
+        assert_eq!(edge(&mut rt, title).1, c.danger.fg);
+        fill(&mut rt, "s4.1.title", "Сверка");
+        assert_eq!(edge(&mut rt, title), focused);
+
+        tab(&mut rt, 3);
+        let (x, y) = rt.find("preview").unwrap();
+        rt.pointer_move(x, y);
+        assert_eq!(edge(&mut rt, "preview").1, c.border_strong);
+        click(&mut rt, "preview");
+        assert_eq!(edge(&mut rt, "preview").1, c.border_focus);
+    }
 }

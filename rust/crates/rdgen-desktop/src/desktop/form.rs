@@ -21,11 +21,13 @@ pub(super) fn input(s: &State, k: &Kit, key: &str, label: &str, rows: usize) -> 
 
 fn field(s: &State, k: &Kit, key: &str, label: &str, rows: usize) -> El {
     let buffer = &s.inputs[key];
+    let error = s.rejected.get(key).map(String::as_str);
     let bind = std::rc::Rc::<str>::from(key);
     let focus_key = bind.clone();
     let update = bind.clone();
     let field = if rows > 1 {
         ui::text_editor(buffer, label)
+            .invalid(error.is_some())
             .rows(rows)
             .max_height(225.)
             .placeholder(match key {
@@ -39,6 +41,7 @@ fn field(s: &State, k: &Kit, key: &str, label: &str, rows: usize) -> El {
             .build(k)
     } else {
         ui::text_field(buffer, label)
+            .invalid(error.is_some())
             .placeholder(if key == "author" && !s.config.current.author.is_empty() {
                 &s.config.current.author
             } else {
@@ -51,8 +54,8 @@ fn field(s: &State, k: &Kit, key: &str, label: &str, rows: usize) -> El {
     ui::field(
         k,
         label,
-        s.rejected.get(key).map(String::as_str),
-        field
+        error,
+        ui::input_frame(k, field, error.is_none())
             .key(format!("field-{key}"))
             .chain_on_focus_within_change(move |s: &mut State, focused, tx| {
                 if focused {
@@ -155,14 +158,16 @@ fn sidebar(s: &State, k: &Kit) -> El {
     .grow(1.)
     .min_h(0.);
     ui::form_panel(k)
+        .fill(k.c.layer_01)
         .child(
             text("Содержание")
                 .font(k.ty.body_medium)
-                .color(k.c.text_accent),
+                .color(k.c.text_strong),
         )
         .child(nav)
         .child(
             Button::new("Добавить раздел")
+                .icon(&ui::glyphs::PLUS)
                 .on_press(|s: &mut State, tx: &mut Tx| s.add_section(false, tx))
                 .build(k)
                 .key("add-section"),
@@ -194,7 +199,7 @@ pub(super) fn document(s: &State, k: &Kit, width: f32) -> El {
             .gap(12.)
             .w_full()
             .child(input(s, k, &format!("{id}.title"), "Заголовок раздела", 1))
-            .child(input(s, k, &format!("{id}.body"), "Текст раздела", 5)),
+            .child(input(s, k, &format!("{id}.body"), "Текст раздела", 10)),
     };
     let mut panel = ui::form_panel(k)
         .grow(1.)
@@ -213,7 +218,7 @@ pub(super) fn document(s: &State, k: &Kit, width: f32) -> El {
                 .child(
                     text(format!("Раздел {number}"))
                         .font(k.ty.ui_medium)
-                        .color(k.c.text_accent),
+                        .color(k.c.text_strong),
                 )
                 .gap(6.)
                 .child(el().grow(1.))
@@ -377,7 +382,7 @@ pub(super) fn settings(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     let mut heading = row().w_full().center_y().gap(14.).child(
         text(format!("Реквизиты · {label}"))
             .font(k.ty.body_medium)
-            .color(k.c.text_accent)
+            .color(k.c.text_strong)
             .grow(1.)
             .min_w(0.)
             .truncate_fade(),
