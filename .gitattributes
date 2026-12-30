@@ -2,3 +2,4 @@
 rust/crates/rdgen-mcp/ui/** text eol=lf
 Migration/mcp/ST-001.md text eol=lf
 Migration/mcp/*.cmd text eol=crlf
+Migration/standalone/opencode.json text eol=lf

@@ -5,7 +5,7 @@ if exist "Demo" (
   echo Demo already exists. No changes were made.
   exit /b 2
 )
-".\rdgen-mcp.exe" --demo Demo || exit /b 1
+".\GenDoc_CLI.exe" --demo Demo || exit /b 1
 echo Run Start-Editor.cmd and keep the editor open.
 echo Then open "%CD%\Demo" in OpenCode Desktop.
 exit /b 0

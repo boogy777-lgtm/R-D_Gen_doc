@@ -6,7 +6,7 @@ root=$(realpath "$1")
 mkdir -p "$2"
 proof=$(realpath "$2")
 here=$(realpath "$(dirname "$0")")
-server=$(realpath "${RDGEN_MCP:-rust/target/debug/rdgen-mcp}")
+server=$(realpath "${RDGEN_MCP:-rust/target/debug/GenDoc_CLI}")
 editor=$(realpath "$(dirname "$server")/GenDoc")
 cli="$root/app/usr/share/opencode/opencode-cli"
 desktop="$root/app/usr/bin/opencode"

@@ -978,6 +978,76 @@ fn catalog_refresh_keeps_the_type_picker_and_its_keyboard_selection() {
 }
 
 #[test]
+fn picker_frames_match_their_inputs() {
+    fn aligned(rt: &Runtime<State>, input: &str, picker: &str) -> [f32; 4] {
+        let elements = rt.elements();
+        let rect = |id: &str| {
+            elements
+                .iter()
+                .find(|e| e.key.as_deref() == Some(id))
+                .unwrap_or_else(|| panic!("missing {id}"))
+                .rect
+        };
+        let [_, y, _, h] = rect(input);
+        let trigger = rect(picker);
+        assert_eq!(h, 32., "{input}");
+        assert_eq!((trigger[1], trigger[3]), (y, h), "{picker}");
+        trigger
+    }
+
+    for (dark, scale) in [(false, 1.), (true, 1.5)] {
+        let mut rt = app().headless_runtime((900., 1200.), Env::new(dark, scale));
+        rt.update(|s, _| {
+            scene(s, 1);
+            for flag in ["division", "discipline", "language"] {
+                s.workspace
+                    .apply(Command::Set {
+                        field: format!("meta.{flag}_enabled"),
+                        value: true.into(),
+                    })
+                    .unwrap();
+            }
+            s.rejected
+                .insert("meta.department".into(), "Проверьте значение".into());
+        });
+        settle(&mut rt);
+        for field in [
+            "approver_role",
+            "department",
+            "division_code",
+            "discipline_code",
+        ] {
+            aligned(
+                &rt,
+                &format!("field-meta.{field}"),
+                &format!("pick-meta.{field}-trigger"),
+            );
+        }
+        aligned(&rt, "field-meta.language_code", "pick-language-trigger");
+        let [x, y, w, _] = aligned(&rt, "field-meta.status", "pick-meta.status-trigger");
+        // The extra height must also be clickable, not just painted.
+        let (x, y) = (x + w / 2., y + 3.);
+        rt.pointer_move(x, y);
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        settle(&mut rt);
+        assert_eq!(rt.state.references.open, Some("meta.status"));
+        key(&mut rt, Key::Home);
+        key(&mut rt, Key::Enter);
+        assert_eq!(rt.state.references.open, None);
+        assert_eq!(
+            rt.state.inputs["meta.status"].text,
+            rt.state.references.rows["statuses"][0].code
+        );
+        aligned(&rt, "field-meta.status", "pick-meta.status-trigger");
+
+        rt.update(|s, _| s.tab = 2);
+        settle(&mut rt);
+        aligned(&rt, "new-id", "kind-trigger");
+    }
+}
+
+#[test]
 fn input_edges_follow_hover_focus_and_errors_without_resizing() {
     use rune::{Color, PaintCommand};
 

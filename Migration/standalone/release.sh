@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Publish only the two verified production executables and their metadata.
+# Publish the verified portable kit and its individual files.
 set -euo pipefail
 repo="$GITHUB_REPOSITORY"
 run="$GITHUB_RUN_ID"
@@ -32,14 +32,20 @@ out="$RUNNER_TEMP/standalone"
 check="$RUNNER_TEMP/recheck"
 mkdir "$out" "$check"
 gh run download "$run" -R "$repo" -n rdgen-standalone-win-x64 -D "$out"
-assets=(GenDoc.exe rdgen-mcp.exe README.md THIRD-PARTY-NOTICES.txt SHA256SUMS.txt)
+payload=(GenDoc.exe GenDoc_CLI.exe opencode.json README.md THIRD-PARTY-NOTICES.txt)
+files=("${payload[@]}" GenDoc-win-x64.zip)
+assets=("${files[@]}" SHA256SUMS.txt)
 verify() {
   cd "$1"
   diff <(printf '%s\n' "${assets[@]}" | sort) <(find . -mindepth 1 -maxdepth 1 -type f -printf '%f\n' | sort)
-  [[ $(wc -l < SHA256SUMS.txt) == 4 ]]
-  for item in "${assets[@]:0:4}"; do
+  [[ $(wc -l < SHA256SUMS.txt) == ${#files[@]} ]]
+  for item in "${files[@]}"; do
     [[ -s $item ]]
     sha256sum "$item" | grep -Fx -f - SHA256SUMS.txt
+  done
+  diff <(printf '%s\n' "${payload[@]}" | sort) <(unzip -Z1 GenDoc-win-x64.zip | sort)
+  for item in "${payload[@]}"; do
+    unzip -p GenDoc-win-x64.zip "$item" | cmp - "$item"
   done
 }
 verify "$out"
@@ -50,7 +56,7 @@ else
     --title "R-D Gen Doc $tag · Windows x64" --notes-file README.md
 fi
 gh release view "$tag" -R "$repo" --json url,tagName,isDraft,isPrerelease,assets |
-  jq -e 'select(.isDraft == false and (.assets | length) == 5)
+  jq -e --argjson count "${#assets[@]}" 'select(.isDraft == false and (.assets | length) == $count)
     | {url,tagName,isPrerelease,files:[.assets[] | {name,size,digest}]}'
 if [[ -n ${requested:-} ]]; then
   # The unversioned download links in README must resolve to this release.
@@ -60,4 +66,4 @@ fi
 gh release download "$tag" -R "$repo" -D "$check"
 verify "$check"
 for item in "${assets[@]}"; do cmp "$out/$item" "$check/$item"; done
-echo "Verified both published binaries and all three metadata files."
+echo "Verified the published Windows ZIP, both binaries, opencode.json and metadata."

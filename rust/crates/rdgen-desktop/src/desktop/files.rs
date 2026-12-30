@@ -243,7 +243,7 @@ impl State {
 pub(super) fn render(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     let files = &s.files;
     let kind = files.kind.as_deref().unwrap_or("ST");
-    let types = ui::Select::options(
+    let types = ui::field_select(
         "kind",
         document_core::TYPES.iter().map(|&code| {
             let name = s

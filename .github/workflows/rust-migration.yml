@@ -53,14 +53,16 @@ jobs:
           cargo build --locked --release -p rdgen-engine --features test-driver --bin rdgen-probe --target x86_64-pc-windows-msvc
         env:
           CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: "-C target-feature=+crt-static"
-      - name: Verify the editor file name and Windows version resources
+      - name: Verify editor and client file names and Windows version resources
         run: |
-          $editor = Get-Item "target/x86_64-pc-windows-msvc/release/GenDoc.exe"
-          $info = $editor.VersionInfo
-          if ($editor.Name -cne "GenDoc.exe" -or $info.OriginalFilename -cne $editor.Name -or
-              $info.FileDescription -cne "GenDoc" -or $info.ProductName -cne "GenDoc" -or
-              $info.FileVersion -ne $env:RDGEN_PILOT_VERSION -or $info.ProductVersion -ne $env:RDGEN_PILOT_VERSION) {
-            throw "Unexpected Windows editor identity: $info"
+          foreach ($name in "GenDoc", "GenDoc_CLI") {
+            $binary = Get-Item "target/x86_64-pc-windows-msvc/release/$name.exe"
+            $info = $binary.VersionInfo
+            if ($binary.Name -cne "$name.exe" -or $info.OriginalFilename -cne $binary.Name -or
+                $info.FileDescription -cne $name -or $info.ProductName -cne "GenDoc" -or
+                $info.FileVersion -ne $env:RDGEN_PILOT_VERSION -or $info.ProductVersion -ne $env:RDGEN_PILOT_VERSION) {
+              throw "Unexpected Windows executable identity: $info"
+            }
           }
       - name: Confirm and cancel MCP jobs in the native Rune window
         run: python -B ../Migration/mcp/native.py target/x86_64-pc-windows-msvc/release "$env:RUNNER_TEMP/evidence/mcp-native"
@@ -107,7 +109,7 @@ jobs:
       - name: Compare seven MCP previews with Rune and CLI on the same runner
         working-directory: Migration/codemode
         run: |
-          node mcp-benchmark.mjs ../../rust/target/x86_64-pc-windows-msvc/release/rdgen-probe.exe ../../rust/target/x86_64-pc-windows-msvc/release/rdgen-mcp.exe --parity "$env:RUNNER_TEMP/evidence/acceptance" | Tee-Object "$env:RUNNER_TEMP/evidence/mcp-parity.jsonl"
+          node mcp-benchmark.mjs ../../rust/target/x86_64-pc-windows-msvc/release/rdgen-probe.exe ../../rust/target/x86_64-pc-windows-msvc/release/GenDoc_CLI.exe --parity "$env:RUNNER_TEMP/evidence/acceptance" | Tee-Object "$env:RUNNER_TEMP/evidence/mcp-parity.jsonl"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Verify the portable server in a separate Unicode directory
         run: python -B ../Migration/mcp/package.py target/x86_64-pc-windows-msvc/release "$env:RUNNER_TEMP/rdgen-mcp-win-x64"
@@ -203,6 +205,37 @@ jobs:
             publication.json
             bootstrap.json
           if-no-files-found: error
+
+  opencode-windows:
+    needs: verify
+    runs-on: windows-latest
+    timeout-minutes: 10
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: rdgen-standalone-win-x64
+          path: kit
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Connect OpenCode to GenDoc using the unmodified ZIP in a Unicode folder
+        shell: pwsh
+        run: |
+          $zip = "$env:RUNNER_TEMP/opencode.zip"
+          curl.exe -fsSL --retry 3 https://github.com/anomalyco/opencode/releases/download/v2.7.0/opencode-windows-x64.zip -o $zip
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if ((Get-FileHash $zip).Hash -ne "f4c6984bf4c2a1992ddaba521ffb6d2010928257b625a73c503f7f793c0dd7fa") {
+            throw "Unexpected OpenCode CLI archive"
+          }
+          Expand-Archive $zip "$env:RUNNER_TEMP/opencode"
+          $cli = Get-ChildItem "$env:RUNNER_TEMP/opencode" -Filter opencode.exe -Recurse -File
+          if ($cli.Count -ne 1) { throw "Expected one OpenCode CLI" }
+          python -B Migration/standalone/check_opencode.py kit $cli.FullName
 
   pages:
     needs: verify
@@ -344,7 +377,7 @@ jobs:
           npm ci --no-audit --no-fund --ignore-scripts
           bin=../../rust/target/debug
           node verify.mjs "$bin/rdgen-probe" > "$RUNNER_TEMP/measurements/code-mode.jsonl"
-          xvfb-run -a node --max-old-space-size=384 mcp-benchmark.mjs "$bin/rdgen-probe" "$bin/rdgen-mcp" 10 > "$RUNNER_TEMP/measurements/benchmark.jsonl"
+          xvfb-run -a node --max-old-space-size=384 mcp-benchmark.mjs "$bin/rdgen-probe" "$bin/GenDoc_CLI" 10 > "$RUNNER_TEMP/measurements/benchmark.jsonl"
           test "$(wc -l < "$RUNNER_TEMP/measurements/benchmark.jsonl")" = 265
       - name: Check method negotiation and the app in an isolated Chromium frame
         working-directory: rust
@@ -354,7 +387,7 @@ jobs:
           pip install playwright==1.62.0
           python -m playwright install --only-shell chromium
           python -B crates/rdgen-mcp/ui/tests/sandbox.py
-          xvfb-run -a python -B crates/rdgen-mcp/ui/tests/stdio_browser.py --server target/debug/rdgen-mcp --out "$RUNNER_TEMP/measurements/frame"
+          xvfb-run -a python -B crates/rdgen-mcp/ui/tests/stdio_browser.py --server target/debug/GenDoc_CLI --out "$RUNNER_TEMP/measurements/frame"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

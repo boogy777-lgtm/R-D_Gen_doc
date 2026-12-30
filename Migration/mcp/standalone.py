@@ -7,7 +7,7 @@ import sys
 import tempfile
 
 from native import exercise, executable_imports
-from windows import digest, editor, preserved, snapshot
+from windows import MCP_CLIENT, digest, editor, preserved, snapshot
 
 
 def desktop(binary, output):
@@ -31,7 +31,7 @@ def check(directory, output):
         root = Path(test).resolve(strict=True)
         home = root / "Сборка"
         home.mkdir()
-        for name in ("GenDoc.exe", "rdgen-mcp.exe"):
+        for name in ("GenDoc.exe", MCP_CLIENT):
             binary = home / name
             expected = digest(directory / name)
             shutil.copyfile(directory / name, binary)
@@ -40,9 +40,9 @@ def check(directory, output):
         pair = snapshot(home)
         report = exercise(home, output, root / "Рабочая папка")
         assert snapshot(home) == pair
-        reports["rdgen-mcp.exe"].update(types=report["types"], native="native.json")
+        reports[MCP_CLIENT].update(types=report["types"], native="native.json")
         # Confirm editor startup and restart without either client.
-        (home / "rdgen-mcp.exe").unlink()
+        (home / MCP_CLIENT).unlink()
         binary = home / "GenDoc.exe"
         reports[binary.name].update(desktop(binary, output))
         assert digest(binary) == reports[binary.name]["sha256"]

@@ -13,8 +13,8 @@ import time
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "pilot"))
-from windows import (capture_window, check_disconnected, cli_command, editor, executable_imports,
-                     runtime_env, verify_workspace)
+from windows import (MCP_CLIENT, capture_window, check_disconnected, cli_command, editor,
+                     executable_imports, runtime_env, verify_workspace)
 
 
 class Server:
@@ -167,7 +167,7 @@ def interact(server, desktop, output, work, reports):
 
 
 def exercise(root, output, work):
-    server = root / "rdgen-mcp.exe"
+    server = root / MCP_CLIENT
     binary = root / "GenDoc.exe"
     reports = {"imports": executable_imports(server), "approvalExecutables": {}}
     work.mkdir(exist_ok=True)

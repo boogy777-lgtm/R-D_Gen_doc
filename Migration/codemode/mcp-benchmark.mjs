@@ -17,7 +17,7 @@ const [cli, server] = process.argv.slice(2, 4).map(p => resolve(p))
 const parity = process.argv[4] === "--parity" ? resolve(process.argv[5]) : null
 const pairs = parity ? 0 : Number(process.argv[4] ?? 5)
 assert(cli && server && (parity || (Number.isInteger(pairs) && pairs > 0 && pairs <= 100)),
-  "node mcp-benchmark.mjs <rdgen-probe> <rdgen-mcp> [cold/warm pairs]")
+  "node mcp-benchmark.mjs <rdgen-probe> <GenDoc_CLI> [cold/warm pairs]")
 const work = mkdtempSync(join(tmpdir(), "rdgen-benchmark-"))
 const enc = parity ? null : getEncoding("o200k_base")
 const json = JSON.stringify
@@ -38,7 +38,7 @@ const options = {cwd:work, windowsHide:true, timeout:120000}
 const sourcePath = join(work, file)
 const review = ["4","4.1","5","6","7","8","7","6","5","4.1"]
 const largeReview = [2,11,50,101,250,500,1000,2500,4000,5000].map(n => "4." + n)
-const inspect = section => "rdgen-mcp --cli inspect --input " + file + " --select missing --node s" + section + " --json"
+const inspect = section => "GenDoc_CLI --cli inspect --input " + file + " --select missing --node s" + section + " --json"
 const allowed = new Set([...review,...largeReview].map(inspect))
 const runArgs = ["run","--request","-","--json","--dry-run"]
 const initialJob = JSON.parse(readFileSync(new URL("../fixtures/release.json", import.meta.url), "utf8"))
@@ -199,7 +199,7 @@ function codeMode(f) {
   }
   const output = Schema.Struct({output:Schema.String,exitCode:Schema.Number,truncated:Schema.Boolean})
   const shell = Tool.make({
-    description:"Run an allowed rdgen-mcp --cli command",
+    description:"Run an allowed GenDoc_CLI --cli command",
     input:Schema.Struct({command:Schema.String,timeout:Schema.optionalKey(Schema.Number)}),output,
     execute:({command})=>Effect.promise(()=>{
       assert(allowed.has(command))
@@ -207,7 +207,7 @@ function codeMode(f) {
     }),
   })
   const request = Tool.make({
-    description:"Pass one dry-run JSON request to rdgen-mcp --cli on stdin",
+    description:"Pass one dry-run JSON request to GenDoc_CLI --cli on stdin",
     input:Schema.Struct({action:Schema.String,content:Schema.String}),output,
     execute:({action,content})=>Effect.promise(()=>{
       assert.equal(action,"run")

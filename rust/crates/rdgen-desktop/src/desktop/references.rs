@@ -1,7 +1,7 @@
 //! Only a new option list crosses the worker boundary. TextEdit, selection,
 //! validation and document state remain on the UI thread.
 use super::State;
-use apple_kit::{Kit, Select, SelectOption};
+use apple_kit::{Kit, SelectOption, field_select};
 use rune::{El, TextEdit, Tx, Waker};
 use std::collections::BTreeMap;
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -243,7 +243,7 @@ pub(super) fn picker(
         .find(|r| value(r, field) == current || &r.code == current)
         .map(|r| r.code.as_str());
     let missing = !current.is_empty() && selected.is_none() && !s.references.rows.is_empty();
-    let select = Select::options(
+    let select = field_select(
         format!("pick-{field}"),
         opts.iter().map(|r| {
             let item = SelectOption::new(&r.code, &r.label);
@@ -272,17 +272,7 @@ pub(super) fn picker(
     .on_close(|s: &mut State| s.references.open = None)
     .on_choose(move |s: &mut State, id: &str, _: &mut Tx| choose(s, field, id))
     .build(k, layer);
-    rune::row()
-        .gap(6.)
-        .w_full()
-        .items_end()
-        .child(
-            super::form::input(s, k, field, label, 1)
-                .grow(1.)
-                .flex_basis(0.)
-                .min_w(0.),
-        )
-        .child(select)
+    super::form::input_with_select(s, k, field, label, select)
 }
 
 /// Language options are independent of the Obsidian catalogues.
@@ -295,7 +285,7 @@ pub(super) fn language(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         ("Rus", "Русский с кодом"),
         ("Eng-Rus", "Английский и русский"),
     ];
-    let select = Select::options(
+    let select = field_select(
         "pick-language",
         items
             .into_iter()
@@ -316,17 +306,7 @@ pub(super) fn language(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         s.changed(FIELD);
     })
     .build(k, layer);
-    rune::row()
-        .gap(6.)
-        .w_full()
-        .items_end()
-        .child(
-            super::form::input(s, k, FIELD, "Код языка", 1)
-                .grow(1.)
-                .min_w(0.)
-                .flex_basis(0.),
-        )
-        .child(select)
+    super::form::input_with_select(s, k, FIELD, "Код языка", select)
 }
 
 #[cfg(test)]

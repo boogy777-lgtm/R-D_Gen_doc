@@ -25,6 +25,7 @@ ChangesEnvironment=no
 [InstallDelete]
 ; PrepareToInstall refuses this folder without the existing pilot marker.
 Type: files; Name: "{app}\rdgen-desktop.exe"
+Type: files; Name: "{app}\rdgen-mcp.exe"
 
 [Files]
 Source: "payload\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -43,6 +44,7 @@ begin
      FileExists(ExpandConstant('{app}\appsettings.json')) or
      ((FileExists(ExpandConstant('{app}\GenDoc.exe')) or
        FileExists(ExpandConstant('{app}\rdgen-desktop.exe')) or
+       FileExists(ExpandConstant('{app}\GenDoc_CLI.exe')) or
        FileExists(ExpandConstant('{app}\rdgen.exe')) or
        FileExists(ExpandConstant('{app}\rdgen-mcp.exe'))) and
       not FileExists(ExpandConstant('{app}\pilot-version.json'))) then

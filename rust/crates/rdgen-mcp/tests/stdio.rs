@@ -7,6 +7,7 @@ use std::{fs, path::Path};
 const URI: &str = "ui://rdgen/editor";
 const MIME: &str = "text/html;profile=mcp-app";
 const ST: &str = include_str!("../../../../Migration/mcp/ST-001.md");
+const CLI: &str = env!("CARGO_BIN_EXE_GenDoc_CLI");
 
 struct Client(Child, BufReader<ChildStdout>, u32);
 impl Drop for Client {
@@ -17,7 +18,7 @@ impl Drop for Client {
 }
 impl Client {
     fn start(dir: &Path, mime: Option<&str>) -> Self {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_rdgen-mcp"))
+        let mut child = Command::new(CLI)
             .arg("--workspace")
             .arg(dir)
             .stdin(Stdio::piped())
@@ -294,6 +295,22 @@ fn read_only_creation_and_search_across_all_profiles() {
 }
 
 #[test]
+fn client_identifies_itself_without_opening_a_workspace() {
+    let version = option_env!("RDGEN_PILOT_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"));
+    let run = |arg: &str| {
+        let output = Command::new(CLI).arg(arg).output().unwrap();
+        assert!(output.status.success());
+        assert!(output.stderr.is_empty());
+        String::from_utf8(output.stdout).unwrap()
+    };
+    assert_eq!(run("--version").trim(), format!("GenDoc_CLI {version}"));
+    let help = run("--help");
+    for mode in ["--workspace", "--cli", "--init", "--demo"] {
+        assert!(help.contains(&format!("GenDoc_CLI {mode}")));
+    }
+}
+
+#[test]
 fn unavailable_editor_fails_before_reading_stdin_and_never_touches_disk() {
     let dir = tempfile::tempdir().unwrap();
     for path in [dir.path(), &dir.path().join("missing")] {
@@ -302,7 +319,7 @@ fn unavailable_editor_fails_before_reading_stdin_and_never_touches_disk() {
             vec!["--cli", "run", "--request", "-"],
             vec!["--init"],
         ] {
-            let output = Command::new(env!("CARGO_BIN_EXE_rdgen-mcp"))
+            let output = Command::new(CLI)
                 .args(&args)
                 .arg("--workspace")
                 .arg(path)
@@ -324,11 +341,17 @@ fn unavailable_editor_fails_before_reading_stdin_and_never_touches_disk() {
 #[test]
 fn only_the_selected_live_workspace_processes_commands() {
     let dir = workspace();
-    let other = tempfile::tempdir().unwrap();
+    // Keep an isolated copy on the same filesystem as the built client.
+    // On Linux a concurrent fork can inherit a copy's temporary write handle,
+    // making the immediately following exec fail with ETXTBSY.
+    let other = tempfile::tempdir_in(Path::new(CLI).parent().unwrap()).unwrap();
     let exe = other
         .path()
         .join(format!("Клиент{}", std::env::consts::EXE_SUFFIX));
-    fs::copy(env!("CARGO_BIN_EXE_rdgen-mcp"), &exe).unwrap();
+    #[cfg(unix)]
+    fs::hard_link(CLI, &exe).unwrap();
+    #[cfg(not(unix))]
+    fs::copy(CLI, &exe).unwrap();
     let run = |cwd: &Path, args: &[&str]| {
         let out = Command::new(&exe)
             .current_dir(cwd)
@@ -373,7 +396,7 @@ fn only_the_selected_live_workspace_processes_commands() {
 #[test]
 fn malformed_native_requests_never_emit_an_approval() {
     let dir = tempfile::tempdir().unwrap();
-    let mut child = Command::new(env!("CARGO_BIN_EXE_rdgen-mcp"))
+    let mut child = Command::new(CLI)
         .current_dir(dir.path())
         .arg("--confirm-mcp")
         .stdin(Stdio::piped())
@@ -392,7 +415,7 @@ fn malformed_native_requests_never_emit_an_approval() {
 #[test]
 fn one_executable_can_prepare_a_fresh_local_demo_without_overwriting_edits() {
     let temp = tempfile::tempdir().unwrap();
-    let binary = std::path::Path::new(env!("CARGO_BIN_EXE_rdgen-mcp"));
+    let binary = Path::new(CLI);
     let create = || {
         std::process::Command::new(binary)
             .current_dir(temp.path())

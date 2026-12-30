@@ -95,6 +95,15 @@ pub fn text_field(value: &TextEdit, name: &str) -> TextInput {
         .width(None)
 }
 
+/// An unsized inline Select uses Rune's compact 24 pt trigger instead of the
+/// theme's regular button height, which matches our single-line text fields.
+pub fn field_select(
+    key: impl Into<String>,
+    options: impl IntoIterator<Item = impl Into<SelectOption>>,
+) -> Select {
+    Select::options(key, options).control_size(rune_kit_core::ControlSize::Regular)
+}
+
 pub fn search_field(k: &Kit, value: &TextEdit, name: &str) -> TextInput {
     text_field(value, name)
         .placeholder(name)

@@ -1108,6 +1108,7 @@ dependencies = [
  "rdgen-service",
  "serde_json",
  "tempfile",
+ "winresource",
 ]
 
 [[package]]

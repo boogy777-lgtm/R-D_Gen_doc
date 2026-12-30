@@ -16,15 +16,15 @@
 
 ## Подключение OpenCode Desktop
 
-Установите `GenDoc.exe` и `rdgen-mcp.exe` одной версии. В комплекте пилота также есть `rdgen.exe` для командной строки. Для учебного проекта выполните в PowerShell
+Установите `GenDoc.exe` и `GenDoc_CLI.exe` одной версии. В комплекте пилота также есть `rdgen.exe` для командной строки. Для учебного проекта выполните в PowerShell
 
 ```powershell
-C:/RDGen/rdgen-mcp.exe --demo C:/RDGen/Pilot
+C:/RDGen/GenDoc_CLI.exe --demo C:/RDGen/Pilot
 if ($LASTEXITCODE -ne 0) { throw 'Выберите новое имя проекта' }
 C:/RDGen/GenDoc.exe --workspace C:/RDGen/Pilot/Workspace
 ```
 
-Команда `--demo` только создаёт учебные файлы и настройки. При первом открытии редактор подготавливает рабочую папку. Для проверки выполните `C:/RDGen/rdgen-mcp.exe --cli schema --workspace C:/RDGen/Pilot/Workspace --json`. После ответа с `"ok":true` откройте в OpenCode каталог `C:/RDGen/Pilot`. Оставьте редактор открытым до завершения работы хоста.
+Команда `--demo` только создаёт учебные файлы и настройки. При первом открытии редактор подготавливает рабочую папку. Для проверки выполните `C:/RDGen/GenDoc_CLI.exe --cli schema --workspace C:/RDGen/Pilot/Workspace --json`. После ответа с `"ok":true` откройте в OpenCode каталог `C:/RDGen/Pilot`. Оставьте редактор открытым до завершения работы хоста.
 
 При коде выхода 6 проверьте сообщение клиента. `APP_NOT_RUNNING` означает, что клиенту недоступен редактор указанной папки. Проверьте путь, версию и учётную запись. При `APP_DISCONNECTED` соединение прервалось. Восстановите его, откройте документ заново и проверьте статус последнего задания через `rdgen_status` до повторной записи.
 
@@ -36,7 +36,7 @@ C:/RDGen/GenDoc.exe --workspace C:/RDGen/Pilot/Workspace
   "mcp": { "servers": {
     "demo": {
       "type": "local",
-      "command": ["C:/RDGen/rdgen-mcp.exe", "--workspace", "C:/RDGen/Pilot/Workspace"],
+      "command": ["C:/RDGen/GenDoc_CLI.exe", "--workspace", "C:/RDGen/Pilot/Workspace"],
       "protocol": "legacy",
       "codemode": false
     }
@@ -57,20 +57,20 @@ C:/RDGen/GenDoc.exe --workspace C:/RDGen/Pilot/Workspace
 
 ## Воспроизведение
 
-[Версия Desktop 2.6.7](https://github.com/anomalyco/opencode/tree/e78283a2217c8c7501c5b45a4687ab1781f8e8c2) проверяется с Browser Engine 158.0.7.76. [Скрипт установки](https://github.com/boogy777-lgtm/R-D_Gen_doc/blob/main/Migration/mcp/host/install.sh) проверяет SHA-256 дистрибутива и обоих архивов движка. [Тест](https://github.com/boogy777-lgtm/R-D_Gen_doc/blob/main/Migration/mcp/host/run.sh) создаёт временный домашний каталог, открывает редактор, проверяет его готовность, затем запускает сервер OpenCode и OpenCode Desktop. На время просмотра он оставляет подключённым тот же процесс `rdgen-mcp`. Детерминированный локальный HTTP-провайдер выдаёт вызов инструмента и завершающее сообщение. Запросы формирует настоящий OpenCode. Расход платной модели и качество её предложений не оцениваются.
+[Версия Desktop 2.6.7](https://github.com/anomalyco/opencode/tree/e78283a2217c8c7501c5b45a4687ab1781f8e8c2) проверяется с Browser Engine 158.0.7.76. [Скрипт установки](https://github.com/boogy777-lgtm/R-D_Gen_doc/blob/main/Migration/mcp/host/install.sh) проверяет SHA-256 дистрибутива и обоих архивов движка. [Тест](https://github.com/boogy777-lgtm/R-D_Gen_doc/blob/main/Migration/mcp/host/run.sh) создаёт временный домашний каталог, открывает редактор, проверяет его готовность, затем запускает сервер OpenCode и OpenCode Desktop. На время просмотра он оставляет подключённым тот же процесс `GenDoc_CLI`. Детерминированный локальный HTTP-провайдер выдаёт вызов инструмента и завершающее сообщение. Запросы формирует настоящий OpenCode. Расход платной модели и качество её предложений не оцениваются.
 
 При запуске в ограниченной локальной среде зафиксированы вызов `rdgen_open`, чтение `ui://rdgen/editor` по MIME `text/html;profile=mcp-app` и отсутствие HTML, URI, содержимого раздела и `rdgen_view` в запросах к провайдеру. Доступность Browser Engine и действительные нажатия проверяет отдельное задание Ubuntu. Признак успешной отрисовки — ответ на `rdgen_view` из карточки и смена выбранного раздела на снимках. Следы `resources/read` сами по себе этого не доказывают.
 
 ### Проверка штатного клиента DSH
 
-Для теста подготовьте новую учебную папку командой `rdgen-mcp --demo /absolute/path/pilot`. До запуска теста оставьте эту папку закрытой. Скопируйте в одноразовый каталог [dsh.mjs](https://github.com/boogy777-lgtm/R-D_Gen_doc/blob/main/Migration/mcp/host/dsh.mjs) и [editor.mjs](https://github.com/boogy777-lgtm/R-D_Gen_doc/blob/main/Migration/mcp/host/editor.mjs), установите `npm install --ignore-scripts @deepseek-ai/dsh-mcp-client@0.4.0-rc.1 @deepseek-ai/dsh-session-data-persisted@0.4.0-rc.1` и выполните `node dsh.mjs /absolute/path/rdgen-mcp --workspace /absolute/path/pilot/Workspace`. Сценарий запускает `GenDoc` из каталога клиента, дожидается готовности редактора и подключает стандартный `McpClientHost`. По завершении он закрывает редактор. Сценарий проверяет регистрацию, чтение ST-001 и отключение при освобождении экземпляра. В рабочем профиле Cordis сначала откройте папку в редакторе и подключите плагин с такими параметрами
+Для теста подготовьте новую учебную папку командой `GenDoc_CLI --demo /absolute/path/pilot`. До запуска теста оставьте эту папку закрытой. Скопируйте в одноразовый каталог [dsh.mjs](https://github.com/boogy777-lgtm/R-D_Gen_doc/blob/main/Migration/mcp/host/dsh.mjs) и [editor.mjs](https://github.com/boogy777-lgtm/R-D_Gen_doc/blob/main/Migration/mcp/host/editor.mjs), установите `npm install --ignore-scripts @deepseek-ai/dsh-mcp-client@0.4.0-rc.1 @deepseek-ai/dsh-session-data-persisted@0.4.0-rc.1` и выполните `node dsh.mjs /absolute/path/GenDoc_CLI --workspace /absolute/path/pilot/Workspace`. Сценарий запускает `GenDoc` из каталога клиента, дожидается готовности редактора и подключает стандартный `McpClientHost`. По завершении он закрывает редактор. Сценарий проверяет регистрацию, чтение ST-001 и отключение при освобождении экземпляра. В рабочем профиле Cordis сначала откройте папку в редакторе и подключите плагин с такими параметрами
 
 ```yaml
 - name: '@deepseek-ai/dsh-mcp-client'
   config:
     serverName: demo
     transport: stdio
-    command: C:/RDGen/rdgen-mcp.exe
+    command: C:/RDGen/GenDoc_CLI.exe
     args: ['--workspace', 'C:/RDGen/Pilot/Workspace']
 ```
 
