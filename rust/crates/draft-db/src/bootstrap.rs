@@ -16,7 +16,11 @@ pub struct SeedReport {
 /// The caller selects the workspace and holds its writer lock across all
 /// bootstrap steps. Never open a missing destination with SQLITE_OPEN_CREATE.
 pub fn bootstrap(path: &Path) -> Result<SeedReport, Error> {
-    prepare(path).map_err(|error| match &error {
+    prepare(path).map_err(write_error)
+}
+
+pub(super) fn write_error(error: Error) -> Error {
+    match &error {
         Error::Database(e) => match e.sqlite_error_code() {
             Some(ErrorCode::NotADatabase | ErrorCode::DatabaseCorrupt) => Error::Integrity,
             Some(ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked) => Error::Busy,
@@ -27,7 +31,7 @@ pub fn bootstrap(path: &Path) -> Result<SeedReport, Error> {
         },
         Error::File(e) if e.kind() == io::ErrorKind::PermissionDenied => Error::Access,
         _ => error,
-    })
+    }
 }
 
 fn prepare(path: &Path) -> Result<SeedReport, Error> {

@@ -31,7 +31,9 @@ fn open(path: &Path, create: bool) -> Result<Connection, Error> {
         flags |= OpenFlags::SQLITE_OPEN_CREATE;
     }
     let mut db = Connection::open_with_flags(path, flags)?;
-    db.busy_timeout(Duration::from_millis(500))?;
+    // The background writer can overlap a FULL sync in another window.
+    // Use the workspace writer's lock budget, independent of the edit timer.
+    db.busy_timeout(Duration::from_secs(5))?;
     db.set_db_config(DbConfig::SQLITE_DBCONFIG_TRUSTED_SCHEMA, false)?;
     db.pragma_update(None, "synchronous", "FULL")?;
     let tx = db.transaction_with_behavior(if create {
@@ -201,17 +203,45 @@ fn commit(
 
 /// None inserts an independent draft, even if a different session uses the same document ID.
 pub fn save(path: &Path, prior: Option<&Entry>, code: &str, bytes: &[u8]) -> Result<Entry, Error> {
-    commit(path, prior, Some((code, bytes)))?.ok_or(Error::InvalidDraft)
+    commit(path, prior, Some((code, bytes)))
+        .map_err(super::bootstrap::write_error)?
+        .ok_or(Error::InvalidDraft)
 }
 
 pub fn clear(path: &Path, prior: &Entry) -> Result<(), Error> {
-    commit(path, Some(prior), None).map(|_| ())
+    commit(path, Some(prior), None)
+        .map_err(super::bootstrap::write_error)
+        .map(|_| ())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::{fs, process::Command, thread, time::Instant};
+
+    #[test]
+    fn slow_writer_releases_lock_before_stale_generation_is_checked() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("recovery.db");
+        let first = save(&path, None, "ST-1", b"first").unwrap();
+        let mut db = open(&path, false).unwrap();
+        let tx = db
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .unwrap();
+        let next = replace(&tx, Some(&first), Some(("ST-1", b"second")))
+            .unwrap()
+            .unwrap();
+        thread::scope(|scope| {
+            let waiting = scope.spawn(|| save(&path, Some(&first), "ST-1", b"other"));
+            // Hold the write lock beyond the editor's 500 ms autosave interval.
+            thread::sleep(Duration::from_millis(850));
+            tx.commit().unwrap();
+            let result = waiting.join().unwrap();
+            assert!(matches!(result, Err(Error::Conflict)), "{result:?}");
+        });
+        assert_eq!(list(&path).unwrap(), std::slice::from_ref(&next));
+        assert_eq!(load(&path, &next).unwrap(), b"second");
+    }
 
     #[test]
     fn refuses_flat_schema_stale_snapshot_and_bad_checksum() {
