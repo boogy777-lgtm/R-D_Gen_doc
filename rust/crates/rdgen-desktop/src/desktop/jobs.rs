@@ -29,8 +29,8 @@ impl Source {
 enum Done {
     Open(Box<Workspace>, Option<(String, bool)>),
     Save(Box<Workspace>),
-    Export(String, bool),
-    Copy(String),
+    Export(document_io::workspace::WordExport),
+    Copy(String, bool),
     Preferences,
     Validate(Vec<String>),
     Trash(String),
@@ -136,8 +136,8 @@ impl State {
     ) {
         let source = self.export_source(selected);
         self.task("Сохраняется копия…", move || {
-            source.load()?.export_copy(&path, word)?;
-            Ok(Done::Copy(path.display().to_string()))
+            let draft = source.load()?.export_copy(&path, word)?;
+            Ok(Done::Copy(path.display().to_string(), draft))
         });
     }
 
@@ -234,13 +234,9 @@ impl State {
             return;
         }
         let source = self.export_source(source);
-        self.task(
-            "Создаётся выпуск из выбранной версии…",
-            move || {
-                let (path, synthetic) = source.load()?.export_form()?;
-                Ok(Done::Export(path, synthetic))
-            },
-        );
+        self.task("Создаётся документ Word…", move || {
+            source.load()?.export_word().map(Done::Export)
+        });
     }
 
     fn finish(&mut self, done: Done, generation: u64, tx: &mut Tx) -> Result<String> {
@@ -303,13 +299,21 @@ impl State {
                 self.reload_config();
                 Ok("Настройки сохранены. Обновляются каталоги.".into())
             }
-            Done::Copy(path) => {
+            Done::Copy(path, draft) => {
+                self.word_draft = draft;
                 self.release = Some(path.clone());
                 self.dialog = Some(super::dialogs::Sheet::Release);
                 Ok(format!("Копия сохранена · {path}"))
             }
-            Done::Export(path, synthetic) => {
-                let profile = if synthetic {
+            Done::Export(document_io::workspace::WordExport {
+                path,
+                synthetic,
+                draft,
+            }) => {
+                self.word_draft = draft;
+                let profile = if draft {
+                    "Черновик Word. Остались незаполненные обязательные поля"
+                } else if synthetic {
                     "Встроенный профиль"
                 } else {
                     "Шаблон из каталога"

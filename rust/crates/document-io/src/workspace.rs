@@ -36,6 +36,12 @@ pub struct Workspace {
     dirty: bool,
 }
 
+pub struct WordExport {
+    pub path: String,
+    pub synthetic: bool,
+    pub draft: bool,
+}
+
 impl Default for Workspace {
     fn default() -> Self {
         Self {
@@ -114,7 +120,7 @@ impl Workspace {
     }
 
     pub fn apply(&mut self, cmd: Command) -> Result<ChangeSet> {
-        let changes = self.doc.apply(cmd).map_err(message)?;
+        let changes = self.doc.apply_form(cmd).map_err(message)?;
         self.dirty = true;
         Ok(changes)
     }
@@ -337,36 +343,38 @@ impl Workspace {
     }
 
     // Render before locking. Each destination rechecks its inputs under the writer lock.
-    fn with_release<T>(
-        &self,
-        finish: impl FnOnce(Prepared<'_>, &Writer) -> Result<T>,
-    ) -> Result<T> {
+    fn with_word<T>(&self, finish: impl FnOnce(Prepared<'_>, &Writer) -> Result<T>) -> Result<T> {
         self.ensure_images_bound()?;
         let profile = template().map_err(message)?;
         let input = self.check_origin(&profile)?;
         let id = next_id();
-        let dir = format!("out/{id}");
         let job = prepare(
             &id,
             digest(id.as_bytes()),
             &self.doc,
             input,
             &profile,
-            Target::Release(&dir),
+            Target::FormWord,
         )
         .map_err(message)?;
         let writer = Writer::acquire().map_err(message)?;
         finish(job, &writer)
     }
 
-    pub fn export_form(&self) -> Result<(String, bool)> {
-        self.with_release(|job, writer| {
+    pub fn export_word(&self) -> Result<WordExport> {
+        self.with_word(|job, writer| {
             job.publish(writer).map_err(message)?;
-            Ok((
-                job.manifest.files["docx"].path.clone(),
-                matches!(job.manifest.template.as_str(), "minimal" | "synthetic"),
-            ))
+            Ok(WordExport {
+                path: job.manifest.files["docx"].path.clone(),
+                synthetic: matches!(job.manifest.template.as_str(), "minimal" | "synthetic"),
+                draft: !job.manifest.missing.is_empty(),
+            })
         })
+    }
+
+    pub fn export_form(&self) -> Result<(String, bool)> {
+        let word = self.export_word()?;
+        Ok((word.path, word.synthetic))
     }
 
     pub fn export_saved(&self, path: &str) -> Result<(String, bool)> {
@@ -548,9 +556,8 @@ impl Workspace {
         Ok(saved)
     }
 
-    /// The OS Save dialog returns a single destination. Markdown keeps its
-    /// links verbatim. Word goes through the same validated release as the CLI.
-    pub fn export_copy(&self, path: &std::path::Path, word: bool) -> Result<()> {
+    /// Returns true for a Word draft with missing required fields.
+    pub fn export_copy(&self, path: &std::path::Path, word: bool) -> Result<bool> {
         let expected = if word { "docx" } else { "md" };
         if !path
             .extension()
@@ -561,8 +568,8 @@ impl Workspace {
         if path.try_exists().map_err(message)? {
             return Err("Файл уже существует. Выберите другое имя или папку.".into());
         }
-        let bytes = if word {
-            self.with_release(|job, _| {
+        let (bytes, draft) = if word {
+            self.with_word(|job, _| {
                 let current = template().map_err(message)?;
                 if &current != job.profile {
                     return Err("Шаблон изменился. Повторите выпуск.".into());
@@ -575,12 +582,14 @@ impl Workspace {
                         return Err("Изображение изменилось. Повторите выпуск.".into());
                     }
                 }
-                job.binary.ok_or_else(|| "Проверьте настройки Word.".into())
+                let bytes = job.binary.ok_or("Проверьте настройки Word.")?;
+                Ok((bytes, !job.manifest.missing.is_empty()))
             })?
         } else {
-            self.preview()?.into_bytes()
+            (self.preview()?.into_bytes(), false)
         };
         storage::export_copy(path, &bytes)
-            .map_err(|e| format!("Выберите свободное имя в доступной для записи папке. {e}"))
+            .map_err(|e| format!("Выберите свободное имя в доступной для записи папке. {e}"))?;
+        Ok(draft)
     }
 }

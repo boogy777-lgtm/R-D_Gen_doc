@@ -810,6 +810,25 @@ fn clearing_a_name_shows_a_hint_without_filling_the_value() {
         key(rt, Key::Command('a'));
         key(rt, Key::Backspace);
         assert!(shows_hint(rt, id), "{id}");
+        if id.starts_with("field-last.") || id == "field-meta.approver" {
+            rt.state.ready().unwrap();
+            let md = rt.state.workspace.preview().unwrap();
+            let doc = rt.state.workspace.document();
+            match id {
+                "field-last.author" => {
+                    assert!(doc.change_log()[0].author.is_empty() && doc.meta("author").is_empty());
+                    assert!(md.contains("| ФИО | Анна |"));
+                }
+                "field-last.reviewer" => {
+                    assert!(doc.change_log()[0].reviewer.is_empty());
+                    assert!(md.contains("| Анна | ФИО |"));
+                }
+                _ => {
+                    assert!(doc.meta("approver").is_empty());
+                    assert!(md.contains("ФИО утверждающего"));
+                }
+            }
+        }
         key(rt, Key::Text("Анна".into()));
         assert!(!shows_hint(rt, id), "{id}");
     }

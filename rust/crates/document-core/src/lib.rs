@@ -1,4 +1,4 @@
-//! Shared document state. Clients edit exclusively through Document::apply.
+//! Shared document state. Both protocol commands and form edits use the same mutation path.
 mod catalog;
 mod commands;
 mod movement;
@@ -7,7 +7,7 @@ mod numbering;
 mod revisions;
 mod starter;
 
-pub use catalog::{FieldKind, FieldSpec, catalog};
+pub use catalog::{FieldKind, FieldSpec, catalog, field_hint};
 pub use commands::{ChangeSet, Command, DomainError};
 pub use movement::Direction;
 pub use nodes::NodeId;
@@ -297,19 +297,37 @@ impl Document {
     pub fn missing(&self) -> Vec<&'static str> {
         catalog()
             .iter()
-            .filter(|spec| self.required(spec))
             .filter_map(|spec| {
                 let missing = match spec.kind {
-                    FieldKind::Sections => !self.sections().iter().any(|s| {
-                        !s.title.trim().is_empty()
-                            && !s.body.trim().is_empty()
-                            && s.body.trim() != spec.placeholder
-                            && s.body.trim() != "Раздел без заголовка — заполните описание."
-                            && !starter::starter(self.doc_type())
-                                .iter()
-                                .any(|(_, b)| b.trim() == s.body.trim())
-                    }),
+                    // Collections may be absent, but their existing rows must be complete.
+                    FieldKind::Terms => self
+                        .terms()
+                        .iter()
+                        .any(|t| t.term.trim().is_empty() || t.definition.trim().is_empty()),
+                    FieldKind::Links => self
+                        .data
+                        .related_documents
+                        .iter()
+                        .any(|v| v.trim().is_empty()),
+                    FieldKind::Appendices => self
+                        .data
+                        .appendices
+                        .iter()
+                        .any(|a| a.title.trim().is_empty()),
+                    FieldKind::Sections => {
+                        self.sections().iter().any(|s| s.title.trim().is_empty())
+                            || !self.sections().iter().any(|s| {
+                                let body = s.body.trim();
+                                !body.is_empty()
+                                    && body != spec.placeholder
+                                    && body != "Раздел без заголовка — заполните описание."
+                                    && !starter::starter(self.doc_type())
+                                        .iter()
+                                        .any(|(_, b)| b.trim() == body)
+                            })
+                    }
                     FieldKind::Revisions => !self.complete_log(),
+                    _ if !self.required(spec) => return None,
                     _ => {
                         let value = match spec.key {
                             "body.purpose" => self.purpose(),

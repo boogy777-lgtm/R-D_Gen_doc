@@ -146,7 +146,9 @@ pub(super) fn show(s: &State, k: &Kit, layer: &mut Vec<El>) {
                 .gap(10.)
                 .w_full()
                 .child(
-                    text(if std::path::Path::new(path).is_absolute() {
+                    text(if s.word_draft {
+                        "Заполните обязательные поля перед выпуском. В черновике на месте пустых значений показаны подсказки."
+                    } else if std::path::Path::new(path).is_absolute() {
                         "Копия сохранена. Относительные ссылки Markdown требуют файлов рядом с копией."
                     } else { "Word, Markdown и манифест сохранены в одной папке." })
                         .font(k.ty.ui_medium)
@@ -181,7 +183,15 @@ pub(super) fn show(s: &State, k: &Kit, layer: &mut Vec<El>) {
                         .build(k)
                         .key("folder"),
                 );
-            ("Выпуск готов", details, actions)
+            (
+                if s.word_draft {
+                    "Черновик Word"
+                } else {
+                    "Выпуск готов"
+                },
+                details,
+                actions,
+            )
         }
     };
     Dialog::new("sheet", title)

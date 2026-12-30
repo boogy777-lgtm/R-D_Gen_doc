@@ -205,7 +205,7 @@ fn editable_trailing_blocks_and_real_starter_content_roundtrip_in_every_form() {
             doc.apply(command(v)).unwrap();
         }
         let text = encode(&doc).unwrap();
-        assert!(text.contains("### Таблица 2\n"));
+        assert!(text.contains("### Таблица 2: Название таблицы\n"));
         assert_eq!(decode(&text).unwrap(), doc);
         let mut reopened = decode(&text.replace("Таблица 1: ", "Таблица № 1:")).unwrap();
         assert_eq!(reopened, doc);
@@ -214,7 +214,7 @@ fn editable_trailing_blocks_and_real_starter_content_roundtrip_in_every_form() {
             .unwrap();
         let saved = encode(&reopened).unwrap();
         assert!(!saved.contains("### Таблица 2"));
-        assert!(saved.contains("### Таблица 1\n\nПодпись"));
+        assert!(saved.contains("### Таблица 1: Название таблицы\n\nПодпись"));
         assert_eq!(decode(&saved).unwrap(), reopened);
     }
 }

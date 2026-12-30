@@ -73,6 +73,7 @@ struct State {
     job: Option<jobs::Job>,
     read: rune::Latest<Result<jobs::Read, String>>,
     release: Option<String>,
+    word_draft: bool,
     dialog: Option<dialogs::Sheet>,
 }
 
@@ -109,6 +110,7 @@ impl Default for State {
             job: None,
             read: rune::Latest::default(),
             release: None,
+            word_draft: false,
             dialog: None,
         };
         s.bind();
@@ -122,6 +124,7 @@ impl State {
         self.files.menu = None;
         self.references.open = None;
         self.release = None;
+        self.word_draft = false;
         self.dialog = None;
         self.inputs.clear();
         self.last_field = None;
@@ -449,7 +452,10 @@ impl State {
             TITLE => "название",
             PURPOSE => "цель",
             SCOPE => "область применения",
-            "body.sections" => "текст раздела",
+            "body.sections" => "заголовок и текст раздела",
+            "body.terms" => "термины и определения",
+            "body.related_documents" => "связанные документы",
+            "body.appendices" => "название приложения",
             "meta.approver" => "утверждающий",
             "meta.protocol" => "протокол",
             "body.change_log" | "meta.effective_date" | "meta.author" | "meta.revision" => {
