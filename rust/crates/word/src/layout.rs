@@ -1,4 +1,4 @@
-use document_core::Document;
+use document_core::{Document, field_hint};
 use docx_rs::*;
 
 // Column widths in twentieths of a point (567 dxa/cm).
@@ -169,6 +169,16 @@ fn revision_date(value: &str) -> String {
     value.into()
 }
 
+// The header, footer and title page are laid out separately from the Markdown body.
+fn metadata<'a>(doc: &'a Document, key: &str) -> &'a str {
+    let value = doc.meta(key.trim_start_matches("meta."));
+    if value.trim().is_empty() {
+        field_hint(key)
+    } else {
+        value
+    }
+}
+
 fn header(doc: &Document) -> Header {
     let label = |s: &str| {
         Paragraph::new().add_run(
@@ -182,20 +192,21 @@ fn header(doc: &Document) -> Header {
     let date = doc
         .change_log()
         .last()
-        .map_or_else(|| doc.meta("effective_date"), |r| r.date.as_str());
+        .filter(|r| !r.date.trim().is_empty())
+        .map_or_else(|| metadata(doc, "meta.effective_date"), |r| r.date.as_str());
     let pages = label("Стр:")
         .add_run(field(InstrText::PAGE(InstrPAGE::new())))
         .add_run(Run::new().add_text(" из "))
         .add_run(field(InstrText::NUMPAGES(InstrNUMPAGES::new())));
     let top = TableRow::new(vec![
-        entry("Наименование документа:", doc.title()).grid_span(2),
+        entry("Наименование документа:", metadata(doc, "meta.title")).grid_span(2),
         entry("Номер документа:", doc.doc_id()).grid_span(3),
     ]);
     let second = TableRow::new(vec![
-        entry("Владелец документа:", doc.meta("department")),
-        entry("Утвердил:", doc.meta("approver")),
+        entry("Владелец документа:", metadata(doc, "meta.department")),
+        entry("Утвердил:", metadata(doc, "meta.approver")),
         entry("Дата ред.:", &revision_date(date)),
-        entry("Номер ред.:", doc.revision()),
+        entry("Номер ред.:", metadata(doc, "meta.revision")),
         cell(pages, false),
     ]);
     Header::new().add_table(table(vec![top, second], HEADER.to_vec()))
@@ -217,11 +228,6 @@ pub fn text_lines(mut run: Run, mut text: &str) -> Run {
 }
 
 fn footer(text: &str) -> Footer {
-    let text = if text.trim().is_empty() {
-        "Печатные версии этого документа считаются НЕКОНТРОЛИРУЕМЫМИ."
-    } else {
-        text
-    };
     let mut p = Paragraph::new()
         .align(AlignmentType::Center)
         .add_run(text_lines(Run::new().italic().color("595959"), text));
@@ -236,21 +242,18 @@ fn footer(text: &str) -> Footer {
 }
 
 fn approval(doc: &Document, role: &str) -> Table {
-    let protocol = match doc.meta("protocol").trim() {
-        "" => "ХХ",
-        text => text,
-    };
+    let protocol = metadata(doc, "meta.protocol").trim();
     let info = Run::new()
         .add_text(role)
         .add_break(BreakType::TextWrapping)
-        .add_text(doc.meta("approver"))
+        .add_text(metadata(doc, "meta.approver"))
         .add_break(BreakType::TextWrapping)
         .add_text("ООО «БурСервис»")
         .add_break(BreakType::TextWrapping)
         .add_break(BreakType::TextWrapping)
         .add_text(format!(
             "{}, Протокол № {protocol}",
-            doc.meta("effective_date")
+            metadata(doc, "meta.effective_date")
         ));
     let cells = vec![
         TableCell::new()
@@ -285,7 +288,7 @@ pub fn title_and_contents(doc: &Document, fallback_role: &str) -> Docx {
                 .footer(720),
         )
         .header(header(doc))
-        .footer(footer(doc.meta("footer_text")));
+        .footer(footer(metadata(doc, "meta.footer_text")));
     let role = match doc.meta("approver_role").trim() {
         "" => fallback_role,
         role => role,
@@ -305,9 +308,12 @@ pub fn title_and_contents(doc: &Document, fallback_role: &str) -> Docx {
         .hide_tab_and_page_numbers_in_webview()
         .use_applied_paragraph_line_level();
     out.add_paragraph(
-        Paragraph::new()
-            .align(AlignmentType::Center)
-            .add_run(Run::new().size(44).bold().add_text(doc.title())),
+        Paragraph::new().align(AlignmentType::Center).add_run(
+            Run::new()
+                .size(44)
+                .bold()
+                .add_text(metadata(doc, "meta.title")),
+        ),
     )
     .add_paragraph(page_break())
     .add_paragraph(

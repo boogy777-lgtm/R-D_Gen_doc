@@ -134,7 +134,7 @@ const FIELDS: &[FieldSpec] = &[
             "revision.edit",
             "revision.remove",
         ],
-        "Добавьте строку ЛРИ через вкладку «Настройки»",
+        "Добавьте запись в лист регистрации изменений",
     ),
     field(
         "body.appendices",
@@ -157,6 +157,30 @@ const FIELDS: &[FieldSpec] = &[
 
 pub fn catalog() -> &'static [FieldSpec] {
     FIELDS
+}
+
+/// Display text for a vacant document field. Defaults apply only when the
+/// form has no specific prompt. Never use these strings to populate an edit.
+pub fn field_hint(key: &str) -> &'static str {
+    match key {
+        "section.title" => "Заголовок раздела",
+        "appendix.body" => "Текст приложения",
+        "table.title" => "Название таблицы",
+        "table.body" => "Содержимое таблицы",
+        "term" => "Термин",
+        "definition" => "Определение",
+        "author" | "reviewer" => "ФИО",
+        "description" => "Раздел или пункт, что изменено, причина и основание",
+        "date" => "ДД.ММ.ГГГГ",
+        "number" => "Номер (авто)",
+        _ => FIELDS.iter().find(|f| f.key == key).map_or("", |spec| {
+            if spec.placeholder.is_empty() {
+                key.strip_prefix("meta.").map_or("", default_text)
+            } else {
+                spec.placeholder
+            }
+        }),
+    }
 }
 
 pub(crate) fn default_text(key: &str) -> &'static str {

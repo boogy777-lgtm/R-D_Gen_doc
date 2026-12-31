@@ -134,6 +134,94 @@ fn edit_remove_and_renumber_collections_without_touching_the_log() {
 }
 
 #[test]
+fn clearing_existing_rows_is_local_and_keeps_unfinished_fields_visible() {
+    let mut doc = Document::new("ST", "ST-1").unwrap();
+    doc.apply(op(json!({"op":"edit","id":"s4","value":{"body":"Текст"}})))
+        .unwrap();
+    let initial = doc.missing();
+    for (field, value) in [
+        ("body.terms", json!({"term":"ЛРИ","definition":"Лист"})),
+        ("body.related_documents", json!("ST-2")),
+        ("body.appendices", json!({"title":"Акт"})),
+    ] {
+        assert!(!initial.contains(&field));
+        doc.apply(op(json!({"op":"add","field":field,"value":value})))
+            .unwrap();
+    }
+    assert_eq!(doc.missing(), initial);
+    for (id, field, key) in [
+        ("s5", "body.sections", "title"),
+        ("a1", "body.appendices", "title"),
+        ("t1", "body.terms", "term"),
+        ("t1", "body.terms", "definition"),
+        ("l1", "body.related_documents", ""),
+    ] {
+        let mut edit = Document::restore(doc.snapshot().clone(), Some("source")).unwrap();
+        let change = |text: &str| {
+            let value = if key.is_empty() {
+                json!(text)
+            } else {
+                json!({(key): text})
+            };
+            op(json!({"op":"edit","id":id,"value":value}))
+        };
+        assert!(edit.apply(change("")).is_err());
+        assert!(edit.apply_form(change(" ")).is_err());
+        assert!(edit.apply_form(change("A\nB")).is_err());
+        assert_eq!(edit.original(), Some("source"));
+        assert_eq!(edit.apply_form(change("")).unwrap().field, field);
+        assert!(!edit.original_body_is_current());
+        assert_eq!(edit.imported_source(), Some(("source", false)));
+        assert!(edit.missing().contains(&field));
+        edit.apply_form(change("Значение")).unwrap();
+        assert_eq!(edit.missing(), initial);
+    }
+    assert!(
+        doc.apply_form(op(
+            json!({"op":"add","field":"body.related_documents","value":""})
+        ))
+        .is_err()
+    );
+}
+
+#[test]
+fn a_cleared_revision_must_be_completed_before_it_becomes_history() {
+    let row =
+        json!({"date":"03.02.2026","author":"Автор","reviewer":"Эксперт","description":"Данные"});
+    let append = || op(json!({"op":"revision.append","value":row}));
+    let mut doc = Document::new("ST", "ST-1").unwrap();
+    doc.apply(append()).unwrap();
+    doc.apply(append()).unwrap();
+    let patch = |rev: &str, key: &str, text: &str| {
+        op(json!({"op":"revision.edit","revision":rev,"value":{(key):text}}))
+    };
+    for key in ["author", "reviewer", "description"] {
+        let mut edit = Document::restore(doc.snapshot().clone(), Some("source")).unwrap();
+        assert!(edit.apply_form(patch("1", key, "")).is_err());
+        assert!(edit.apply_form(patch("2", key, " ")).is_err());
+        assert!(edit.apply(patch("2", key, "")).is_err());
+        assert_eq!(edit.original(), Some("source"));
+        edit.apply_form(patch("2", key, "")).unwrap();
+        assert!(!edit.original_body_is_current());
+        assert_eq!(edit.imported_source(), Some(("source", true)));
+        assert_eq!(edit.meta("author").is_empty(), key == "author");
+        assert!(edit.missing().contains(&"body.change_log"));
+        assert!(edit.apply(append()).is_err());
+        assert!(
+            edit.apply_form(op(
+                json!({"op":"revision.register","revision":"3","value":row})
+            ))
+            .is_err()
+        );
+        edit.apply_form(patch("2", key, row[key].as_str().unwrap()))
+            .unwrap();
+        assert_eq!(edit, doc);
+        edit.apply_form(append()).unwrap();
+        assert_eq!(edit.revision(), "3");
+    }
+}
+
+#[test]
 fn malformed_collection_operations_are_atomic() {
     let mut doc = Document::new("WM", "WM-3").unwrap();
     doc.apply(op(json!({"op":"add","field":"body.appendices","value":{"title":"Форма","tables":[{"title":"Таблица"}]}}))).unwrap();

@@ -246,6 +246,19 @@ fn rune_releases_form_and_saved_file_separately() {
         "Проверка комплекта документации"
     );
     assert!(!rt.state.dirty());
+    click(&mut rt, &format!("field-{TITLE}"));
+    key(&mut rt, Key::Command('a'));
+    key(&mut rt, Key::Backspace);
+    assert!(rt.state.workspace.document().title().is_empty());
+    key(&mut rt, Key::Command('e'));
+    until(&mut rt, |s| s.job.is_none());
+    assert!(rt.state.word_draft, "{:?}", rt.state.message);
+    let path = Path::new(rt.state.release.as_ref().unwrap());
+    assert!(fs::read(path).unwrap().starts_with(b"PK"));
+    let md = fs::read_to_string(path.with_extension("md")).unwrap();
+    assert!(md.contains("Полное название документа"));
+    assert!(rt.state.dirty());
+    assert_eq!(fs::read_to_string("docs/ST-001.md").unwrap(), original);
 }
 
 #[test]

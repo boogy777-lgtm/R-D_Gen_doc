@@ -784,6 +784,88 @@ fn long_title_and_release_fit_the_narrow_toolbar() {
 }
 
 #[test]
+fn clearing_a_name_shows_a_hint_without_filling_the_value() {
+    fn shows_hint(rt: &mut Runtime<State>, id: &str) -> bool {
+        settle(rt);
+        let frame = rt.frame_snapshot(0.).snapshot;
+        let elements = rt.elements();
+        let [x, y, w, h] = elements
+            .iter()
+            .find(|e| e.key.as_deref() == Some(id))
+            .unwrap()
+            .rect;
+        frame.commands.iter().any(|op| {
+            let rune::PaintCommand::Text(run) = op else {
+                return false;
+            };
+            run.placeholder
+                && run.display.starts_with("ФИО")
+                && (x..x + w).contains(&run.baseline_origin[0])
+                && (y..y + h).contains(&run.baseline_origin[1])
+        })
+    }
+
+    fn clear_and_retype(rt: &mut Runtime<State>, id: &str) {
+        click(rt, id);
+        key(rt, Key::Command('a'));
+        key(rt, Key::Backspace);
+        assert!(shows_hint(rt, id), "{id}");
+        if id.starts_with("field-last.") || id == "field-meta.approver" {
+            rt.state.ready().unwrap();
+            let md = rt.state.workspace.preview().unwrap();
+            let doc = rt.state.workspace.document();
+            match id {
+                "field-last.author" => {
+                    assert!(doc.change_log()[0].author.is_empty() && doc.meta("author").is_empty());
+                    assert!(md.contains("| ФИО | Анна |"));
+                }
+                "field-last.reviewer" => {
+                    assert!(doc.change_log()[0].reviewer.is_empty());
+                    assert!(md.contains("| Анна | ФИО |"));
+                }
+                _ => {
+                    assert!(doc.meta("approver").is_empty());
+                    assert!(md.contains("ФИО утверждающего"));
+                }
+            }
+        }
+        key(rt, Key::Text("Анна".into()));
+        assert!(!shows_hint(rt, id), "{id}");
+    }
+
+    let mut rt = runtime();
+    until(&mut rt, |s| !s.config.loading.is_busy());
+    navigate(&mut rt, Key::End, LOG);
+    rt.update(|s, _| s.config.current.author = "Орлов".into());
+    settle(&mut rt);
+    assert!(rt.frame_snapshot(0.).snapshot.commands.iter().any(|op|
+        matches!(op, rune::PaintCommand::Text(run) if run.placeholder && run.display.as_ref() == "ФИО · Орлов")
+    ));
+    assert!(rt.state.inputs["author"].text.is_empty());
+    fill(&mut rt, "date", "27.12.2026");
+    fill(&mut rt, "description", "Выпуск");
+    for id in ["author", "reviewer"] {
+        fill(&mut rt, id, "Иван");
+        clear_and_retype(&mut rt, &format!("field-{id}"));
+        assert_eq!(rt.state.inputs[id].text, "Анна");
+    }
+    click(&mut rt, "append");
+    for id in ["last.author", "last.reviewer"] {
+        clear_and_retype(&mut rt, &format!("field-{id}"));
+        assert_eq!(rt.state.inputs[id].text, "Анна");
+    }
+    tab(&mut rt, 1);
+    fill(&mut rt, "meta.approver", "Иван");
+    clear_and_retype(&mut rt, "field-meta.approver");
+    assert_eq!(rt.state.workspace.document().meta("approver"), "Анна");
+    assert!(!shows_hint(&mut rt, "field-meta.protocol"));
+    click(&mut rt, "preferences");
+    click(&mut rt, "default-author");
+    key(&mut rt, Key::Text("Иван".into()));
+    clear_and_retype(&mut rt, "default-author");
+}
+
+#[test]
 fn revision_fields_accept_line_breaks_and_fit_the_small_window() {
     let mut rt = runtime();
     navigate(&mut rt, Key::End, LOG);

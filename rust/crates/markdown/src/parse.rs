@@ -19,7 +19,9 @@ pub fn decode(raw: &str) -> Result<Document, Error> {
         .ok_or(Error::Yaml)?;
     let mut data = Snapshot::with_defaults();
     read_yaml(yaml, &mut data)?;
-    parse_body(rest, &mut data)?;
+    let (hints, body) = crate::read_hints(rest);
+    parse_body(body, &mut data)?;
+    crate::hints::restore(&mut data, &hints);
     Ok(Document::restore(data, Some(raw))?)
 }
 

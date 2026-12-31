@@ -49,7 +49,6 @@ fn fill(job: &Value) -> Workspace {
     let mut form = Workspace::default();
     assert!(!form.validate().is_empty());
     assert!(form.list().unwrap().is_empty());
-    assert!(form.export_form().is_err());
     assert!(!Path::new("out").exists());
     for operation in job["ops"].as_array().unwrap() {
         form.apply(serde_json::from_value(operation.clone()).unwrap())
@@ -68,17 +67,74 @@ fn assert_pair(path: &str, cli: &Value) {
 }
 
 #[test]
+fn incomplete_word_is_a_draft_and_release_still_requires_real_values() {
+    isolated(
+        "incomplete_word_is_a_draft_and_release_still_requires_real_values",
+        || {
+            let mut form = Workspace::default();
+            let missing = form.validate();
+            assert!(missing.iter().any(|field| field == "meta.title"));
+            let copy = std::env::current_dir().unwrap().join("Черновик.docx");
+            assert!(form.export_copy(&copy, true).unwrap());
+            assert!(!Path::new("out").exists());
+            let export = form.export_word().unwrap();
+            assert!(export.draft);
+            let word = export.path;
+            assert!(word.starts_with("out/draft-"));
+            let dir = Path::new(&word).parent().unwrap();
+            let manifest: Value =
+                serde_json::from_slice(&fs::read(dir.join("manifest.json")).unwrap()).unwrap();
+            assert_eq!(manifest["missing"], json!(missing));
+            let text = fs::read_to_string(Path::new(&word).with_extension("md")).unwrap();
+            for hint in [
+                "Полное название документа",
+                "Опишите цель документа",
+                "ФИО утверждающего",
+            ] {
+                assert!(text.contains(hint), "{hint}");
+            }
+            let bytes = fs::read(&word).unwrap();
+            assert_eq!(bytes, fs::read(copy).unwrap());
+            let saved = form.save().unwrap();
+            assert_eq!(fs::read_to_string(&saved).unwrap(), text);
+            assert!(form.document().title().is_empty());
+            assert!(form.document().change_log().is_empty());
+            assert_eq!(form.validate(), missing);
+            let (reopened, _) = form.export_saved(&saved).unwrap();
+            assert!(reopened.starts_with("out/draft-"));
+            assert_eq!(bytes, fs::read(reopened).unwrap());
+            let profile = document_io::template().unwrap();
+            assert!(matches!(
+                document_io::prepare(
+                    "strict",
+                    String::new(),
+                    form.document(),
+                    None,
+                    &profile,
+                    document_io::Target::Release("out/strict")
+                ),
+                Err(document_io::Error::Missing(_))
+            ));
+            assert!(!Path::new("out/strict").exists());
+        },
+    );
+}
+
+#[test]
 fn same_release_and_six_edits() {
     isolated("same_release_and_six_edits", || {
         let job: Value = serde_json::from_str(RELEASE).unwrap();
         let mut form = fill(&job);
         let copy = std::env::current_dir().unwrap().join("Копия.docx");
-        form.export_copy(&copy, true).unwrap();
+        assert!(!form.export_copy(&copy, true).unwrap());
         assert!(!Path::new("out").exists());
         assert!(form.export_copy(&copy, true).is_err());
         let original = cli(&job);
-        let (first, synthetic) = form.export_form().unwrap();
-        assert!(synthetic);
+        let release = form.export_word().unwrap();
+        assert!(release.synthetic);
+        assert!(!release.draft);
+        let first = release.path;
+        assert!(first.starts_with("out/gui-"));
         assert_pair(&first, &original);
         assert_eq!(fs::read(copy).unwrap(), fs::read(&first).unwrap());
         assert!(form.dirty());

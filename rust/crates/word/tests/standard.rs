@@ -119,6 +119,96 @@ fn st_release_is_repeatable_and_keeps_real_word_fields() {
 }
 
 #[test]
+fn cleared_fields_are_visible_in_word_before_and_after_reopening() {
+    let mut doc = release();
+    for key in [
+        "meta.title",
+        "meta.department",
+        "meta.approver",
+        "meta.protocol",
+        "meta.footer_text",
+        "body.purpose",
+        "body.scope",
+    ] {
+        doc.apply(Command::Set {
+            field: key.into(),
+            value: json!(""),
+        })
+        .unwrap();
+    }
+    let profile = DocxExporter::new("ST", TEMPLATE).unwrap();
+    let saved = markdown::encode(&doc).unwrap();
+    let reopened = markdown::decode(&saved).unwrap();
+    assert_eq!(doc, reopened);
+    let bytes = profile.export(&doc).unwrap();
+    assert_eq!(bytes, profile.export(&reopened).unwrap());
+    let body = part(&bytes, "word/document.xml");
+    let header = part(&bytes, "word/header1.xml");
+    let footer = part(&bytes, "word/footer1.xml");
+    for xml in [&body, &header, &footer] {
+        assert!(!xml.contains("gendoc:empty"));
+    }
+    for expected in ["Полное название документа", "ФИО утверждающего"]
+    {
+        assert!(
+            body.contains(expected) && header.contains(expected),
+            "{expected}"
+        );
+    }
+    for expected in [
+        "Опишите цель документа",
+        "Где и к кому применяется",
+        document_core::field_hint("meta.protocol"),
+    ] {
+        assert!(body.contains(expected), "{expected}");
+    }
+    assert!(header.contains(document_core::field_hint("meta.department")));
+    assert!(footer.contains(document_core::field_hint("meta.footer_text")));
+    assert!(reopened.missing().contains(&"meta.approver"));
+    assert!(reopened.meta("approver").is_empty());
+}
+
+#[test]
+fn empty_log_appendix_and_links_print_examples_without_creating_data() {
+    let doc = Document::new("ST", "ST-001").unwrap();
+    let exporter = DocxExporter::new("ST", TEMPLATE).unwrap();
+    let bytes = exporter.export(&doc).unwrap();
+    let body = part(&bytes, "word/document.xml");
+    let text = paragraphs(&body);
+    for (expected, count) in [
+        ("ФИО", 2),
+        ("Номер (авто)", 1),
+        (document_core::field_hint("body.change_log"), 1),
+        ("Приложение 1", 1),
+        (document_core::field_hint("body.appendices"), 1),
+        (document_core::field_hint("appendix.body"), 1),
+        ("Термин — Определение", 1),
+        (document_core::field_hint("body.parent_document"), 1),
+        (document_core::field_hint("body.related_documents"), 1),
+    ] {
+        assert_eq!(
+            text.iter().filter(|s| *s == expected).count(),
+            count,
+            "{expected}"
+        );
+    }
+    let xml = Xml::parse(&body).unwrap();
+    let date = xml
+        .descendants()
+        .find(|n| n.has_tag_name("t") && n.text() == Some(document_core::field_hint("date")))
+        .unwrap();
+    let run = date.parent().unwrap();
+    assert!(run.descendants().any(|n| {
+        n.has_tag_name("sz")
+            && n.attributes()
+                .any(|a| a.name() == "val" && a.value() == "16")
+    }));
+    let saved = markdown::decode(&markdown::encode_for_word(&doc).unwrap()).unwrap();
+    assert_eq!(saved, doc);
+    assert_eq!(bytes, exporter.export(&saved).unwrap());
+}
+
+#[test]
 fn exported_snapshot_tracks_unsaved_text_and_escapes_xml() {
     let mut doc = release();
     let exporter = DocxExporter::new("ST", TEMPLATE).unwrap();
@@ -161,10 +251,9 @@ fn template_profile_cannot_be_substituted_silently() {
 fn reference_markdown_yields_the_same_ordered_paragraphs_and_parts() {
     let source = include_str!("../../../../Migration/fixtures/reference/ST-001.md");
     let doc = markdown::decode(source).unwrap();
-    let bytes = DocxExporter::new("ST", TEMPLATE)
-        .unwrap()
-        .export(&doc)
-        .unwrap();
+    let exporter = DocxExporter::new("ST", TEMPLATE).unwrap();
+    let bytes = exporter.export_markdown(&doc, source).unwrap();
+    let projected = exporter.export(&doc).unwrap();
     let mut package = ZipArchive::new(Cursor::new(&bytes)).unwrap();
     assert_eq!(package.len(), 8);
     for name in [
@@ -178,11 +267,25 @@ fn reference_markdown_yields_the_same_ordered_paragraphs_and_parts() {
     }
     let expected: std::collections::BTreeMap<String, Vec<String>> =
         serde_json::from_str(include_str!("reference-paragraphs.json")).unwrap();
-    for (name, expected) in expected {
+    for (name, mut expected) in expected {
         let xml = part(&bytes, &name);
         let actual = paragraphs(&xml);
         assert_eq!(actual, expected, "{name}");
+        // The original file predates the hint marker. Exporting it from the
+        // editor should add exactly one hint under each empty section.
+        if name == "word/document.xml" {
+            for number in 4..=8 {
+                let heading = format!("{number} ");
+                let pos = expected
+                    .iter()
+                    .position(|t| t.starts_with(&heading))
+                    .unwrap();
+                expected.insert(pos + 1, "Опишите содержание раздела".into());
+            }
+        }
+        assert_eq!(paragraphs(&part(&projected, &name)), expected, "{name}");
     }
+    assert_eq!(markdown::encode(&doc).unwrap(), source);
 }
 
 fn paragraphs(xml: &str) -> Vec<String> {
@@ -232,6 +335,17 @@ fn seven_types_keep_their_own_starters_links_and_numbered_appendices() {
             .unwrap_or_else(|e| panic!("{kind}: {e}"));
         let xml = part(&package, "word/document.xml");
         let text = paragraphs(&xml);
+        for key in [
+            "body.terms",
+            "body.parent_document",
+            "body.related_documents",
+            "body.change_log",
+            "body.appendices",
+        ] {
+            let hint = document_core::field_hint(key);
+            assert!(!text.iter().any(|t| t.contains(hint)), "{kind}: {hint}");
+        }
+        assert!(!text.iter().any(|t| t == "ФИО"));
         for section in doc.sections() {
             let item = format!("{} {}", section.number, section.title);
             assert!(text.contains(&item), "{kind}: {item}");

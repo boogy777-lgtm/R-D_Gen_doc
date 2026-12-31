@@ -149,7 +149,13 @@ pub(super) fn render(s: &State, cx: &mut Cx<State>) -> El {
     discard(s, k, &mut layer);
     super::dialogs::show(s, k, &mut layer);
     let (width, height) = cx.window_size();
-    let controls = (dark, s.tab == 2, s.job.is_some(), s.release.is_some());
+    let controls = (
+        dark,
+        s.tab == 2,
+        s.job.is_some(),
+        s.release.is_some(),
+        s.word_draft,
+    );
     let toolbar = rune::memo("editor-buttons", controls, || buttons(s, k));
     let tabs = rune::memo("tabs", (dark, s.tab), || {
         ui::tabs(k, &TABS, s.tab, "content", |s: &mut State, i, _| {
@@ -350,7 +356,7 @@ fn buttons(s: &State, k: &Kit) -> El {
             .child(
                 Button::new("Word из формы")
                     .icon(&ui::glyphs::FILE_TEXT)
-                    .help("Создать выпуск из текущей формы")
+                    .help("Создать Word из формы. При пропусках в обязательных полях получится черновик.")
                     .shortcut("mod+e")
                     .variant(ButtonVariant::Submit)
                     .disabled(s.job.is_some())
@@ -361,11 +367,15 @@ fn buttons(s: &State, k: &Kit) -> El {
     }
     if s.release.is_some() {
         group = group.child(
-            Button::new("Выпуск")
-                .help("Путь к последнему выпуску и папка с файлами")
-                .on_press(|s: &mut State| s.dialog = Some(super::dialogs::Sheet::Release))
-                .build(k)
-                .key("release"),
+            Button::new(if s.word_draft {
+                "Черновик"
+            } else {
+                "Выпуск"
+            })
+            .help("Показать путь к документу и открыть папку")
+            .on_press(|s: &mut State| s.dialog = Some(super::dialogs::Sheet::Release))
+            .build(k)
+            .key("release"),
         );
     }
     group

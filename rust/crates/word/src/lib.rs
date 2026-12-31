@@ -100,7 +100,7 @@ impl DocxExporter {
 
 impl WordExporter for DocxExporter {
     fn export(&self, document: &Document) -> Result<Vec<u8>, String> {
-        let md = markdown::encode(document).map_err(|e| e.to_string())?;
+        let md = markdown::encode_for_word(document).map_err(|e| e.to_string())?;
         self.export_markdown(document, &md)
     }
 }
@@ -113,6 +113,7 @@ impl DocxExporter {
             return Err("Профиль Word и тип документа не совпадают".into());
         }
         let (_, body) = split_frontmatter(md)?;
+        let body = markdown::without_hint_marker(body);
         if md.chars().any(|c| matches!(c, '\0'..='\u{8}' | '\u{b}' | '\u{c}' | '\u{e}'..='\u{1f}' | '\u{fffe}' | '\u{ffff}')) {
             return Err("Invalid XML character".into());
         }

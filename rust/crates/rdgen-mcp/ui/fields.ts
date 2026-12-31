@@ -98,6 +98,8 @@ export function renderFields(view: View, catalog: Catalog | undefined, changes: 
     if (control instanceof HTMLTextAreaElement) {
       control.rows = 3;
       control.placeholder = 'Раздел или пункт, что изменено, причина и основание';
+    } else if (key === 'author' || key === 'reviewer') {
+      control.placeholder = 'ФИО';
     }
     control.value = draft[key];
     control.dataset.revision = key;

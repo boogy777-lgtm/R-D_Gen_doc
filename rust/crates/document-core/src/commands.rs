@@ -128,6 +128,10 @@ pub(crate) fn one_line(s: &str) -> bool {
     !s.trim().is_empty() && !s.contains(['\n', '\r'])
 }
 
+pub(crate) fn edit_line(s: &str, allow_clear: bool) -> bool {
+    (allow_clear && s.is_empty()) || one_line(s)
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Edit {
@@ -159,9 +163,9 @@ fn revision_patch<'de, D: serde::Deserializer<'de>>(
     object(Value::deserialize(deserializer)?, "body.change_log").map_err(serde::de::Error::custom)
 }
 
-fn link_value(value: Value) -> Result<String, DomainError> {
+fn link_value(value: Value, allow_clear: bool) -> Result<String, DomainError> {
     match value {
-        Value::String(link) if one_line(&link) => Ok(link),
+        Value::String(link) if edit_line(&link, allow_clear) => Ok(link),
         _ => Err(DomainError::Invalid("body.related_documents".into())),
     }
 }
@@ -171,14 +175,14 @@ fn edit_content(
     body: &mut String,
     value: Value,
     field: &str,
-    allow_blank: bool,
+    allow_clear: bool,
 ) -> Result<(), DomainError> {
     let invalid = || DomainError::Invalid(field.into());
     let edit: Edit = object(value, field)?;
     if edit
         .title
         .as_ref()
-        .is_some_and(|s| !one_line(s) && !(allow_blank && s.is_empty()))
+        .is_some_and(|s| !edit_line(s, allow_clear))
         || (edit.title.is_none() && edit.body.is_none())
     {
         return Err(invalid());
@@ -203,6 +207,20 @@ fn remove_row<T>(items: &mut Vec<T>, index: usize) -> Result<(), DomainError> {
 impl Document {
     /// Each operation validates before mutating. Failed operations keep the source bytes intact.
     pub fn apply(&mut self, command: Command) -> Result<ChangeSet, DomainError> {
+        self.apply_command(command, false)
+    }
+
+    /// The local form can clear an existing value while editing a draft.
+    /// Creating a row and validating a release still require complete input.
+    pub fn apply_form(&mut self, command: Command) -> Result<ChangeSet, DomainError> {
+        self.apply_command(command, true)
+    }
+
+    fn apply_command(
+        &mut self,
+        command: Command,
+        allow_clear: bool,
+    ) -> Result<ChangeSet, DomainError> {
         let mut remap = None;
         let (field, id) = match command {
             Command::Set { field, value } => {
@@ -266,13 +284,13 @@ impl Document {
                         &mut section.body,
                         value,
                         "body.sections",
-                        false,
+                        allow_clear,
                     )?;
                     "body.sections"
                 } else {
                     let node: NodeId = id.parse()?;
                     allowed(node.field(), "edit")?;
-                    self.edit_row(node, value)?;
+                    self.edit_row(node, value, allow_clear)?;
                     node.field()
                 };
                 (field.into(), Some(id))
@@ -335,7 +353,7 @@ impl Document {
                 ("body.change_log".into(), None)
             }
             Command::RevisionEdit { revision, value } => {
-                self.edit_revision(&revision, value)?;
+                self.edit_revision(&revision, value, allow_clear)?;
                 ("body.change_log".into(), None)
             }
             Command::RevisionRemove { revision } => {
@@ -383,7 +401,7 @@ impl Document {
                 id.to_string()
             }
             FieldKind::Links => {
-                let link = link_value(value)?;
+                let link = link_value(value, false)?;
                 let id = NodeId::Link(self.data.related_documents.len());
                 self.data.related_documents.push(link);
                 id.to_string()
@@ -423,7 +441,12 @@ impl Document {
         })
     }
 
-    fn edit_row(&mut self, node: NodeId, value: Value) -> Result<(), DomainError> {
+    fn edit_row(
+        &mut self,
+        node: NodeId,
+        value: Value,
+        allow_clear: bool,
+    ) -> Result<(), DomainError> {
         let field = node.field();
         let invalid = || DomainError::Invalid(field.into());
         match node {
@@ -433,7 +456,7 @@ impl Document {
                     .appendices
                     .get_mut(i)
                     .ok_or(DomainError::NotFound)?;
-                edit_content(&mut app.title, &mut app.body, value, field, false)?;
+                edit_content(&mut app.title, &mut app.body, value, field, allow_clear)?;
             }
             NodeId::Table(a, t) => {
                 let row = self
@@ -445,7 +468,7 @@ impl Document {
                 edit_content(&mut row.title, &mut row.body, value, field, true)?;
             }
             NodeId::Link(i) => {
-                let link = link_value(value)?;
+                let link = link_value(value, allow_clear)?;
                 *self
                     .data
                     .related_documents
@@ -454,8 +477,9 @@ impl Document {
             }
             NodeId::Term(i) => {
                 let edit: TermEdit = object(value, field)?;
-                if edit.term.as_deref().is_some_and(|s| !one_line(s))
-                    || edit.definition.as_deref().is_some_and(|s| !one_line(s))
+                let invalid_line = |s: &str| !edit_line(s, allow_clear);
+                if edit.term.as_deref().is_some_and(invalid_line)
+                    || edit.definition.as_deref().is_some_and(invalid_line)
                     || (edit.term.is_none() && edit.definition.is_none())
                 {
                     return Err(invalid());

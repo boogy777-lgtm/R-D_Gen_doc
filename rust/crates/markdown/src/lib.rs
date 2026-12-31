@@ -1,5 +1,6 @@
 //! The project dialect is stricter than CommonMark. A write must re-open as the
 //! same document; ambiguous boundaries and unrepresentable values are rejected.
+mod hints;
 mod parse;
 mod syntax;
 
@@ -41,39 +42,106 @@ fn link(value: &str) -> String {
     format!("{LINK_OPEN}{}{LINK_CLOSE}", escape(value))
 }
 
+// Keep provenance outside the document model. A literal matching a prompt
+// (including a real document code) is never enough to erase a user's text.
+const HINT_PREFIX: &str = "<!-- gendoc:empty-v1 ";
+
+fn read_hints(body: &str) -> (hints::Hints, &str) {
+    if let Some((line, content)) = body.split_once('\n')
+        && let Some(json) = line
+            .trim_end_matches('\r')
+            .strip_prefix(HINT_PREFIX)
+            .and_then(|line| line.strip_suffix(" -->"))
+        && let Ok(map) = serde_json::from_str::<hints::Hints>(json)
+        && map.iter().all(|(key, value)| {
+            value.trim().is_empty()
+                && key.bytes().all(|b| {
+                    b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'_' | b'.')
+                })
+        })
+    {
+        return (map, content);
+    }
+    (hints::Hints::new(), body)
+}
+
+/// Word renders the substituted values, never the editor's bookkeeping.
+pub fn without_hint_marker(body: &str) -> &str {
+    read_hints(body).1
+}
+
 pub fn encode(document: &Document) -> Result<String, MarkdownError> {
     if let Some(raw) = document.original() {
         return Ok(raw.to_owned());
     }
-    let data = document.snapshot();
-    let output = if let Some((raw, changed)) = document.imported_source() {
+    render(document, false)
+}
+
+/// Older Markdown may contain literal blanks. Fill those in the exported
+/// copy too, without rewriting the source on disk.
+pub fn encode_for_word(document: &Document) -> Result<String, MarkdownError> {
+    render(document, true)
+}
+
+fn render(document: &Document, for_word: bool) -> Result<String, MarkdownError> {
+    let source = document.imported_source();
+    let (first, yaml, body, eol) = if let Some((raw, _)) = source {
         let (first, rest) = raw.split_once('\n').ok_or(MarkdownError::Yaml)?;
         let eol = if first.ends_with('\r') { "\r\n" } else { "\n" };
         let (yaml, body) = rest
             .split_once(&format!("{eol}---{eol}"))
             .ok_or(MarkdownError::Yaml)?;
-        let header = if changed {
-            patch_metadata(yaml, data, eol)?
+        (first, yaml, body, eol)
+    } else {
+        ("---", "", "", "\n")
+    };
+    let (mut hints, body) = read_hints(body);
+    let metadata_changed = source.is_none_or(|(_, changed)| changed);
+    let body_changed = !document.original_body_is_current();
+    let project_meta = metadata_changed || for_word;
+    let project_body = body_changed || for_word;
+    let previous = if for_word {
+        hints.clone()
+    } else {
+        hints::Hints::new()
+    };
+    let mut data = document.snapshot().clone();
+    hints::project(&mut data, &mut hints, project_meta, project_body);
+    // If a user filled an example row outside GenDoc, even a field whose key
+    // hasn't changed can now need a different prompt (row vs collection).
+    let new_hints = |meta: bool| {
+        for_word && {
+            let part = |(key, _): &(&String, &String)| key.starts_with("meta.") == meta;
+            hints.iter().filter(part).ne(previous.iter().filter(part))
+        }
+    };
+    let write_body = body_changed || new_hints(false);
+    let header = if source.is_none() {
+        serde_saphyr::to_string(&data.metadata)
+            .map_err(|_| MarkdownError::Yaml)?
+            .trim_end_matches('\n')
+            .to_owned()
+    } else if metadata_changed || new_hints(true) {
+        patch_metadata(yaml, &data, eol, &mut hints, for_word)?
+    } else {
+        yaml.to_owned()
+    };
+    let mut output = format!("{first}\n{header}{eol}---{eol}");
+    if !hints.is_empty() {
+        let json = serde_json::to_string(&hints).map_err(|_| MarkdownError::Lossy)?;
+        write!(output, "{HINT_PREFIX}{json} -->{eol}").unwrap();
+    }
+    if write_body {
+        output.push_str(eol);
+        let text = encode_body(&data);
+        if eol == "\n" {
+            output.push_str(&text);
         } else {
-            yaml.to_owned()
-        };
-        if document.original_body_is_current() {
-            format!("{first}\n{header}{eol}---{eol}{body}")
-        } else {
-            let mut out = encode_body(data);
-            if eol != "\n" {
-                out = out.replace('\n', eol);
-            }
-            format!("{first}\n{header}{eol}---{eol}{eol}{out}")
+            output.push_str(&text.replace('\n', eol));
         }
     } else {
-        let yaml = serde_saphyr::to_string(&data.metadata).map_err(|_| MarkdownError::Yaml)?;
-        format!(
-            "---\n{}\n---\n\n{}",
-            yaml.trim_end_matches('\n'),
-            encode_body(data)
-        )
-    };
+        output.push_str(body);
+    }
     if decode(&output)? != *document {
         return Err(MarkdownError::Lossy);
     }
@@ -157,6 +225,8 @@ fn patch_metadata(
     yaml: &str,
     data: &document_core::Snapshot,
     eol: &str,
+    hints: &mut hints::Hints,
+    for_word: bool,
 ) -> Result<String, MarkdownError> {
     use serde_json::Value;
     use serde_saphyr::Spanned;
@@ -177,11 +247,27 @@ fn patch_metadata(
             .find(|(_, current)| *current == key)
             .map(|(old, _)| *old);
         let Some(token) = positions.get(key).or_else(|| positions.get(old_key?)) else {
+            // Metadata edits must not append unrelated fields absent from an
+            // older YAML header. Explicit clears of a nonempty default count.
+            let field = format!("meta.{key}");
+            if !for_word
+                && let Some(blank) = hints.get(&field)
+                && baseline.metadata.get(key).and_then(Value::as_str) == Some(blank)
+            {
+                hints.remove(&field);
+                continue;
+            }
             write!(header, "{eol}{key}: {value}").unwrap();
             continue;
         };
         let span = token.referenced.span();
         let start = span.byte_offset().ok_or(MarkdownError::Lossy)? as usize;
+        // For "title: # comment" the parser marks the colon with a
+        // zero-length null span. Insert the text just after that colon.
+        let omitted = token.value.is_null()
+            && span.byte_len() == Some(0)
+            && yaml.as_bytes().get(start) == Some(&b':');
+        let start = start + usize::from(omitted);
         if !positions.contains_key(key) {
             // Patch an unambiguous legacy key on the same line. Appending a
             // second alias would make the mapping impossible to reopen.
@@ -250,6 +336,8 @@ fn patch_metadata(
             }
             range = line..line + original.len();
             replacement.insert_str(0, "  ");
+        } else if omitted {
+            replacement.insert(0, ' ');
         } else if token.value.is_array() || raw.is_empty() {
             return Err(MarkdownError::Lossy);
         }

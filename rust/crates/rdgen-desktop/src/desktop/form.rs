@@ -40,6 +40,27 @@ pub(super) fn input_with_select(s: &State, k: &Kit, key: &str, label: &str, sele
     ui::field(k, label, error, controls)
 }
 
+fn placeholder(s: &State, key: &str, label: &str) -> String {
+    use document_core::{NodeId, field_hint};
+    let spec = match super::blocks::address(key) {
+        Some((NodeId::Appendix(_), "title")) => "body.appendices",
+        Some((NodeId::Appendix(_), _)) => "appendix.body",
+        Some((NodeId::Table(..), "title")) => "table.title",
+        Some((NodeId::Table(..), _)) => "table.body",
+        Some((NodeId::Term(_), part)) => part,
+        Some((NodeId::Link(_), _)) => "body.related_documents",
+        None if key == super::blocks::LINK => "body.related_documents",
+        None if key.starts_with('s') && key.ends_with(".title") => "section.title",
+        None if key.starts_with('s') && key.ends_with(".body") => "body.sections",
+        None => key.strip_prefix("last.").unwrap_or(key),
+    };
+    let hint = field_hint(spec);
+    if key == "author" && !s.config.current.author.trim().is_empty() {
+        return format!("{hint} · {}", s.config.current.author);
+    }
+    if hint.is_empty() { label } else { hint }.to_owned()
+}
+
 fn control(s: &State, k: &Kit, key: &str, label: &str, rows: usize) -> El {
     let buffer = &s.inputs[key];
     let error = s.rejected.get(key).map(String::as_str);
@@ -51,23 +72,14 @@ fn control(s: &State, k: &Kit, key: &str, label: &str, rows: usize) -> El {
             .invalid(error.is_some())
             .rows(rows)
             .max_height(225.)
-            .placeholder(match key {
-                "description" | "last.description" => {
-                    "Раздел или пункт, что изменено, причина и основание"
-                }
-                _ => "Введите текст",
-            })
+            .placeholder(placeholder(s, key, label))
             .on_edit(move |s: &mut State| s.inputs.get_mut(bind.as_ref()).expect("bound field"))
             .on_change(move |s: &mut State, _| s.changed(&update))
             .build(k)
     } else {
         ui::text_field(buffer, label)
             .invalid(error.is_some())
-            .placeholder(if key == "author" && !s.config.current.author.is_empty() {
-                &s.config.current.author
-            } else {
-                label
-            })
+            .placeholder(placeholder(s, key, label))
             .on_edit(move |s: &mut State| s.inputs.get_mut(bind.as_ref()).expect("bound field"))
             .on_change(move |s: &mut State, _| s.changed(&update))
             .build(k)

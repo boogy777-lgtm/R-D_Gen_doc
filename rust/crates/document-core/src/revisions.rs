@@ -1,4 +1,7 @@
-use crate::{Document, DomainError, commands::one_line};
+use crate::{
+    Document, DomainError,
+    commands::{edit_line, one_line},
+};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use time::{Date, macros::format_description};
@@ -76,8 +79,14 @@ impl Document {
         input: RevisionInput,
         requested: Option<String>,
     ) -> Result<(), DomainError> {
-        if self.change_log().last().is_some_and(|r| !self.synced(r)) {
-            return Err(DomainError::RevisionDecision);
+        if let Some(last) = self.change_log().last() {
+            if !self.synced(last) {
+                return Err(DomainError::RevisionDecision);
+            }
+            // Once another row is added, this one becomes read-only.
+            if !last.complete() {
+                return Err(DomainError::Invalid("body.change_log".into()));
+            }
         }
         let max = self
             .change_log()
@@ -160,15 +169,17 @@ impl Document {
         &mut self,
         revision: &str,
         value: RevisionEdit,
+        allow_clear: bool,
     ) -> Result<(), DomainError> {
         self.writable_revision(revision)?;
+        let invalid_line = |s: &str| !edit_line(s, allow_clear);
         if (value.author.is_none() && value.reviewer.is_none() && value.description.is_none())
-            || value.author.as_deref().is_some_and(|s| !one_line(s))
-            || value.reviewer.as_deref().is_some_and(|s| !one_line(s))
+            || value.author.as_deref().is_some_and(invalid_line)
+            || value.reviewer.as_deref().is_some_and(invalid_line)
             || value
                 .description
                 .as_deref()
-                .is_some_and(|s| s.trim().is_empty())
+                .is_some_and(|s| s.trim().is_empty() && !(allow_clear && s.is_empty()))
         {
             return Err(DomainError::Invalid("body.change_log".into()));
         }

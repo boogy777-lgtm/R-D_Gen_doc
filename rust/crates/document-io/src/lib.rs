@@ -69,7 +69,10 @@ pub fn open(input: &str, template: &Catalog) -> Result<(Document, String, storag
 }
 
 pub fn preview(doc: &Document) -> Result<String> {
-    let text = Editor::new(Codec).preview(doc).map_err(Error::Codec)?;
+    checked_text(Editor::new(Codec).preview(doc).map_err(Error::Codec)?)
+}
+
+fn checked_text(text: String) -> Result<String> {
     if text.len() > 8 * 1024 * 1024 {
         return Err(storage::Error::Limit.into());
     }
@@ -102,6 +105,8 @@ fn validate(doc: &Document) -> Result<Vec<&'static str>> {
 pub enum Target<'a> {
     Draft(&'a str),
     Release(&'a str),
+    /// Word from the editor can be reviewed before all required fields are filled.
+    FormWord,
     Update,
     /// First native save for a new form. Never replace an existing document.
     Create,
@@ -198,21 +203,35 @@ pub fn prepare<'a>(
         return Err(storage::Error::Path.into());
     }
     let draft = matches!(target, Target::Draft(_));
-    let dir = match target {
-        Target::Draft(dir) | Target::Release(dir) => Some(dir),
-        Target::Update | Target::Create => None,
-    };
-    let (mut exporter, label, missing) = if matches!(target, Target::Release(_)) {
+    let (mut exporter, label, missing) = if matches!(target, Target::Release(_) | Target::FormWord)
+    {
         let (exporter, name) = profile.exporter(doc)?;
         let missing = release_missing(doc, &exporter);
-        if !missing.is_empty() {
+        if !missing.is_empty() && matches!(target, Target::Release(_)) {
             return Err(Error::Missing(missing));
         }
         (Some(exporter), name, missing)
     } else {
         (None, "draft".into(), doc.missing())
     };
-    let text = preview(doc)?;
+    let form_dir;
+    let dir = match target {
+        Target::Draft(dir) | Target::Release(dir) => Some(dir),
+        Target::FormWord => {
+            form_dir = if missing.is_empty() {
+                format!("out/{id}")
+            } else {
+                format!("out/draft-{id}")
+            };
+            Some(form_dir.as_str())
+        }
+        Target::Update | Target::Create => None,
+    };
+    let text = if exporter.is_some() {
+        checked_text(markdown::encode_for_word(doc).map_err(|e| Error::Codec(e.to_string()))?)?
+    } else {
+        preview(doc)?
+    };
     let (path, backup) = if let Some(dir) = dir {
         storage::output(dir)?;
         if input.is_none()
