@@ -4,11 +4,13 @@ set -euo pipefail
 repo="$GITHUB_REPOSITORY"
 run="$GITHUB_RUN_ID"
 flags=()
+stable=""
 if [[ $GITHUB_REF == refs/tags/v* ]]; then
   tag=${GITHUB_REF#refs/tags/}
   flags+=(--verify-tag)
 else
   requested=$(git log -1 --format=%B "$GITHUB_SHA" | sed -n 's/^RDGen-Run: \([0-9][0-9]*\)$/\1/p')
+  stable=$(git log -1 --format=%B "$GITHUB_SHA" | sed -n 's/^RDGen-Release: \(stable\)$/\1/p')
   if [[ -n $requested ]]; then
     # An explicit release can reuse the tested PR assets only for the same tree.
     [[ $requested =~ ^[0-9]+$ ]]
@@ -21,7 +23,10 @@ else
                and .status == "completed" and .conclusion == "success") | .run_number')
     [[ $number =~ ^[0-9]+$ ]]
     run=$requested
-    tag="v0.1.0.$number"
+    tag="v0.2.0.$number"
+    flags+=(--latest)
+  elif [[ $stable == stable ]]; then
+    tag="v0.2.0.$GITHUB_RUN_NUMBER"
     flags+=(--latest)
   else
     tag="snapshot-$GITHUB_RUN_NUMBER"
@@ -58,7 +63,7 @@ fi
 gh release view "$tag" -R "$repo" --json url,tagName,isDraft,isPrerelease,assets |
   jq -e --argjson count "${#assets[@]}" 'select(.isDraft == false and (.assets | length) == $count)
     | {url,tagName,isPrerelease,files:[.assets[] | {name,size,digest}]}'
-if [[ -n ${requested:-} ]]; then
+if [[ -n ${requested:-} || $stable == stable ]]; then
   # The unversioned download links in README must resolve to this release.
   gh release view -R "$repo" --json tagName,isDraft,isPrerelease |
     jq -e --arg tag "$tag" 'select(.tagName == $tag and (.isDraft or .isPrerelease | not))'
